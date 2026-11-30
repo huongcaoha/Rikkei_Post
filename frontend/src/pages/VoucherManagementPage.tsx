@@ -12,6 +12,7 @@ import {
   message,
   Row,
   Col,
+  Popconfirm,
 } from 'antd';
 import {
   Receipt,
@@ -20,11 +21,15 @@ import {
   CheckCircle,
   XCircle,
   AlertCircle,
+  UserCheck,
+  Check,
+  X,
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { paymentVoucherApi } from '../api/voucher';
 import { PaymentVoucher, CreateVoucherRequest } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { webSocketService } from '../services/websocket';
 
 const { TextArea } = Input;
 const { Option } = Select;
@@ -34,13 +39,25 @@ export const VoucherManagementPage: React.FC = () => {
   const [vouchers, setVouchers] = useState<PaymentVoucher[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [rejectModalOpen, setRejectModalOpen] = useState<boolean>(false);
+  const [selectedVoucherId, setSelectedVoucherId] = useState<number | null>(null);
+  const [rejectionReason, setRejectionReason] = useState<string>('');
   const [filterStatus, setFilterFilterStatus] = useState<string>('ALL');
   const [form] = Form.useForm();
+
+  const userRoles = user?.roles || [];
+  const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
+  const isAdmin = userRoles.includes('ROLE_ADMIN');
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const data = await paymentVoucherApi.getMyVouchers();
+      let data: PaymentVoucher[];
+      if (isAccountant || isAdmin) {
+        data = await paymentVoucherApi.getAllVouchers();
+      } else {
+        data = await paymentVoucherApi.getMyVouchers();
+      }
       setVouchers(Array.isArray(data) ? data : []);
     } catch (err: any) {
       setVouchers([]);
@@ -52,7 +69,12 @@ export const VoucherManagementPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+    // Lắng nghe cập nhật realtime qua WebSocket
+    const unsub = webSocketService.subscribe('/topic/vouchers', () => {
+      loadData();
+    });
+    return () => unsub();
+  }, [user]);
 
   const handleCreateVoucher = async (values: any) => {
     try {
@@ -66,12 +88,39 @@ export const VoucherManagementPage: React.FC = () => {
       };
 
       await paymentVoucherApi.createVoucher(payload);
-      message.success('Tạo đề xuất phiếu thu/chi thành công! Phiếu đang chờ Kế toán xét duyệt.');
+      message.success('Tạo đề xuất chi phát sinh thành công! Đã gửi thông báo thời gian thực tới Kế toán.');
       setIsModalOpen(false);
       form.resetFields();
       loadData();
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Tạo phiếu thất bại!');
+    }
+  };
+
+  const handleApprove = async (id: number) => {
+    try {
+      await paymentVoucherApi.approveVoucher(id, { disbursementMethod: 'INTERNAL_WALLET' });
+      message.success('Đã phê duyệt đề xuất chi thành công! Số tiền đã được cộng trực tiếp vào ví của người đề xuất.');
+      loadData();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Lỗi khi phê duyệt phiếu!');
+    }
+  };
+
+  const handleReject = async () => {
+    if (!selectedVoucherId || !rejectionReason.trim()) {
+      message.warning('Vui lòng nhập lý do từ chối!');
+      return;
+    }
+    try {
+      await paymentVoucherApi.rejectVoucher(selectedVoucherId, { rejectionReason: rejectionReason.trim() });
+      message.success('Đã từ chối phiếu đề xuất chi thành công!');
+      setRejectModalOpen(false);
+      setRejectionReason('');
+      setSelectedVoucherId(null);
+      loadData();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Lỗi khi từ chối phiếu!');
     }
   };
 
@@ -152,6 +201,22 @@ export const VoucherManagementPage: React.FC = () => {
       ),
     },
     {
+      title: 'Người Đề Xuất',
+      key: 'creator',
+      render: (_: any, r: PaymentVoucher) => (
+        <div className="text-xs">
+          <div className="font-bold text-gray-800 flex items-center gap-1">
+            <UserCheck size={13} className="text-blue-600" />
+            {r.createdByUserName || 'N/A'}
+          </div>
+          <div className="text-[11px] text-gray-500">
+            <span className="text-purple-600 font-medium">{r.createdByUserRole || 'STAFF'}</span>
+            {r.warehouseName ? ` • ${r.warehouseName}` : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
       title: 'Trạng Thái',
       dataIndex: 'status',
       key: 'status',
@@ -183,6 +248,48 @@ export const VoucherManagementPage: React.FC = () => {
         </div>
       ),
     },
+    ...((isAccountant || isAdmin) ? [
+      {
+        title: 'Thao Tác Kế Toán',
+        key: 'actions',
+        render: (_: any, r: PaymentVoucher) => {
+          if (r.status !== 'PENDING') return <span className="text-gray-400 text-xs">Đã xử lý</span>;
+          return (
+            <div className="flex items-center gap-1.5">
+              <Popconfirm
+                title="Xác nhận phê duyệt đề xuất chi?"
+                description="Số tiền sẽ được cộng trực tiếp vào ví của người đề xuất ngay lập tức!"
+                onConfirm={() => handleApprove(r.id)}
+                okText="Phê duyệt & Giải ngân"
+                cancelText="Hủy"
+                okButtonProps={{ className: 'bg-emerald-600 hover:bg-emerald-700' }}
+              >
+                <Button
+                  size="small"
+                  type="primary"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold rounded-lg flex items-center gap-1"
+                >
+                  <Check size={12} /> Duyệt
+                </Button>
+              </Popconfirm>
+
+              <Button
+                size="small"
+                danger
+                onClick={() => {
+                  setSelectedVoucherId(r.id);
+                  setRejectionReason('');
+                  setRejectModalOpen(true);
+                }}
+                className="text-xs font-semibold rounded-lg flex items-center gap-1"
+              >
+                <X size={12} /> Từ chối
+              </Button>
+            </div>
+          );
+        },
+      }
+    ] : [])
   ];
 
   return (
@@ -207,7 +314,7 @@ export const VoucherManagementPage: React.FC = () => {
           }}
           className="bg-red-600 hover:bg-red-700 font-semibold rounded-xl h-10 px-5 shadow-xs"
         >
-          Tạo Đề Xuất Thu / Chi Mới
+          + Tạo Phiếu Đề Xuất Chi Mới
         </Button>
       </div>
 
@@ -268,15 +375,32 @@ export const VoucherManagementPage: React.FC = () => {
         title={
           <div className="flex items-center space-x-2 text-base font-bold text-gray-800 border-b pb-3">
             <Receipt className="text-red-600" size={20} />
-            <span>Khởi Tạo Đề Xuất Phiếu Thu / Chi Bưu Cục</span>
+            <span>Khởi Tạo Phiếu Đề Xuất Chi / Thu Phát Sinh</span>
           </div>
         }
         open={isModalOpen}
         onCancel={() => setIsModalOpen(false)}
         footer={null}
         destroyOnClose
-        width={600}
+        width={620}
       >
+        {/* Thông tin người đề xuất hiển thị tự động, không cần nhập */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 my-3 text-xs">
+          <div className="font-bold text-gray-800 mb-2 flex items-center gap-1.5">
+            <UserCheck size={15} className="text-blue-600" />
+            <span>Thông Tin Người Đề Xuất (Tự động lưu vào phiếu):</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-gray-600">
+            <div>Họ và tên: <b className="text-gray-900">{user?.fullName || 'N/A'}</b></div>
+            <div>Tài khoản: <b className="text-gray-900 font-mono">{user?.username || 'N/A'}</b></div>
+            <div>Vai trò: <b className="text-purple-700">{user?.roles?.join(', ') || 'N/A'}</b></div>
+            <div>Đơn vị: <b className="text-gray-900">{user?.postOfficeName || user?.managedProvinceName || 'Kho trung tâm'}</b></div>
+          </div>
+          <div className="text-[11px] text-gray-400 mt-2 italic">
+            * Mặc định hệ thống tự động lưu thông tin người đề xuất vào phiếu đề xuất chi mà không cần phải nhập.
+          </div>
+        </div>
+
         <Form
           form={form}
           layout="vertical"
@@ -285,7 +409,7 @@ export const VoucherManagementPage: React.FC = () => {
             voucherType: 'PAYMENT',
             category: 'Chi phí văn phòng phẩm & bao bì',
           }}
-          className="pt-3"
+          className="pt-1"
         >
           <Row gutter={16}>
             <Col span={12}>
@@ -303,7 +427,7 @@ export const VoucherManagementPage: React.FC = () => {
             <Col span={12}>
               <Form.Item
                 name="amount"
-                label="Số tiền (VNĐ)"
+                label="Số tiền đề xuất chi (VNĐ)"
                 rules={[{ required: true, message: 'Vui lòng nhập số tiền' }]}
               >
                 <InputNumber
@@ -320,43 +444,43 @@ export const VoucherManagementPage: React.FC = () => {
 
           <Form.Item
             name="category"
-            label="Danh mục chi phí"
+            label="Danh mục chi phí phát sinh"
             rules={[{ required: true, message: 'Vui lòng chọn danh mục' }]}
           >
             <Select>
               <Option value="Chi phí văn phòng phẩm & bao bì">Chi phí văn phòng phẩm & bao bì kẹp chì</Option>
               <Option value="Xăng dầu phương tiện bưu tá / xe tải">Xăng dầu phương tiện bưu tá / xe tải</Option>
               <Option value="Sửa chữa bảo dưỡng xe tải / xe máy">Sửa chữa bảo dưỡng xe tải / xe máy</Option>
-              <Option value="Tiền điện nước mặt bằng kho bãi">Tiền điện nước mặt bằng kho bãi</Option>
+              <Option value="Tiền điện nước mặt bằng kho bãi">Tiền điện nước mặt bằng kho bãi phát sinh</Option>
               <Option value="Tạm ứng công tác phí trung chuyển">Tạm ứng công tác phí trung chuyển</Option>
-              <Option value="Thu hồi nợ COD bưu tá nộp muộn">Thu hồi nợ COD bưu tá nộp muộn</Option>
-              <Option value="Khác">Khoản thu chi khác</Option>
+              <Option value="Mua sắm công cụ dụng cụ đột xuất">Mua sắm công cụ dụng cụ đột xuất</Option>
+              <Option value="Khác">Khoản chi phí phát sinh khác</Option>
             </Select>
           </Form.Item>
 
           <Form.Item
             name="title"
-            label="Tiêu đề phiếu"
+            label="Tiêu đề đề xuất chi"
             rules={[{ required: true, message: 'Vui lòng nhập tiêu đề phiếu' }]}
           >
-            <Input placeholder="Ví dụ: Đề xuất thanh toán tiền bao bì niêm phong kẹp chì tháng 11" />
+            <Input placeholder="Ví dụ: Đề xuất thanh toán tiền sửa chữa máy in đơn bưu cục" />
           </Form.Item>
 
           <Form.Item
             name="description"
-            label="Mô tả lý do chi tiết (Căn cứ giải trình với Kế toán)"
+            label="Mô tả lý do phát sinh chi phí chi tiết (Căn cứ giải trình với Kế toán)"
             rules={[{ required: true, message: 'Vui lòng nhập mô tả chi tiết' }]}
           >
             <TextArea
               rows={3}
-              placeholder="Chi tiết nội dung chi tiêu, tài khoản thụ hưởng, số hóa đơn chứng từ..."
+              placeholder="Chi tiết nguyên nhân phát sinh chi phí, số tiền cụ thể, thông tin hóa đơn chứng từ..."
             />
           </Form.Item>
 
           <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-xs text-amber-800 flex items-start gap-2 mb-4">
             <AlertCircle size={16} className="text-amber-600 mt-0.5 shrink-0" />
             <span>
-              Sau khi tạo, đề xuất sẽ tự động được gửi qua hệ thống thông báo thời gian thực đến phòng Kế toán. Tiền sẽ được giải ngân ngay khi Kế toán phê duyệt.
+              Đơn này sẽ được chuyển trực tiếp tới phòng Kế toán theo thời gian thực. Sau khi Kế toán phê duyệt, số tiền đề xuất chi sẽ được cộng trực tiếp vào ví/tài khoản của bạn.
             </span>
           </div>
 
@@ -367,6 +491,39 @@ export const VoucherManagementPage: React.FC = () => {
             </Button>
           </div>
         </Form>
+      </Modal>
+
+      {/* Modal Kế Toán Từ Chối Phiếu */}
+      <Modal
+        title={
+          <div className="flex items-center space-x-2 text-rose-600 font-bold">
+            <XCircle size={20} />
+            <span>Từ Chối Phiếu Đề Xuất Chi</span>
+          </div>
+        }
+        open={rejectModalOpen}
+        onCancel={() => {
+          setRejectModalOpen(false);
+          setRejectionReason('');
+          setSelectedVoucherId(null);
+        }}
+        onOk={handleReject}
+        okText="Xác nhận từ chối"
+        okButtonProps={{ danger: true }}
+        cancelText="Quay lại"
+        destroyOnClose
+      >
+        <div className="space-y-3 pt-2">
+          <p className="text-xs text-gray-500">
+            Vui lòng nhập lý do từ chối để thông báo lại cho người đề xuất được biết nguyên nhân:
+          </p>
+          <TextArea
+            rows={4}
+            value={rejectionReason}
+            onChange={(e) => setRejectionReason(e.target.value)}
+            placeholder="Ví dụ: Thiếu hóa đơn VAT hợp lệ, chi phí vượt định mức cho phép hoặc đề xuất chưa rõ ràng..."
+          />
+        </div>
       </Modal>
     </div>
   );

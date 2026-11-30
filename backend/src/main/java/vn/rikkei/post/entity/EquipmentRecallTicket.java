@@ -97,6 +97,16 @@ public class EquipmentRecallTicket {
     @Column(name = "resolution_notes", columnDefinition = "TEXT")
     private String resolutionNotes; // Hướng xử lý: nhập kho phế liệu, thanh lý, hoặc gửi hãng bảo hành
 
+    @Column(name = "target_warehouse_id")
+    private Long targetWarehouseId;
+
+    @Column(name = "target_warehouse_name", length = 150)
+    private String targetWarehouseName;
+
+    @OneToMany(mappedBy = "recallTicket", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @Builder.Default
+    private java.util.List<EquipmentRecallItem> items = new java.util.ArrayList<>();
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

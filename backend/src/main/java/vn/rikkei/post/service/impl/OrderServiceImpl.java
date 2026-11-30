@@ -839,6 +839,9 @@ public class OrderServiceImpl implements OrderService {
                 .estimatedDeliveryAt(order.getEstimatedDeliveryAt())
                 .isReconciled(order.getIsReconciled())
                 .reconciliationSheetCode(order.getReconciliationSheetCode())
+                .isShopReturnFeeCollected(order.getIsShopReturnFeeCollected())
+                .returnFeePaidMethod(order.getReturnFeePaidMethod())
+                .returnFeeAmount(order.getReturnFeeAmount())
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();

@@ -35,6 +35,8 @@ public class PayrollServiceImpl implements PayrollService {
     private final WarehouseRepository warehouseRepository;
     private final NotificationService notificationService;
     private final WebSocketNotificationService webSocketNotificationService;
+    private final vn.rikkei.post.repository.MerchantWalletRepository merchantWalletRepository;
+    private final vn.rikkei.post.repository.ReconciliationSheetRepository reconciliationSheetRepository;
     private final Random random = new Random();
 
     @Override
@@ -392,37 +394,85 @@ public class PayrollServiceImpl implements PayrollService {
         LocalDateTime startDateTime = startDate != null ? startDate.atStartOfDay() : LocalDate.now().withDayOfMonth(1).atStartOfDay();
         LocalDateTime endDateTime = endDate != null ? endDate.atTime(23, 59, 59) : LocalDateTime.now();
 
-        // 1. Tổng tiền COD thu hộ từ khách hàng
-        BigDecimal totalCod = orderRepository.sumDeliveredCodAmount(startDateTime, endDateTime);
+        // 1. Tiền COD thực tế thu được trong kỳ từ các đơn giao thành công (DELIVERED)
+        BigDecimal totalCod = orderRepository.sumCompletedCodInPeriod(startDateTime, endDateTime);
 
-        // 2. Tổng cước vận chuyển thu được của tất cả đơn hàng
-        BigDecimal totalShipping = orderRepository.sumTotalShippingFee(startDateTime, endDateTime);
+        // 2. Tổng cước vận chuyển thực tế của các đơn hoàn tất (DELIVERED hoặc RETURNED) trong kỳ
+        BigDecimal totalShipping = orderRepository.sumCompletedOrdersRevenueInPeriod(startDateTime, endDateTime);
 
-        // 3. Tổng tiền phải chi trả cho Khách hàng / Shop (sau khi đã trừ cước vận chuyển)
-        BigDecimal totalMerchantPayable = totalCod.subtract(totalShipping.multiply(BigDecimal.valueOf(0.35)));
-        if (totalMerchantPayable.compareTo(BigDecimal.ZERO) < 0) {
-            totalMerchantPayable = BigDecimal.ZERO;
-        }
+        // 3. Tiền thực tế phải chi trả cho Khách hàng / Shop (sau khi đã trừ cước vận chuyển nếu Shop trả cước)
+        BigDecimal totalMerchantPayable = orderRepository.sumDeliveredMerchantPayableInPeriod(startDateTime, endDateTime);
 
-        // 4. Tổng số tiền đã chi (Phiếu chi đã duyệt + Lương nhân viên đã giải ngân)
+        // 4. Tổng chi phí trong kỳ: Phiếu chi đã duyệt + Lương nhân sự đã thanh toán/duyệt
         BigDecimal approvedPayments = voucherRepository.sumApprovedPayments(startDateTime, endDateTime);
         BigDecimal approvedReceipts = voucherRepository.sumApprovedReceipts(startDateTime, endDateTime);
-        BigDecimal paidSalaries = payrollRepository.sumPaidSalaries(startDateTime.getMonthValue(), startDateTime.getYear());
+        BigDecimal paidSalaries = payrollRepository.sumPaidSalariesInPeriod(
+                startDateTime.getMonthValue(), startDateTime.getYear(),
+                endDateTime.getMonthValue(), endDateTime.getYear()
+        );
         BigDecimal totalExpenses = approvedPayments.add(paidSalaries);
 
-        // 5. Lợi nhuận ròng tiền ship = Tổng cước thu được - Tổng chi phí hoạt động & lương
+        // 5. Lợi nhuận ròng = Doanh thu ship - Tổng chi phí hoạt động & lương
         BigDecimal netProfit = totalShipping.subtract(totalExpenses);
 
         // 6. Số lượng chờ duyệt
         long pendingVouchers = voucherRepository.countByStatus("PENDING");
         long pendingPayroll = payrollRepository.countByStatus("PENDING_ACCOUNTANT_APPROVAL");
 
-        // 7. Thống kê theo danh mục chi
-        Map<String, BigDecimal> breakdown = new HashMap<>();
-        breakdown.put("Lương & Thưởng nhân sự", paidSalaries);
-        breakdown.put("Chi phí vận hành bưu cục", approvedPayments.multiply(BigDecimal.valueOf(0.4)).setScale(0, RoundingMode.HALF_UP));
-        breakdown.put("Xăng dầu & Cầu đường", approvedPayments.multiply(BigDecimal.valueOf(0.35)).setScale(0, RoundingMode.HALF_UP));
-        breakdown.put("Sửa chữa xe & Thiết bị", approvedPayments.multiply(BigDecimal.valueOf(0.25)).setScale(0, RoundingMode.HALF_UP));
+        // 7. Thống kê theo danh mục chi THỰC TẾ (Lấy group by từ bảng payment_vouchers và bảng payroll_records)
+        Map<String, BigDecimal> breakdown = new LinkedHashMap<>();
+        if (paidSalaries.compareTo(BigDecimal.ZERO) > 0) {
+            breakdown.put("Lương & Thưởng nhân sự (3P)", paidSalaries);
+        }
+        List<Object[]> categorySums = voucherRepository.sumApprovedPaymentsGroupByCategory(startDateTime, endDateTime);
+        for (Object[] row : categorySums) {
+            String cat = row[0] != null ? row[0].toString() : "OTHER";
+            BigDecimal amt = (BigDecimal) row[1];
+            String catLabel;
+            if ("FUEL".equalsIgnoreCase(cat)) catLabel = "Xăng dầu & Cầu đường";
+            else if ("VEHICLE_MAINTENANCE".equalsIgnoreCase(cat)) catLabel = "Sửa chữa xe & Thiết bị";
+            else if ("OFFICE_RENT".equalsIgnoreCase(cat)) catLabel = "Mặt bằng & Chi phí kho bưu cục";
+            else if ("SUPPLIES".equalsIgnoreCase(cat)) catLabel = "Vật tư bưu chính (Bao tải, seal, tem nhãn)";
+            else if ("UTILITIES".equalsIgnoreCase(cat)) catLabel = "Điện thoại, mạng & Tiện ích";
+            else catLabel = "Chi phí hoạt động khác (" + cat + ")";
+            breakdown.put(catLabel, amt);
+        }
+        if (breakdown.isEmpty()) {
+            breakdown.put("Chi phí hoạt động vận hành", approvedPayments);
+            breakdown.put("Lương nhân sự", paidSalaries);
+        }
+
+        // --- THỐNG KÊ TOÀN THỜI GIAN (TỪ TRƯỚC ĐẾN NAY) ---
+        // Tổng doanh thu cước toàn thời gian từ các đơn đã giao thành công / hoàn hàng
+        BigDecimal allTimeShipping = orderRepository.sumAllTimeCompletedRevenue();
+        // Tổng COD thu hộ toàn thời gian
+        BigDecimal allTimeCod = orderRepository.sumAllTimeDeliveredCod();
+        // Tổng COD đã đối soát chi trả cho shop
+        BigDecimal allTimePaidReconcil = reconciliationSheetRepository.sumAllTimePaidReconciliations();
+        // Tổng COD hiện đang tạm giữ hộ shop (chưa chi trả hoặc nằm trong ví shop)
+        BigDecimal allTimeCodHolding = merchantWalletRepository.sumAllHoldingCod().add(merchantWalletRepository.sumAllAvailableBalance());
+        if (allTimeCodHolding.compareTo(BigDecimal.ZERO) == 0 && allTimeCod.compareTo(allTimePaidReconcil) > 0) {
+            allTimeCodHolding = allTimeCod.subtract(allTimePaidReconcil);
+        }
+        // Tổng phiếu chi & lương toàn thời gian
+        BigDecimal allTimeApprovedPayments = voucherRepository.sumAllTimeApprovedPayments();
+        BigDecimal allTimeApprovedReceipts = voucherRepository.sumAllTimeApprovedReceipts();
+        BigDecimal allTimePaidSalaries = payrollRepository.sumAllTimePaidSalaries();
+        BigDecimal allTimeExpenses = allTimeApprovedPayments.add(allTimePaidSalaries);
+
+        // Số tiền công ty đang nắm giữ hiện tại từ trước đến nay (All-time Cash):
+        // Tiền mặt = (COD thu hộ + Doanh thu cước hoàn tất + Phiếu thu quỹ đã duyệt) - (COD đã chi trả shop + Phiếu chi đã duyệt + Lương đã trả)
+        BigDecimal allTimeCompanyCash = allTimeCod
+                .add(allTimeShipping)
+                .add(allTimeApprovedReceipts)
+                .subtract(allTimePaidReconcil)
+                .subtract(allTimeApprovedPayments)
+                .subtract(allTimePaidSalaries);
+
+        long allTimeDeliveredCount = orderRepository.countAllTimeDelivered();
+        long allTimeReturnedCount = orderRepository.countAllTimeReturned();
+        long periodDeliveredCount = orderRepository.countDeliveredInPeriod(startDateTime, endDateTime);
+        long periodReturnedCount = orderRepository.countReturnedInPeriod(startDateTime, endDateTime);
 
         return AccountantDashboardResponse.builder()
                 .totalCodCollected(totalCod)
@@ -436,6 +486,16 @@ public class PayrollServiceImpl implements PayrollService {
                 .approvedPaymentsAmount(approvedPayments)
                 .paidSalariesAmount(paidSalaries)
                 .expenseBreakdownByCategory(breakdown)
+                .allTimeCompanyCash(allTimeCompanyCash)
+                .allTimeShippingRevenue(allTimeShipping)
+                .allTimeCodCollected(allTimeCod)
+                .allTimeCodPaidToMerchants(allTimePaidReconcil)
+                .allTimeCodHoldingForMerchants(allTimeCodHolding)
+                .allTimeExpenses(allTimeExpenses)
+                .allTimeDeliveredOrdersCount(allTimeDeliveredCount)
+                .allTimeReturnedOrdersCount(allTimeReturnedCount)
+                .periodDeliveredOrdersCount(periodDeliveredCount)
+                .periodReturnedOrdersCount(periodReturnedCount)
                 .build();
     }
 

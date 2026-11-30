@@ -39,11 +39,17 @@ export const ReturnProofModal: React.FC<ReturnProofModalProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Tính tiền cước hoàn hàng và kiểm tra trạng thái thu tiền từ ví Shop
+  const returnFee = order ? (order.returnFeeAmount || order.totalFee || order.shippingFee || 0) : 0;
+  const isAutoDeductedFromWallet = Boolean(order?.isShopReturnFeeCollected && order?.returnFeePaidMethod === 'WALLET');
+  const [hasCollectedCash, setHasCollectedCash] = useState<boolean>(Boolean(order?.isShopReturnFeeCollected));
+
   useEffect(() => {
     if (order && visible) {
       setReceiverName(order.senderName || 'Chủ Shop / Người gửi');
       setNotes('');
       setPhotoUrl('');
+      setHasCollectedCash(Boolean(order.isShopReturnFeeCollected));
 
       // Tự động lấy tọa độ GPS hiện trường khi mở modal
       if (navigator.geolocation) {
@@ -133,7 +139,62 @@ export const ReturnProofModal: React.FC<ReturnProofModalProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const handleCameraClick = () => {
+    if (!order?.isShopReturnFeeCollected && !hasCollectedCash) {
+      Modal.confirm({
+        title: '⚠️ BẠN ĐÃ THU TIỀN SHIP CỦA SHOP CHƯA?',
+        icon: <AlertTriangle className="text-amber-500" />,
+        content: (
+          <div className="space-y-2 text-xs text-gray-700 py-1">
+            <p>
+              Tài khoản ví của Shop không đủ tiền để trừ cước hoàn hàng (<strong>{returnFee.toLocaleString()} đ</strong>).
+            </p>
+            <p className="font-bold text-amber-800">
+              👉 Bạn đã thu đủ {returnFee.toLocaleString()} đ tiền mặt cước phí hoàn hàng từ người gửi/chủ Shop chưa?
+            </p>
+            <p className="text-[11px] text-gray-500">
+              * Nếu đã thu tiền mặt, hãy bấm "Đã thu tiền rồi" để mở Camera chụp ảnh hiện trường.
+            </p>
+          </div>
+        ),
+        okText: 'Đã thu tiền mặt rồi',
+        cancelText: 'Chưa thu (Quay lại thu tiền)',
+        okButtonProps: { className: 'bg-emerald-600 hover:bg-emerald-700' },
+        onOk: () => {
+          setHasCollectedCash(true);
+          message.success('Đã xác nhận thu tiền mặt cước hoàn hàng từ Shop!');
+          setTimeout(() => fileInputRef.current?.click(), 250);
+        },
+      });
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleSubmit = async () => {
+    // Nếu ví shop không đủ tiền và tài xế chưa xác nhận thu tiền mặt -> Chặn không cho hoàn thành
+    if (!order.isShopReturnFeeCollected && !hasCollectedCash) {
+      Modal.confirm({
+        title: '⚠️ CHƯA THU TIỀN SHIP CỦA SHOP',
+        icon: <AlertTriangle className="text-amber-500" />,
+        content: (
+          <div className="space-y-2 text-xs text-gray-700 py-1">
+            <p>
+              Tài khoản ví của Shop không đủ tiền. Bắt buộc bạn phải thu <strong>{returnFee.toLocaleString()} đ</strong> cước hoàn hàng từ chủ Shop trước khi hoàn thành đơn!
+            </p>
+            <p className="font-bold text-amber-800">Bạn đã thu số tiền này chưa?</p>
+          </div>
+        ),
+        okText: 'Đã thu tiền mặt rồi',
+        cancelText: 'Chưa thu',
+        okButtonProps: { className: 'bg-emerald-600 hover:bg-emerald-700' },
+        onOk: () => {
+          setHasCollectedCash(true);
+        },
+      });
+      return;
+    }
+
     // Kiểm tra bắt buộc phải có ảnh chụp bằng chứng
     if (!photoUrl) {
       message.error('Bắt buộc phải chụp ảnh kiện hàng bàn giao cho Shop làm bằng chứng hoàn hàng!');
@@ -149,6 +210,7 @@ export const ReturnProofModal: React.FC<ReturnProofModalProps> = ({
         notes: notes.trim() || undefined,
         latitude: gpsCoords.lat,
         longitude: gpsCoords.lng,
+        collectedCashFromShop: hasCollectedCash,
       };
 
       await shipperApi.completeReturn(payload);
@@ -213,6 +275,68 @@ export const ReturnProofModal: React.FC<ReturnProofModalProps> = ({
           </div>
         </div>
 
+        {/* Trạng thái cước phí hoàn hàng & Xác nhận thu tiền Shop */}
+        {isAutoDeductedFromWallet ? (
+          <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-3 flex items-start gap-2.5 shadow-xs">
+            <CheckCircle2 size={18} className="text-emerald-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-xs text-emerald-900">
+                Cước hoàn hàng: {returnFee.toLocaleString()} đ - ĐÃ TỰ ĐỘNG TRỪ VÍ SHOP
+              </div>
+              <div className="text-[11px] text-emerald-700 leading-relaxed mt-0.5">
+                Hệ thống đã tự động trừ tiền cước hoàn hàng từ ví của Shop. Bưu tá không cần thu tiền, vui lòng bàn giao kiện hàng và chụp ảnh bằng chứng hiện trường.
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle size={20} className="text-amber-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <div className="font-black text-xs text-amber-900 uppercase tracking-wide">
+                  YÊU CẦU THU TIỀN CƯỚC SHIP TỪ SHOP
+                </div>
+                <div className="text-xs text-amber-800 font-medium mt-0.5">
+                  Tài khoản ví của Shop không đủ số dư để trừ tự động phí hoàn hàng (<strong>{returnFee.toLocaleString()} đ</strong>).
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-3 rounded-xl border border-amber-300 space-y-2">
+              <div className="text-xs text-gray-800 font-bold flex items-center justify-between">
+                <span>❓ Bạn đã thu {returnFee.toLocaleString()} đ tiền ship của Shop chưa?</span>
+                {hasCollectedCash ? (
+                  <Tag color="green" className="font-bold text-[10px]">ĐÃ THU TIỀN MẶT</Tag>
+                ) : (
+                  <Tag color="volcano" className="font-bold text-[10px]">CHƯA THU TIỀN</Tag>
+                )}
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <Button
+                  size="small"
+                  type={hasCollectedCash ? 'primary' : 'default'}
+                  onClick={() => setHasCollectedCash(true)}
+                  className={`rounded-lg text-xs font-bold ${
+                    hasCollectedCash ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-amber-400 text-amber-800 hover:border-amber-600'
+                  }`}
+                >
+                  ✓ Tôi đã thu đủ {returnFee.toLocaleString()} đ tiền mặt từ Shop
+                </Button>
+                {hasCollectedCash && (
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => setHasCollectedCash(false)}
+                    className="text-xs text-gray-400 hover:text-red-600"
+                  >
+                    Chưa thu
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Input Người đại diện Shop nhận lại hàng */}
         <div>
           <label className="block text-xs font-bold text-gray-700 mb-1 flex items-center gap-1">
@@ -252,7 +376,7 @@ export const ReturnProofModal: React.FC<ReturnProofModalProps> = ({
 
           {!photoUrl ? (
             <div
-              onClick={() => fileInputRef.current?.click()}
+              onClick={handleCameraClick}
               className="border-2 border-dashed border-amber-300 hover:border-amber-500 bg-amber-50/40 hover:bg-amber-50/80 rounded-2xl p-6 text-center cursor-pointer transition-all flex flex-col items-center justify-center space-y-2"
             >
               <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shadow-sm">
@@ -277,7 +401,7 @@ export const ReturnProofModal: React.FC<ReturnProofModalProps> = ({
               <Button
                 size="small"
                 icon={<Camera size={14} />}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={handleCameraClick}
                 className="w-full text-xs font-semibold rounded-xl text-amber-700 border-amber-300 hover:border-amber-500"
               >
                 Chụp lại ảnh khác

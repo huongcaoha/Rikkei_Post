@@ -72,4 +72,41 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE o.assignedPostOfficeId = :poId AND o.createdAt >= :startDate AND o.createdAt <= :endDate")
     java.math.BigDecimal sumPostOfficeRevenueInPeriod(@Param("poId") Long poId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    // 1. Doanh thu cước thực tế của các đơn giao thành công hoặc hoàn hàng thành công trong kỳ
+    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE (o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED') AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
+    java.math.BigDecimal sumCompletedOrdersRevenueInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    // 2. Tiền COD thực tế thu được trong kỳ từ các đơn giao thành công
+    @Query("SELECT COALESCE(SUM(o.codAmount), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED' AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
+    java.math.BigDecimal sumCompletedCodInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    // 3. Phải chi trả khách hàng Shop cho các đơn giao thành công trong kỳ (COD - Cước nếu Shop trả cước)
+    @Query("SELECT COALESCE(SUM(CASE WHEN o.paymentParty = 'SENDER' THEN (CASE WHEN o.codAmount >= o.totalFee THEN o.codAmount - o.totalFee ELSE 0 END) ELSE o.codAmount END), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED' AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
+    java.math.BigDecimal sumDeliveredMerchantPayableInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    // 4. Số lượng đơn giao thành công trong kỳ
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.currentStatus = 'DELIVERED' AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
+    long countDeliveredInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    // 5. Số lượng đơn hoàn hàng thành công trong kỳ
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.currentStatus = 'RETURNED' AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
+    long countReturnedInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    // --- ALL TIME (TỪ TRƯỚC ĐẾN NAY) ---
+    // Tổng COD đã thu từ trước đến nay
+    @Query("SELECT COALESCE(SUM(o.codAmount), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED'")
+    java.math.BigDecimal sumAllTimeDeliveredCod();
+
+    // Tổng doanh thu cước từ trước đến nay (các đơn đã hoàn tất)
+    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED'")
+    java.math.BigDecimal sumAllTimeCompletedRevenue();
+
+    // Tổng đơn giao thành công từ trước đến nay
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.currentStatus = 'DELIVERED'")
+    long countAllTimeDelivered();
+
+    // Tổng đơn hoàn hàng từ trước đến nay
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.currentStatus = 'RETURNED'")
+    long countAllTimeReturned();
 }

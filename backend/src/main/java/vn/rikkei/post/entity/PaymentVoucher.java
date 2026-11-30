@@ -85,6 +85,10 @@ public class PaymentVoucher {
     @Builder.Default
     private String disbursementMethod = "INTERNAL_WALLET"; // "INTERNAL_WALLET", "BANK_TRANSFER", "CASH"
 
+    @Column(name = "is_expense_proposal")
+    @Builder.Default
+    private Boolean isExpenseProposal = false;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

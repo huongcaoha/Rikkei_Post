@@ -16,4 +16,5 @@ public class CompleteReturnRequest {
     private String notes;         // Ghi chú hoàn trả
     private Double latitude;      // Tọa độ GPS hiện trường
     private Double longitude;     // Tọa độ GPS hiện trường
+    private Boolean collectedCashFromShop; // Xác nhận bưu tá đã thu tiền mặt cước hoàn hàng từ Shop nếu ví Shop không đủ tiền
 }

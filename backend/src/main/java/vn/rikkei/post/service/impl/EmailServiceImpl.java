@@ -96,6 +96,53 @@ public class EmailServiceImpl implements EmailService {
         sendHtmlEmail(toEmail, subject, content, null);
     }
 
+    @Async
+    @Override
+    public void sendLowStockAlertEmail(String toEmail, String managerName, String warehouseName, java.util.List<vn.rikkei.post.dto.supply.SupplyDto.InventoryDetailDto> lowStockItems) {
+        String subject = "[CẢNH BÁO TỒN KHO] Danh sách vật tư dưới mức tồn tối thiểu tại " + warehouseName;
+
+        StringBuilder rows = new StringBuilder();
+        int stt = 1;
+        for (vn.rikkei.post.dto.supply.SupplyDto.InventoryDetailDto item : lowStockItems) {
+            int current = item.getQuantity() != null ? item.getQuantity() : 0;
+            int min = item.getMinStockAlert() != null ? item.getMinStockAlert() : 5;
+            int diff = Math.max(0, min - current);
+            rows.append("<tr style='border-bottom: 1px solid #e5e7eb;'>")
+                .append("<td style='padding: 10px; text-align: center;'>").append(stt++).append("</td>")
+                .append("<td style='padding: 10px; font-weight: bold; color: #1f2937;'>").append(item.getItemCode()).append("</td>")
+                .append("<td style='padding: 10px;'>").append(item.getItemName()).append("</td>")
+                .append("<td style='padding: 10px; text-align: center;'>").append(item.getUnit() != null ? item.getUnit() : "Cái").append("</td>")
+                .append("<td style='padding: 10px; text-align: center; color: #dc2626; font-weight: bold;'>").append(current).append("</td>")
+                .append("<td style='padding: 10px; text-align: center; color: #4b5563;'>").append(min).append("</td>")
+                .append("<td style='padding: 10px; text-align: center; color: #b91c1c; font-weight: bold; background: #fef2f2;'>+").append(diff).append("</td>")
+                .append("</tr>");
+        }
+
+        String content = "<div style='font-family: Arial, sans-serif; max-width: 720px; margin: 0 auto; padding: 20px; border: 1px solid #e5e7eb; border-radius: 12px; background-color: #ffffff;'>"
+                + "<div style='text-align: center; margin-bottom: 20px;'>"
+                + "<h2 style='color: #dc2626; margin: 0;'>RIKKEI_POST - CẢNH BÁO TỒN KHO VẬT TƯ</h2>"
+                + "<p style='color: #6b7280; font-size: 14px;'>Hệ thống kiểm tra tự động định kỳ 6 tiếng</p>"
+                + "</div>"
+                + "<hr style='border: none; border-top: 1px solid #f3f4f6; margin: 15px 0;'/>"
+                + "<h3 style='color: #1f2937;'>Kính gửi Quản lý: " + (managerName != null ? managerName : "Quản lý kho") + ",</h3>"
+                + "<p style='color: #4b5563; line-height: 1.6;'>Hệ thống vừa hoàn tất quét tồn kho định kỳ tại <b>" + warehouseName + "</b> và phát hiện <b>" + lowStockItems.size() + "</b> mặt hàng đang ở mức tồn bằng hoặc thấp hơn ngưỡng cảnh báo tối thiểu.</p>"
+                + "<table style='width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 13px;'>"
+                + "<thead><tr style='background-color: #f9fafb; border-bottom: 2px solid #e5e7eb; color: #374151;'>"
+                + "<th style='padding: 10px;'>STT</th><th style='padding: 10px;'>Mã VT</th><th style='padding: 10px;'>Tên Vật Tư / Thiết Bị</th>"
+                + "<th style='padding: 10px;'>ĐVT</th><th style='padding: 10px;'>Tồn Hiện Tại</th><th style='padding: 10px;'>Ngưỡng Tối Thiểu</th><th style='padding: 10px;'>Thiếu Hụt</th>"
+                + "</tr></thead>"
+                + "<tbody>" + rows.toString() + "</tbody>"
+                + "</table>"
+                + "<div style='background: #fffbeb; border-left: 4px solid #f59e0b; padding: 12px 16px; margin: 20px 0; font-size: 13px; color: #92400e;'>"
+                + "⚠️ <b>Hành động đề xuất:</b> Quý Quản lý vui lòng khẩn trương tạo <b>Phiếu Nhập Kho</b> hoặc liên hệ Nhà cung cấp để kịp thời bổ sung vật tư, tránh làm gián đoạn tác nghiệp của các bưu cục."
+                + "</div>"
+                + "<hr style='border: none; border-top: 1px solid #f3f4f6; margin: 20px 0;'/>"
+                + "<p style='color: #6b7280; font-size: 12px; text-align: center;'>Hotline Kỹ thuật & Vật tư: 1900-RIKKEI | Email: vattu@rikkeipost.vn<br/>© 2026 Rikkei Post Logistics Platform - All rights reserved.</p>"
+                + "</div>";
+
+        sendHtmlEmail(toEmail, subject, content, null);
+    }
+
     private void sendHtmlEmail(String toEmail, String subject, String htmlContent, File attachment) {
         try {
             MimeMessage message = mailSender.createMimeMessage();

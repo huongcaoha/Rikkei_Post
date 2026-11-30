@@ -76,6 +76,16 @@ const AdminRoute: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   return children ? <>{children}</> : <Outlet />;
 };
 
+const HomeRedirect: React.FC = () => {
+  const { user } = useAuth();
+  const isAccountant = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ACCOUNTANT');
+  const isAdmin = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ADMIN');
+  if (isAccountant && !isAdmin) {
+    return <Navigate to="/accountant/dashboard" replace />;
+  }
+  return <Navigate to="/dashboard" replace />;
+};
+
 export const App: React.FC = () => {
   return (
     <AuthProvider>
@@ -94,7 +104,7 @@ export const App: React.FC = () => {
 
               {/* Protected Merchant Portal Routes */}
               <Route element={<ProtectedRoute />}>
-                <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                <Route path="/" element={<HomeRedirect />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/orders" element={<OrdersListPage />} />
                 <Route path="/orders/create" element={<CreateOrderPage />} />

@@ -14,6 +14,7 @@ import {
   message,
   Space,
   Descriptions,
+  Progress,
 } from 'antd';
 import {
   DollarSign,
@@ -28,11 +29,16 @@ import {
   Coins,
   Send,
   Sparkles,
+  Building2,
+  Wallet,
+  PackageCheck,
+  RotateCcw,
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { payrollApi } from '../api/payroll';
 import { paymentVoucherApi } from '../api/voucher';
 import { AccountantDashboard, PayrollRecord, PaymentVoucher } from '../types';
+import { AiExplanationPreview } from '../components/AiExplanationPreview';
 
 const { RangePicker } = DatePicker;
 const { TextArea } = Input;
@@ -224,80 +230,215 @@ export const AccountantDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 4 Cards Thống kê tài chính cốt lõi */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="shadow-xs border-emerald-100 bg-gradient-to-br from-emerald-50/50 to-white">
-            <Statistic
-              title={<span className="text-gray-600 font-medium text-xs">Tổng Tiền Thu Hộ (COD) Thu Được</span>}
-              value={dashboardData?.totalCodCollected || 0}
-              precision={0}
-              prefix={<Coins className="mr-2 text-emerald-600" size={20} />}
-              suffix="đ"
-              valueStyle={{ color: '#059669', fontWeight: 800 }}
-            />
-            <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-emerald-100/60 pt-2">
-              <span>Đã thu từ khách nhận</span>
-              <Tag color="success" className="m-0 text-[10px]">Tiền mặt + Chuyển khoản</Tag>
+      {/* KHỐI 1: BÁO CÁO TÀI CHÍNH TOÀN THỜI GIAN - TỔNG TIỀN CÔNG TY ĐANG NẮM GIỮ (TỪ TRƯỚC ĐẾN NAY) */}
+      <Card className="shadow-md border-2 border-emerald-300 bg-gradient-to-br from-emerald-900 via-teal-900 to-gray-900 text-white rounded-3xl overflow-hidden relative">
+        <div className="absolute right-0 top-0 bottom-0 w-96 bg-radial-at-tr from-emerald-500/10 to-transparent pointer-events-none" />
+        <div className="flex flex-col lg:flex-row items-stretch justify-between gap-6 relative z-10">
+          {/* Cột trái: Con số tổng tiền công ty hiện có */}
+          <div className="space-y-3 flex-1">
+            <div className="flex items-center space-x-2">
+              <span className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
+                <Building2 size={20} />
+              </span>
+              <div>
+                <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider block">
+                  BÁO CÁO QUẢN TRỊ TÀI CHÍNH TOÀN THỜI GIAN (ALL-TIME TREASURY)
+                </span>
+                <h2 className="text-lg font-black text-white m-0">
+                  Số Tiền Thực Tế Công Ty Đang Nắm Giữ
+                </h2>
+              </div>
             </div>
-          </Card>
-        </Col>
 
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="shadow-xs border-blue-100 bg-gradient-to-br from-blue-50/50 to-white">
-            <Statistic
-              title={<span className="text-gray-600 font-medium text-xs">Phải Chi Trả Khách Hàng (Shop)</span>}
-              value={dashboardData?.totalMerchantPayable || 0}
-              precision={0}
-              prefix={<CreditCard className="mr-2 text-blue-600" size={20} />}
-              suffix="đ"
-              valueStyle={{ color: '#2563eb', fontWeight: 800 }}
-            />
-            <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-blue-100/60 pt-2">
-              <span>Sau khấu trừ cước nếu có</span>
-              <span className="font-semibold text-blue-700">Ví / Chuyển khoản</span>
+            <div className="pt-1">
+              <div className="text-3xl sm:text-4xl font-black text-emerald-300 tracking-tight font-mono">
+                {(dashboardData?.allTimeCompanyCash || 0).toLocaleString()} <span className="text-xl font-bold text-emerald-400">đ</span>
+              </div>
+              <p className="text-xs text-gray-300 mt-1 max-w-xl leading-relaxed">
+                = (Tổng COD thu + Doanh thu cước hoàn tất + Tiền thu quỹ) - (COD đã đối soát chi trả Shop + Tổng chi phí đã duyệt + Lương đã trả)
+              </p>
             </div>
-          </Card>
-        </Col>
 
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="shadow-xs border-purple-100 bg-gradient-to-br from-purple-50/50 to-white">
-            <Statistic
-              title={<span className="text-gray-600 font-medium text-xs">Tổng Doanh Thu Cước Vận Chuyển</span>}
-              value={dashboardData?.totalShippingRevenue || 0}
-              precision={0}
-              prefix={<TrendingUp className="mr-2 text-purple-600" size={20} />}
-              suffix="đ"
-              valueStyle={{ color: '#7c3aed', fontWeight: 800 }}
-            />
-            <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-purple-100/60 pt-2">
-              <span>Đã duyệt chi phí:</span>
-              <span className="font-bold text-purple-700">
-                {(dashboardData?.approvedPaymentsAmount || 0).toLocaleString()} đ
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Tag color="cyan" className="rounded-lg text-[11px] font-semibold py-0.5 px-2.5">
+                ✓ Dữ liệu thực tế 100% từ Database
+              </Tag>
+              <Tag color="green" className="rounded-lg text-[11px] font-semibold py-0.5 px-2.5">
+                Đã hoàn tất: {((dashboardData?.allTimeDeliveredOrdersCount || 0) + (dashboardData?.allTimeReturnedOrdersCount || 0)).toLocaleString()} đơn hàng
+              </Tag>
+            </div>
+          </div>
+
+          {/* Cột phải: 4 chỉ số chi tiết minh bạch */}
+          <div className="grid grid-cols-2 gap-3 lg:w-5/12 bg-black/25 p-4 rounded-2xl border border-white/10 backdrop-blur-xs">
+            <div className="space-y-1">
+              <span className="text-[11px] text-gray-400 block flex items-center gap-1">
+                <TrendingUp size={13} className="text-purple-400" />
+                Cước lũy kế (All-Time):
+              </span>
+              <div className="text-sm font-bold text-purple-300 font-mono">
+                {(dashboardData?.allTimeShippingRevenue || 0).toLocaleString()} đ
+              </div>
+              <div className="text-[10px] text-gray-400">
+                {(dashboardData?.allTimeDeliveredOrdersCount || 0)} giao | {(dashboardData?.allTimeReturnedOrdersCount || 0)} hoàn
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-[11px] text-gray-400 block flex items-center gap-1">
+                <Coins size={13} className="text-emerald-400" />
+                Tổng COD đã thu hộ:
+              </span>
+              <div className="text-sm font-bold text-emerald-300 font-mono">
+                {(dashboardData?.allTimeCodCollected || 0).toLocaleString()} đ
+              </div>
+              <div className="text-[10px] text-gray-400">Toàn bộ khách nhận</div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-[11px] text-gray-400 block flex items-center gap-1">
+                <Wallet size={13} className="text-blue-400" />
+                COD tạm giữ của Shop:
+              </span>
+              <div className="text-sm font-bold text-blue-300 font-mono">
+                {(dashboardData?.allTimeCodHoldingForMerchants || 0).toLocaleString()} đ
+              </div>
+              <div className="text-[10px] text-gray-400">Chưa đối soát / Ví Shop</div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-[11px] text-gray-400 block flex items-center gap-1">
+                <Receipt size={13} className="text-rose-400" />
+                Tổng chi phí & Lương:
+              </span>
+              <div className="text-sm font-bold text-rose-300 font-mono">
+                {(dashboardData?.allTimeExpenses || 0).toLocaleString()} đ
+              </div>
+              <div className="text-[10px] text-gray-400">Đã giải ngân thực tế</div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* KHỐI 2: 4 Cards Thống kê tài chính trong kỳ (Dựa trên thông tin thực tế của đơn hàng giao thành công / hoàn hàng) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-gray-700 uppercase tracking-wide flex items-center gap-1.5">
+            <Coins size={15} className="text-emerald-600" />
+            Chỉ Số Tài Chính Trong Kỳ Thống Kê ({dateRange[0].format('DD/MM/YYYY')} - {dateRange[1].format('DD/MM/YYYY')})
+          </span>
+          <span className="text-xs text-gray-500 font-medium">
+            (Tính trên các đơn hoàn tất: {dashboardData?.periodDeliveredOrdersCount || 0} giao thành công, {dashboardData?.periodReturnedOrdersCount || 0} hoàn hàng)
+          </span>
+        </div>
+
+        <Row gutter={[16, 16]}>
+          <Col xs={24} sm={12} lg={6}>
+            <Card className="shadow-xs border-emerald-100 bg-gradient-to-br from-emerald-50/50 to-white rounded-2xl">
+              <Statistic
+                title={<span className="text-gray-600 font-medium text-xs">Tổng Tiền Thu Hộ (COD) Thu Được</span>}
+                value={dashboardData?.totalCodCollected || 0}
+                precision={0}
+                prefix={<Coins className="mr-2 text-emerald-600" size={20} />}
+                suffix="đ"
+                valueStyle={{ color: '#059669', fontWeight: 800 }}
+              />
+              <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-emerald-100/60 pt-2">
+                <span>{dashboardData?.periodDeliveredOrdersCount || 0} đơn giao thành công</span>
+                <Tag color="success" className="m-0 text-[10px]">Tiền mặt + QR</Tag>
+              </div>
+            </Card>
+          </Col>
+
+          <Col xs={24} sm={12} lg={6}>
+            <Card className="shadow-xs border-blue-100 bg-gradient-to-br from-blue-50/50 to-white rounded-2xl">
+              <Statistic
+                title={<span className="text-gray-600 font-medium text-xs">Phải Chi Trả Khách Hàng (Shop)</span>}
+                value={dashboardData?.totalMerchantPayable || 0}
+                precision={0}
+                prefix={<CreditCard className="mr-2 text-blue-600" size={20} />}
+                suffix="đ"
+                valueStyle={{ color: '#2563eb', fontWeight: 800 }}
+              />
+              <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-blue-100/60 pt-2">
+                <span>COD trừ cước Shop trả</span>
+                <span className="font-semibold text-blue-700">Ví / Chuyển khoản</span>
+              </div>
+            </Card>
+          </Col>
+
+          <Col xs={24} sm={12} lg={6}>
+            <Card className="shadow-xs border-purple-100 bg-gradient-to-br from-purple-50/50 to-white rounded-2xl">
+              <Statistic
+                title={<span className="text-gray-600 font-medium text-xs">Tổng Doanh Thu Cước Vận Chuyển</span>}
+                value={dashboardData?.totalShippingRevenue || 0}
+                precision={0}
+                prefix={<TrendingUp className="mr-2 text-purple-600" size={20} />}
+                suffix="đ"
+                valueStyle={{ color: '#7c3aed', fontWeight: 800 }}
+              />
+              <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-purple-100/60 pt-2">
+                <span>Từ {dashboardData?.periodDeliveredOrdersCount || 0} đơn giao + {dashboardData?.periodReturnedOrdersCount || 0} hoàn</span>
+                <span className="font-bold text-purple-700">Đã hoàn tất</span>
+              </div>
+            </Card>
+          </Col>
+
+          <Col xs={24} sm={12} lg={6}>
+            <Card className="shadow-xs border-rose-100 bg-gradient-to-br from-rose-50/50 to-white rounded-2xl">
+              <Statistic
+                title={<span className="text-gray-600 font-medium text-xs">Tổng Chi Tiêu (Voucher + Lương)</span>}
+                value={dashboardData?.totalExpenses || 0}
+                precision={0}
+                prefix={<Receipt className="mr-2 text-rose-600" size={20} />}
+                suffix="đ"
+                valueStyle={{ color: '#e11d48', fontWeight: 800 }}
+              />
+              <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-rose-100/60 pt-2">
+                <span>Lợi nhuận ròng:</span>
+                <span className={`font-black ${(dashboardData?.netProfit || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                  {(dashboardData?.netProfit || 0).toLocaleString()} đ
+                </span>
+              </div>
+            </Card>
+          </Col>
+        </Row>
+      </div>
+
+      {/* KHỐI 3: DANH MỤC CHI PHÍ THỰC TẾ (EXPENSE BREAKDOWN THỰC TẾ TỪ DATABASE) */}
+      {dashboardData?.expenseBreakdownByCategory && Object.keys(dashboardData.expenseBreakdownByCategory).length > 0 && (
+        <Card className="shadow-xs border-gray-200 rounded-2xl">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Receipt size={17} className="text-rose-600" />
+              <span className="font-bold text-xs text-gray-800 uppercase tracking-wide">
+                Chi Tiết Cơ Cấu Chi Phí Thực Tế Trong Kỳ
               </span>
             </div>
-          </Card>
-        </Col>
+            <span className="text-xs text-gray-500">
+              Tổng chi tiêu: <strong className="text-rose-600">{(dashboardData.totalExpenses || 0).toLocaleString()} đ</strong>
+            </span>
+          </div>
 
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="shadow-xs border-rose-100 bg-gradient-to-br from-rose-50/50 to-white">
-            <Statistic
-              title={<span className="text-gray-600 font-medium text-xs">Tổng Chi Tiêu (Voucher + Lương)</span>}
-              value={dashboardData?.totalExpenses || 0}
-              precision={0}
-              prefix={<Receipt className="mr-2 text-rose-600" size={20} />}
-              suffix="đ"
-              valueStyle={{ color: '#e11d48', fontWeight: 800 }}
-            />
-            <div className="text-[11px] text-gray-500 mt-2 flex justify-between items-center border-t border-rose-100/60 pt-2">
-              <span>Lợi nhuận ròng:</span>
-              <span className={`font-black ${(dashboardData?.netProfit || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                {(dashboardData?.netProfit || 0).toLocaleString()} đ
-              </span>
-            </div>
-          </Card>
-        </Col>
-      </Row>
+          <Row gutter={[16, 12]}>
+            {Object.entries(dashboardData.expenseBreakdownByCategory).map(([catName, amount]) => {
+              const totalExp = dashboardData.totalExpenses || 1;
+              const percent = Math.min(100, Math.round((Number(amount) / totalExp) * 100));
+              return (
+                <Col xs={24} sm={12} md={8} lg={6} key={catName}>
+                  <div className="p-3 rounded-xl border border-gray-100 bg-gray-50/70 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-gray-700 truncate">{catName}</span>
+                      <span className="font-bold text-rose-600 font-mono">{Number(amount).toLocaleString()} đ</span>
+                    </div>
+                    <Progress percent={percent} size="small" status="active" strokeColor="#e11d48" />
+                  </div>
+                </Col>
+              );
+            })}
+          </Row>
+        </Card>
+      )}
 
       {/* Tabs Quản lý Xét Duyệt: Phiếu Thu - Chi & Bảng Kê Lương */}
       <Card className="shadow-xs border-gray-200">
@@ -737,16 +878,8 @@ export const AccountantDashboardPage: React.FC = () => {
               </div>
             </div>
 
-            {/* AI Explanation Box */}
-            <div className="bg-purple-50 p-4 rounded-xl border border-purple-200 space-y-2">
-              <div className="flex items-center space-x-2 text-purple-900 font-bold text-xs">
-                <BrainCircuit size={17} className="text-purple-700" />
-                <span>BÁO CÁO GIẢI TRÌNH TÍNH LƯƠNG TỰ ĐỘNG BẰNG AI</span>
-              </div>
-              <div className="text-xs text-purple-950 whitespace-pre-line leading-relaxed font-mono bg-white p-3 rounded-lg border border-purple-100">
-                {selectedPayroll.aiExplanation || 'Chưa có phân tích giải trình từ AI.'}
-              </div>
-            </div>
+            {/* AI Explanation Box Preview */}
+            <AiExplanationPreview content={selectedPayroll.aiExplanation} />
           </div>
         )}
       </Modal>

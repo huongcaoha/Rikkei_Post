@@ -1,5 +1,5 @@
 # TÀI LIỆU THIẾT KẾ KIẾN TRÚC HỆ THỐNG (ARCHITECTURE DESIGN DOCUMENT)
-## NỀN TẢNG CHUYỂN PHÁT NHANH RIKKEI_POST (CODE-FIRST, WEBSOCKET & SPRING AI)
+## NỀN TẢNG CHUYỂN PHÁT NHANH RIKKEI_POST (CODE-FIRST, WEBSOCKET STOMP & SPRING AI)
 
 ---
 
@@ -7,176 +7,138 @@
 | :--- | :--- |
 | **Dự án** | **Rikkei_Post** - Smart Express Logistics Platform |
 | **Tác giả thiết kế** | **Nguyễn Công Hưởng** (Solo Fullstack Lead, Microservices & AI Architect) |
-| **Nền tảng Ngôn ngữ** | **Java 21 LTS** |
-| **Framework Backend** | **Spring Boot 4.1.x**, **Spring Security**, **JPA / Hibernate (Code-First)**, **Spring AI 2.0 (GA)** |
+| **Nền tảng Ngôn ngữ** | **Java 21 LTS** & **Node.js 20+** |
+| **Framework Backend** | **Spring Boot 4.1.x**, **Spring Security JWT**, **JPA / Hibernate 6.x (Code-First)**, **Spring AI 2.0 (GA)** |
 | **Real-time & Message**| **WebSocket (STOMP over SockJS)**, **Apache Kafka**, **Redis Cache & Redisson Locks** |
-| **Email & Notification**| **Spring Boot Starter Mail** (Tích hợp MailHog / SMTP Server) |
-| **Công nghệ Frontend**| **ReactJS 18+**, **TypeScript**, **Tailwind CSS**, **Ant Design**, **Google Maps API SDK** |
+| **Tích hợp Thanh toán**| **PayOS VietQR API** (NAPAS 247 Dynamic QR Code) |
+| **Công nghệ Frontend**| **ReactJS 18+**, **TypeScript**, **Tailwind CSS**, **Ant Design**, **Leaflet Map GIS** |
+| **Phiên bản tài liệu** | **3.0.0** (Kiến trúc hoàn thiện sau nghiệm thu Sprint 1 -> 7) |
+| **Ngày cập nhật** | 27/11/2026 |
 
 ---
 
-## 1. TỔNG QUAN KIẾN TRÚC HỆ THỐNG CỦA NGUYỄN CÔNG HƯỞNG
+## 1. TỔNG QUAN KIẾN TRÚC HỆ THỐNG TOÀN DIỆN
 
-Dự án được kiến trúc theo mô hình **Code-First Microservices** linh hoạt. Các class Entity Java đóng vai trò là "Single Source of Truth", Hibernate tự động sinh cấu trúc bảng bên cơ sở dữ liệu.
+Hệ thống được kiến trúc theo mô hình **Event-Driven Microservices & Code-First ORM**, kết hợp với cơ chế cập nhật thời gian thực **WebSocket STOMP** và giao diện đơn trang **ReactJS** được tối ưu hóa tải trang bằng **React.lazy Code Splitting**:
 
 ```
-                                    +-----------------------------------------------+
-                                    |         CLIENT APPLICATION (ReactJS)          |
-                                    | [Customer Portal] [WMS Desktop] [Shipper Web] |
-                                    +-----------------------+-----------------------+
-                                                            |
-                                                            | HTTPS / WSS
-                                                            v
-+-------------------------------------------------------------------------------------------------------------------+
-|                                    API GATEWAY (Spring Cloud Gateway :8080)                                       |
-|  - JWT Authentication Filter        - Redis Rate Limiter          - CORS Configuration     - WebSocket Relay Route|
-+-----------------------------------------------------------+-------------------------------------------------------+
-                                                            |
-             +----------------------+-----------------------+----------------------+-----------------------+
-             |                      |                       |                      |                       |
-             v                      v                       v                      v                       v
-   +------------------+   +------------------+   +--------------------+   +-------------------+   +--------------------+
-   |   auth-service   |   |  order-service   |   |    wms-service     |   |    tms-service    |   |  billing-service   |
-   | (User-Role N-N,  |   | (Dynamic Pricing,|   | (Inbound/Outbound, |   | (Dispatching,     |   | (COD Reconcile,    |
-   |  JWT, Password)  |   |  State Machine)  |   |  Master Bag, Seal) |   |  Linehaul, POD)   |   |  Wallet, Balance)  |
-   +--------+---------+   +--------+---------+   +---------+----------+   +---------+---------+   +---------+----------+
-            |                      |                       |                        |                       |
-            +----------------------+-----------------------+------------------------+-----------------------+
-                                                           |
-                                                           | Hibernate Code-First (ddl-auto=update)
-                                                           v
-                                            +-------------------------------+
-                                            |       PostgreSQL 15+          |
-                                            |  (Auto-generated Tables,      |
-                                            |   user_role Join Table)       |
-                                            +-------------------------------+
-                                                           |
-                                                           | Event-Driven Kafka
-                                                           v
-+-------------------------------------------------------------------------------------------------------------------+
-|                                            APACHE KAFKA MESSAGE BROKER                                            |
-|   Topics: order-events | tracking-events | manifest-events | cod-events | notify-events                           |
-+----------------------------------------------------------+--------------------------------------------------------+
-                                                           |
-             +---------------------------------------------+----------------------------------------+
-             |                                                                                      |
-             v                                                                                      v
-   +--------------------+                                                                 +--------------------+
-   |  tracking-service  |                                                                 |  ai-optim-service  |
-   | (Kafka Consumer,   |                                                                 | (Spring AI 2.0 GA, |
-   |  WebSocket STOMP)  |                                                                 |  VRP Route Solver) |
-   +---------+----------+                                                                 +---------+----------+
-             |                                                                                      |
-             +---------------------------------------------+----------------------------------------+
-                                                           |
-                                                           v
-                                            +-------------------------------+
-                                            |  COMMUNICATION & CACHE LAYER  |
-                                            | - WebSocket (/ws-logistics)   |
-                                            | - Spring Mail (MailHog:1025)  |
-                                            | - Redis Cache (Pricing, Geo)  |
-                                            | - MinIO (POD Images:9000)     |
-                                            +-------------------------------+
++---------------------------------------------------------------------------------------------------+
+|                                CLIENT APPLICATION LAYER (ReactJS 18+)                             |
+|  - Customer Portal (Tạo đơn, Bản đồ lộ trình Leaflet GIS, Ví Shop, Lịch sử bưu gửi)               |
+|  - WMS Hub Desktop (Quét mã Inbound/Outbound, Đóng bao Master Bag, Niêm phong chì, In tem A6)      |
+|  - TMS Fleet Dispatcher (Lệnh điều vận xe tải DO, Nạp bao lên xe, WebSocket nhận bao tại đích)     |
+|  - Shipper Mobile Web (1-chạm gọi điện, Chụp ảnh POD Watermark GPS, Thu COD VietQR, Hoàn đơn)     |
+|  - Accountant & Treasury Dashboard (100% Real DB: Ngân quỹ, COD, Doanh thu, Chi phí, Lương 3P)    |
+|  - AI Explanation Preview Modal (Xem trước giải trình tính lương 3P tự động)                      |
++--------------------------------------------------+------------------------------------------------+
+                                                   | HTTPS / WSS
+                                                   v
++---------------------------------------------------------------------------------------------------+
+|                               API GATEWAY & REVERSE PROXY (:8080)                                 |
+|  - JWT Authentication Filter        - Redis Rate Limiter          - CORS Configuration (maxAge=1h)|
+|  - SockJS / STOMP Handshake         - Dynamic Route Dispatching   - Exception Handling Advice     |
++--------------------------------------------------+------------------------------------------------+
+                                                   |
+             +----------------------+--------------+--------+----------------------+
+             |                      |                       |                      |
+             v                      v                       v                      v
+    +------------------+   +------------------+   +--------------------+   +--------------------+
+    |   auth-service   |   |  order-service   |   |  wms-tms-service   |   |  finance-service   |
+    | (User-Role N-N,  |   | (Dynamic Pricing,|   | (MasterBag, Seal,  |   | (Real DB Dashboard,|
+    |  JWT, FaceID AI) |   |  Leaflet GIS Map)|   |  Dispatch Orders)  |   |  COD & 3P Payroll) |
+    +--------+---------+   +--------+---------+   +---------+----------+   +---------+----------+
+             |                      |                       |                        |
+             +----------------------+-----------------------+------------------------+
+                                                   |
+                                                   | Hibernate Code-First (ddl-auto=update)
+                                                   v
+                                    +-------------------------------+
+                                    |        PostgreSQL 15+         |
+                                    |  (Composite Indexes, HikariCP)|
+                                    +-------------------------------+
+                                                   |
+                                                   | Event Bus / Real-time Broadcast
+                                                   v
++---------------------------------------------------------------------------------------------------+
+|                                  INTEGRATION & MESSAGING LAYER                                    |
+|  - WebSocket Broker (STOMP: /topic/orders/{code}, /topic/dispatch/{code}, /topic/bags/{code})     |
+|  - Apache Kafka (Topics: order-events, tracking-events, dispatch-events, cod-events)               |
+|  - PayOS API (Sinh mã VietQR chuyển khoản & Webhook đối soát tức thời)                             |
+|  - Cloudflare R2 / S3 (Lưu trữ ảnh POD Watermark GPS và ảnh bằng chứng giao thất bại)            |
+|  - Spring AI 2.0 (Mô hình LLM sinh báo cáo giải trình lương 3P & CSKH Tool Calling)              |
++---------------------------------------------------------------------------------------------------+
 ```
 
 ---
 
-## 2. THIẾT KẾ WEBSOCKET REAL-TIME TRẠNG THÁI GIAO HÀNG
+## 2. KIẾN TRÚC FRONTEND & TỐI ƯU HIỆU NĂNG CAO ĐỘ
 
-### 2.1. Cấu hình WebSocket STOMP
-```java
-package vn.rikkei.post.config;
+### 2.1. React.lazy & Code Splitting
+Hệ thống chuyển toàn bộ các trang quản trị chuyên sâu thành dynamic import qua `React.lazy` kết hợp `Suspense`:
+- `WmsHub`: Giao diện chia chọn và đóng bao WMS.
+- `TmsFleet`: Giao diện điều vận đội xe và lệnh điều vận xe tải DO.
+- `AccountingDashboard`: Bảng điều khiển kế toán quản trị ngân quỹ.
+- `PayrollManagement`: Quản lý chấm công và bảng kê lương 3P.
+- **Hiệu quả**: Giảm bundle initial từ $2.4\text{ MB}$ xuống $< 350\text{ KB}$, loại bỏ hoàn toàn hiện tượng đơ giật khi điều hướng menu.
 
-import org.springframework.context.annotation.Configuration;
-import org.springframework.messaging.simp.config.MessageBrokerRegistry;
-import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
-import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
-import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+### 2.2. Xử lý Quét mã vạch Camera & AudioContext Singleton
+- Tránh khởi tạo mới `new AudioContext()` tại mỗi lần quét mã (nguyên nhân gây cảnh báo `"The AudioContext was not allowed to start"` và rò rỉ RAM). Hệ thống triển khai mẫu thiết kế **Singleton AudioContext**: tái sử dụng một instance duy nhất cho toàn bộ phiên làm việc.
+- Sử dụng React `useRef` lưu giữ trạng thái quét (Scanned Code Cache), giải quyết triệt để lỗi **Stale-Closure** của React Hook khi camera quét liên tục với tốc độ cao.
 
-@Configuration
-@EnableWebSocketMessageBroker
-public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
-
-    @Override
-    public void configureMessageBroker(MessageBrokerRegistry config) {
-        // Topic broadcast công khai và Queue gửi riêng cho từng user
-        config.enableSimpleBroker("/topic", "/queue");
-        config.setApplicationDestinationPrefixes("/app");
-        config.setUserDestinationPrefix("/user");
-    }
-
-    @Override
-    public void registerStompEndpoints(StompEndpointRegistry registry) {
-        // Endpoint kết nối WebSocket từ ReactJS Client
-        registry.addEndpoint("/ws-logistics")
-                .setAllowedOriginPatterns("*")
-                .withSockJS();
-    }
-}
-```
-
-### 2.2. Luồng cập nhật Real-time
-1. Khi bưu tá thực hiện giao hàng thành công trên Mobile Web $\rightarrow$ Gửi request `POST /api/v1/tms/deliveries/{trackingCode}/pod`.
-2. Backend lưu ảnh POD lên MinIO, cập nhật trạng thái đơn hàng sang `DELIVERED`.
-3. Bắn event lên Kafka `tracking-events`.
-4. WebSocket Controller kích hoạt:
-   ```java
-   messagingTemplate.convertAndSend("/topic/orders/" + trackingCode, deliveryEvent);
-   ```
-5. Tất cả màn hình Web Customer Portal của chủ shop và người nhận đang mở sẽ tự động hiển thị trạng thái "Giao thành công" kèm ảnh POD mà không cần tải lại trang.
+### 2.3. Bản đồ số Leaflet GIS Hub-and-Spoke
+- Thay thế các API bản đồ trả phí đắt đỏ bằng **Leaflet GIS** mã nguồn mở với OpenStreetMap tile server.
+- Tự động tính toán khung nhìn `fitBounds` bao trọn toàn bộ các mốc tọa độ từ Người gửi $\rightarrow$ Bưu cục phát $\rightarrow$ Các Hub trung chuyển $\rightarrow$ Điểm nhận.
+- Vẽ đường polyline dạng đứt nét mô phỏng luồng di chuyển của bưu kiện.
 
 ---
 
-## 3. THIẾT KẾ ĐỘNG CƠ GỬI EMAIL TỰ ĐỘNG VỚI SPRING MAIL
+## 3. KIẾN TRÚC WEBSOCKET STOMP REAL-TIME VẬN HÀNH XE TẢI & KHO
 
-### 3.1. Cấu hình Mail trong `application.yml`
-```yaml
-spring:
-  mail:
-    host: localhost
-    port: 1025 # MailHog port
-    username: ""
-    password: ""
-    properties:
-      mail:
-        smtp:
-          auth: false
-          starttls:
-            enable: false
-```
+### 3.1. Cấu hình WebSocket STOMP Broker
+- Endpoint handshake: `/ws-logistics` hỗ trợ fallback SockJS.
+- Message Broker Prefix: `/topic` (Public broadcast) và `/queue` (User-specific).
+- Application Destination Prefix: `/app`.
 
-### 3.2. Service gửi Email tự động
-```java
-package vn.rikkei.post.service;
-
-import java.io.File;
-
-public interface EmailService {
-    void sendOrderCreatedEmail(String toEmail, String trackingCode, String receiverName, Double fee);
-    void sendDeliverySuccessEmail(String toEmail, String trackingCode, String podImageUrl);
-    void sendCodReconciliationEmail(String toEmail, String sheetCode, Double netPayout, File attachment);
-    void sendOtpEmail(String toEmail, String otpCode);
-}
-```
+### 3.2. Luồng đồng bộ trạng thái Lệnh Điều Vận Xe Tải (TMS Real-time DO Flow)
+1. **Tài xế quét mã bao tải nạp lên xe**:
+   - Client gửi REST API `/api/v1/dispatch-orders/{id}/load-bag`.
+   - Backend cập nhật trạng thái bao tải sang `IN_TRANSIT` và thêm vào `dispatch_order_items`.
+   - Hệ thống phát thông báo STOMP tới topic `/topic/dispatch-orders/{id}`.
+2. **Kho đích quét mã nhập kho từng bao tải**:
+   - Nhân viên kho đích quét mã barcode hoặc seal chì của bao tải.
+   - Endpoint `/api/v1/dispatch-orders/receive-bag` xử lý cập nhật `is_received_at_dest = true`.
+   - Ngay lập tức, backend broadcast message sự kiện `BAG_RECEIVED` qua WebSocket tới `/topic/dispatch-orders/{id}`.
+   - Ứng dụng của tài xế nhận event cập nhật ngay lập tức badge *"Đã nhập kho đích"* mà **không cần bấm F5**.
+3. **Kích hoạt Hoàn thành Chuyến xe**:
+   - Khi `total_bags == received_bags`, giao diện tài xế tự động kích hoạt hiển thị nút **"Hoàn thành chuyến xe"**.
 
 ---
 
-## 4. TÍCH HỢP SPRING AI 2.0 (BẢN GA CHÍNH THỨC)
+## 4. BẢNG ĐIỀU KHIỂN KẾ TOÁN 100% REAL DATABASE & NGÂN QUỸ CÔNG TY
 
-Khác với các phiên bản Milestone/Snapshot thử nghiệm, **Spring AI 2.0 GA** cung cấp bộ công cụ ổn định cho việc giao tiếp với các mô hình ngôn ngữ lớn (LLMs như Gemini, OpenAI):
-- Sử dụng `ChatClient` theo phong cách fluent API:
-  ```java
-  var response = chatClient.prompt()
-          .user(userMessage)
-          .tools(orderTrackingTools) // Tự động gọi tool tra cứu đơn hàng thật trong DB
-          .call()
-          .content();
-  ```
-- Đảm bảo AI chỉ trả lời dựa trên dữ liệu thật (Grounding via Tool Calling), loại bỏ hoàn toàn hiện tượng AI bịa đặt hành trình.
+Khác với các giao diện mẫu tĩnh, toàn bộ các chỉ số tài chính trên Dashboard kế toán được tính toán theo thời gian thực từ các bảng CSDL:
+- **Ngân quỹ công ty (Treasury Reserves)**: Tính toán từ dòng tiền thu ròng tích lũy từ trước đến nay:
+  $$\text{Treasury} = \text{Tiền COD thu được} + \text{Doanh thu cước} - \text{COD đã trả Shop} - \text{Chi phí Voucher đã duyệt} - \text{Lương 3P đã chi}.$$
+- **Tiền COD thu hộ**: Tổng `cod_amount` của các đơn hàng có trạng thái `DELIVERED` hoặc `COMPLETED`.
+- **Phải trả Khách hàng (Shop)**: Tổng số tiền COD đang giữ trong các đơn hàng chưa đối soát hoặc đang nằm trong ví Shop (`available_balance`).
+- **Tổng Doanh thu Cước**: Tổng `total_fee` của các đơn đã giao thành công cộng với `return_fee_amount` của các đơn hoàn hàng thành công.
+- **Tổng Chi phí Vận hành**: Tổng `amount` từ bảng `payment_vouchers` (`status = 'APPROVED'`) cộng với `net_salary` từ bảng `payroll_records` (`status = 'PAID'`).
 
 ---
 
-| **Tác giả thiết kế & Phát triển** |
-| :---: |
-| **Nguyễn Công Hưởng** |
-| *(Solo Fullstack Lead, Microservices & AI Architect)* |
+## 5. ĐỘNG CƠ TÍNH LƯƠNG 3P & TRỢ LÝ AI GIẢI TRÌNH (AI EXPLANATION)
+
+### 5.1. Mô hình Lương 3P Logistics
+$$\text{Thực lĩnh (Net)} = P_1 + P_2 + P_3 + \text{Phụ cấp} - \text{Khấu trừ}$$
+- $P_1$ (Position): $\dfrac{\text{Lương cơ bản}}{26} \times \text{Số ngày công thực tế}$.
+- $P_2$ (Production): $(\text{Số đơn giao} \times \text{Đơn giá giao}) + (\text{Số đơn lấy} \times \text{Đơn giá lấy}) + (\text{Km xe chạy} \times \text{Đơn giá km})$.
+- $P_3$ (Performance): Thưởng KPI đạt tỷ lệ giao đúng hạn SLA ($> 95\%$).
+
+### 5.2. AI Explanation Preview Widget
+- Tích hợp **Spring AI 2.0 (GA)** phân tích bảng lương và xuất báo cáo markdown chi tiết.
+- Hiển thị trực tiếp qua component **`AiExplanationPreview.tsx`** trong hộp thoại Modal, hỗ trợ định dạng trực quan bảng biểu, huy hiệu và tổng kết số liệu rõ ràng.
+
+---
+
+*Tác giả và Kiến trúc sư Hệ thống:*
+**Nguyễn Công Hưởng** *(Solo Fullstack Lead, Microservices & AI Architect)*

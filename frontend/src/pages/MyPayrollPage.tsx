@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { payrollApi } from '../api/payroll';
 import { PayrollRecord } from '../types';
+import { AiExplanationPreview } from '../components/AiExplanationPreview';
 
 export const MyPayrollPage: React.FC = () => {
   const [payrolls, setPayrolls] = useState<PayrollRecord[]>([]);
@@ -272,15 +273,7 @@ export const MyPayrollPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-purple-50 p-4 rounded-xl border border-purple-200 space-y-2">
-              <div className="flex items-center space-x-2 text-purple-900 font-bold text-xs">
-                <BrainCircuit size={17} className="text-purple-700" />
-                <span>BÁO CÁO GIẢI TRÌNH CỦA TRÍ TUỆ NHÂN TẠO AI</span>
-              </div>
-              <div className="text-xs text-purple-950 whitespace-pre-line leading-relaxed font-mono bg-white p-3 rounded-lg border border-purple-100">
-                {selectedPayroll.aiExplanation}
-              </div>
-            </div>
+            <AiExplanationPreview content={selectedPayroll.aiExplanation} />
           </div>
         )}
       </Modal>

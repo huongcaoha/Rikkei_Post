@@ -53,6 +53,8 @@ public class ShipperServiceImpl implements ShipperService {
     private final ShipperCashSubmissionRepository cashSubmissionRepository;
     private final PayOS payOS;
     private final vn.rikkei.post.service.RedisService redisService;
+    private final vn.rikkei.post.repository.MerchantWalletRepository walletRepository;
+    private final vn.rikkei.post.repository.WalletTransactionRepository transactionRepository;
     private final Map<Long, String> warehouseNameCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private String getWarehouseName(Long warehouseId) {
@@ -1682,18 +1684,66 @@ public class ShipperServiceImpl implements ShipperService {
         order.setAssignedShipperId(shipper.getId());
         order.setAssignedShipperName(shipper.getFullName());
         order.setAssignedShipperPhone(shipper.getPhoneNumber());
+
+        // Kiểm tra tiền cước hoàn hàng và số dư ví Shop:
+        BigDecimal returnFee = order.getTotalFee() != null && order.getTotalFee().compareTo(BigDecimal.ZERO) > 0
+                ? order.getTotalFee()
+                : (order.getShippingFee() != null ? order.getShippingFee() : BigDecimal.ZERO);
+        order.setReturnFeeAmount(returnFee);
+
+        String feeLogNote = "";
+        if (Boolean.TRUE.equals(order.getIsShopReturnFeeCollected())) {
+            feeLogNote = String.format(" [Cước hoàn: %s đ - ĐÃ THU từ trước qua %s].",
+                    returnFee.toPlainString(), order.getReturnFeePaidMethod());
+        } else if (order.getMerchantId() != null) {
+            vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(order.getMerchantId()).orElse(null);
+            if (wallet != null && wallet.getAvailableBalance() != null && wallet.getAvailableBalance().compareTo(returnFee) >= 0 && returnFee.compareTo(BigDecimal.ZERO) > 0) {
+                // Ví Shop ĐỦ TIỀN -> Tự động trừ tiền trong tài khoản của Shop và cập nhật trạng thái đơn hàng là đã thu tiền ship của shop
+                wallet.setAvailableBalance(wallet.getAvailableBalance().subtract(returnFee));
+                walletRepository.save(wallet);
+
+                String txCode = "TX-RET-" + System.currentTimeMillis();
+                vn.rikkei.post.entity.WalletTransaction tx = vn.rikkei.post.entity.WalletTransaction.builder()
+                        .merchantId(order.getMerchantId())
+                        .walletId(wallet.getId())
+                        .transactionCode(txCode)
+                        .transactionType("RETURN_FEE_DEDUCTION")
+                        .amount(returnFee)
+                        .balanceAfter(wallet.getAvailableBalance())
+                        .status("COMPLETED")
+                        .referenceCode(cleanCode)
+                        .description("Tự động trừ tiền cước hoàn hàng cho bưu gửi " + cleanCode)
+                        .build();
+                transactionRepository.save(tx);
+
+                order.setIsShopReturnFeeCollected(true);
+                order.setReturnFeePaidMethod("WALLET");
+                feeLogNote = String.format(" [TÀI CHÍNH VÍ SHOP: Đã tự động trừ %s đ cước hoàn hàng từ ví của Shop. Trạng thái: ĐÃ THU CƯỚC HOÀN].",
+                        returnFee.toPlainString());
+                log.info("🎉 Đã tự động trừ ví Shop {} số tiền {} đ cước hoàn cho đơn {}", order.getMerchantId(), returnFee, cleanCode);
+            } else {
+                // Ví Shop KHÔNG ĐỦ TIỀN -> Đánh dấu chưa thu cước, bưu tá cần thu tiền mặt khi đến giao tận nơi cho shop
+                order.setIsShopReturnFeeCollected(false);
+                order.setReturnFeePaidMethod(null);
+                feeLogNote = String.format(" [TÀI CHÍNH VÍ SHOP: Số dư ví Shop không đủ để trừ cước hoàn (%s đ). Bưu tá cần thu tiền mặt trực tiếp từ chủ Shop khi hoàn hàng].",
+                        returnFee.toPlainString());
+                log.info("⚠️ Ví Shop {} không đủ tiền để trừ cước hoàn {} đ cho đơn {}", order.getMerchantId(), returnFee, cleanCode);
+            }
+        }
+
         Order saved = saveOrderAndEvictCache(order);
 
         LocalDateTime now = LocalDateTime.now();
         String timeStr = now.format(TIME_FORMATTER);
 
         String desc = String.format(
-                "Bưu tá %s (SĐT: %s) đã quét xuất kho bưu cục lấy kiện hàng chuyển hoàn và đang trên đường mang đi trả cho Shop/Người gửi (%s) tại địa chỉ %s vào lúc %s.",
+                "Bưu tá %s (SĐT: %s) đã quét xuất kho bưu cục lấy kiện hàng chuyển hoàn và đang trên đường mang đi trả cho Shop/Người gửi (%s) tại địa chỉ %s vào lúc %s.%s",
                 shipper.getFullName(),
                 shipper.getPhoneNumber() != null ? shipper.getPhoneNumber() : "N/A",
                 order.getSenderName() != null ? order.getSenderName() : "Shop",
                 order.getSenderAddress() != null ? order.getSenderAddress() : "Địa chỉ Shop",
-                timeStr);
+                timeStr,
+                feeLogNote);
 
         String poName = "Bưu cục phát";
         if (order.getAssignedPostOfficeId() != null) {
@@ -1757,6 +1807,21 @@ public class ShipperServiceImpl implements ShipperService {
                 ? request.getReceiverName().trim()
                 : (order.getSenderName() != null ? order.getSenderName() : "Chủ Shop / Người gửi");
 
+        // Xử lý xác nhận thu tiền cước hoàn hàng nếu trước đó chưa thu từ ví Shop:
+        String feeCompletedDesc = "";
+        if (!Boolean.TRUE.equals(order.getIsShopReturnFeeCollected())) {
+            order.setIsShopReturnFeeCollected(true);
+            order.setReturnFeePaidMethod("CASH");
+            feeCompletedDesc = String.format(" [Bưu tá đã thu tiền mặt cước hoàn %s đ trực tiếp từ chủ Shop].",
+                    order.getReturnFeeAmount() != null ? order.getReturnFeeAmount().toPlainString() : "0");
+            log.info("Bưu tá {} đã xác nhận thu tiền mặt cước hoàn hàng {} đ từ chủ Shop cho đơn {}",
+                    shipper.getFullName(), order.getReturnFeeAmount(), cleanCode);
+        } else {
+            feeCompletedDesc = String.format(" [Cước hoàn %s đ đã được thanh toán qua %s].",
+                    order.getReturnFeeAmount() != null ? order.getReturnFeeAmount().toPlainString() : "0",
+                    order.getReturnFeePaidMethod() != null ? order.getReturnFeePaidMethod() : "Ví Shop");
+        }
+
         order.setCurrentStatus("RETURNED");
         order.setDeliveredAt(now);
         order.setPodPhotoUrl(photo.trim()); // Lưu ảnh chụp bằng chứng hoàn hàng
@@ -1786,13 +1851,14 @@ public class ShipperServiceImpl implements ShipperService {
                 : "";
 
         String desc = String.format(
-                "Bưu tá %s (SĐT: %s) đã hoàn trả kiện hàng tận tay cho người gửi (%s) tại địa chỉ %s vào lúc %s thành công. Người nhận tại Shop: %s. Đã lưu ảnh chụp bằng chứng hoàn hàng hiện trường.%s",
+                "Bưu tá %s (SĐT: %s) đã hoàn trả kiện hàng tận tay cho người gửi (%s) tại địa chỉ %s vào lúc %s thành công. Người nhận tại Shop: %s. Đã lưu ảnh chụp bằng chứng hoàn hàng hiện trường.%s%s",
                 shipper.getFullName(),
                 shipper.getPhoneNumber() != null ? shipper.getPhoneNumber() : "N/A",
                 order.getSenderName() != null ? order.getSenderName() : "Shop",
                 order.getSenderAddress() != null ? order.getSenderAddress() : "Địa chỉ Shop",
                 timeStr,
                 receiverAtShop,
+                feeCompletedDesc,
                 noteInfo);
 
         OrderTrackingLog logEntry = OrderTrackingLog.builder()
@@ -2376,6 +2442,9 @@ public class ShipperServiceImpl implements ShipperService {
                 .paymentMethod(order.getPaymentMethod())
                 .isReconciled(order.getIsReconciled())
                 .reconciliationSheetCode(order.getReconciliationSheetCode())
+                .isShopReturnFeeCollected(order.getIsShopReturnFeeCollected())
+                .returnFeePaidMethod(order.getReturnFeePaidMethod())
+                .returnFeeAmount(order.getReturnFeeAmount())
                 .isCashSettled(order.getIsCashSettled())
                 .settledCashAmount(settled)
                 .remainingCashAmount(remaining)

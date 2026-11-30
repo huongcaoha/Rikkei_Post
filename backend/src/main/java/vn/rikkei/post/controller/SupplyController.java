@@ -18,7 +18,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/supplies")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER', 'POST_OFFICE_MANAGER', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF')")
+@PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER', 'POST_OFFICE_MANAGER', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF', 'ACCOUNTANT')")
 public class SupplyController {
 
     private final SupplyService supplyService;
@@ -46,7 +46,7 @@ public class SupplyController {
     }
 
     @PostMapping("/warehouses")
-    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<SupplyWarehouse>> createWarehouse(
             @Valid @RequestBody SupplyDto.CreateWarehouseRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails
@@ -57,7 +57,7 @@ public class SupplyController {
     }
 
     @PutMapping("/warehouses/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<SupplyWarehouse>> updateWarehouse(
             @PathVariable Long id,
             @Valid @RequestBody SupplyDto.CreateWarehouseRequest request,
@@ -127,16 +127,12 @@ public class SupplyController {
 
     @PutMapping("/inventories")
     @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
-    public ResponseEntity<ApiResponse<SupplyInventory>> updateStock(
+    public ResponseEntity<ApiResponse<Void>> updateStock(
             @RequestBody Map<String, Object> payload
     ) {
-        Long warehouseId = Long.valueOf(payload.get("warehouseId").toString());
-        Long itemId = Long.valueOf(payload.get("itemId").toString());
-        int quantity = Integer.parseInt(payload.get("quantity").toString());
-        int damagedQuantity = payload.containsKey("damagedQuantity") ? Integer.parseInt(payload.get("damagedQuantity").toString()) : 0;
-
-        SupplyInventory inv = supplyService.updateInventoryQuantity(warehouseId, itemId, quantity, damagedQuantity);
-        return ResponseEntity.ok(ApiResponse.success(inv, "Cập nhật số lượng tồn kho thành công"));
+        return ResponseEntity.badRequest().body(ApiResponse.error(
+                "Chức năng cập nhật tồn kho thủ công đã bị vô hiệu hóa! Tồn kho chỉ được sửa đổi thông qua phiếu nhập và xuất kho có trạng thái thành công."
+        ));
     }
 
     // ================= PHIẾU XUẤT NHẬP KHO =================
@@ -167,6 +163,31 @@ public class SupplyController {
         return ResponseEntity.ok(ApiResponse.success(ticket, "Tạo phiếu xuất/nhập kho thành công"));
     }
 
+    @PutMapping("/tickets/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    public ResponseEntity<ApiResponse<SupplyDto.SupplyTicketResponse>> updateTicket(
+            @PathVariable Long id,
+            @RequestBody SupplyDto.UpdateTicketRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        SupplyDto.SupplyTicketResponse ticket = supplyService.updateTicket(id, request, userId);
+        return ResponseEntity.ok(ApiResponse.success(ticket, "Cập nhật phiếu xuất kho thành công"));
+    }
+
+    @PutMapping("/tickets/{id}/cancel")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    public ResponseEntity<ApiResponse<SupplyDto.SupplyTicketResponse>> cancelTicket(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> payload,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        String reason = payload != null ? payload.get("reason") : null;
+        SupplyDto.SupplyTicketResponse ticket = supplyService.cancelTicket(id, userId, reason);
+        return ResponseEntity.ok(ApiResponse.success(ticket, "Đã hủy phiếu xuất kho thành công"));
+    }
+
     @PostMapping("/tickets/{id}/confirm-received")
     @PreAuthorize("hasAnyRole('ADMIN', 'POST_OFFICE_MANAGER', 'INVENTORY_MANAGER', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF')")
     public ResponseEntity<ApiResponse<SupplyDto.SupplyTicketResponse>> confirmReceivedTicket(
@@ -182,39 +203,144 @@ public class SupplyController {
     // ================= PHIẾU THU HỒI ĐỒ HỎNG =================
 
     @GetMapping("/recalls")
-    public ResponseEntity<ApiResponse<List<EquipmentRecallTicket>>> getRecallTickets(
+    public ResponseEntity<ApiResponse<List<SupplyDto.RecallTicketResponse>>> getRecallTickets(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long postOfficeId
     ) {
-        List<EquipmentRecallTicket> list = supplyService.getRecallTickets(status, postOfficeId);
+        List<SupplyDto.RecallTicketResponse> list = supplyService.getRecallTickets(status, postOfficeId);
         return ResponseEntity.ok(ApiResponse.success(list));
     }
 
     @GetMapping("/recalls/{id}")
-    public ResponseEntity<ApiResponse<EquipmentRecallTicket>> getRecallById(@PathVariable Long id) {
-        EquipmentRecallTicket ticket = supplyService.getRecallTicketById(id);
+    public ResponseEntity<ApiResponse<SupplyDto.RecallTicketResponse>> getRecallById(@PathVariable Long id) {
+        SupplyDto.RecallTicketResponse ticket = supplyService.getRecallTicketById(id);
         return ResponseEntity.ok(ApiResponse.success(ticket));
     }
 
     @PostMapping("/recalls")
-    public ResponseEntity<ApiResponse<EquipmentRecallTicket>> createRecallTicket(
+    public ResponseEntity<ApiResponse<SupplyDto.RecallTicketResponse>> createRecallTicket(
             @Valid @RequestBody SupplyDto.CreateRecallRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         Long userId = userDetails != null ? userDetails.getId() : 1L;
-        EquipmentRecallTicket ticket = supplyService.createRecallTicket(request, userId);
+        SupplyDto.RecallTicketResponse ticket = supplyService.createRecallTicket(request, userId);
         return ResponseEntity.ok(ApiResponse.success(ticket, "Tạo phiếu thu hồi đồ hỏng thành công (Trạng thái: Chờ thu hồi)"));
     }
 
     @PostMapping("/recalls/{id}/resolve")
     @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
-    public ResponseEntity<ApiResponse<EquipmentRecallTicket>> resolveRecallTicket(
+    public ResponseEntity<ApiResponse<SupplyDto.RecallTicketResponse>> resolveRecallTicket(
             @PathVariable Long id,
             @Valid @RequestBody SupplyDto.ResolveRecallRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         Long userId = userDetails != null ? userDetails.getId() : 1L;
-        EquipmentRecallTicket ticket = supplyService.resolveRecallTicket(id, request, userId);
+        SupplyDto.RecallTicketResponse ticket = supplyService.resolveRecallTicket(id, request, userId);
         return ResponseEntity.ok(ApiResponse.success(ticket, "Đã xác nhận thu hồi thiết bị hỏng thành công"));
+    }
+
+    // ================= VẬT TƯ & TÀI SẢN CẤP CHO KHO HUB / BƯU CỤC =================
+
+    @GetMapping("/post-office-assets")
+    public ResponseEntity<ApiResponse<List<SupplyDto.PostOfficeAssetResponse>>> getPostOfficeAssets(
+            @RequestParam(required = false) Long postOfficeId
+    ) {
+        List<SupplyDto.PostOfficeAssetResponse> list = supplyService.getPostOfficeAssets(postOfficeId);
+        return ResponseEntity.ok(ApiResponse.success(list));
+    }
+
+    // ================= QUẢN LÝ VẬT TƯ HỎNG & BÁN PHẾ LIỆU =================
+
+    @GetMapping("/damaged-inventory")
+    public ResponseEntity<ApiResponse<List<SupplyDto.InventoryDetailDto>>> getDamagedInventories(
+            @RequestParam(required = false) Long warehouseId
+    ) {
+        List<SupplyDto.InventoryDetailDto> list = supplyService.getDamagedInventories(warehouseId);
+        return ResponseEntity.ok(ApiResponse.success(list));
+    }
+
+    @PostMapping("/scrap-sales")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    public ResponseEntity<ApiResponse<SupplyDto.ScrapSaleResponse>> createScrapSale(
+            @Valid @RequestBody SupplyDto.CreateScrapSaleRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        SupplyDto.ScrapSaleResponse response = supplyService.createScrapSale(request, userId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã tạo phiếu xuất bán phế liệu thành công (Chờ Kế toán phê duyệt)"));
+    }
+
+    @GetMapping("/scrap-sales")
+    public ResponseEntity<ApiResponse<List<SupplyDto.ScrapSaleResponse>>> getScrapSales(
+            @RequestParam(required = false) Long warehouseId
+    ) {
+        List<SupplyDto.ScrapSaleResponse> list = supplyService.getScrapSales(warehouseId);
+        return ResponseEntity.ok(ApiResponse.success(list));
+    }
+
+    @GetMapping("/scrap-sales/{id}")
+    public ResponseEntity<ApiResponse<SupplyDto.ScrapSaleResponse>> getScrapSaleById(@PathVariable Long id) {
+        SupplyDto.ScrapSaleResponse response = supplyService.getScrapSaleById(id);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PostMapping("/scrap-sales/{id}/approve")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<SupplyDto.ScrapSaleResponse>> approveScrapSale(
+            @PathVariable Long id,
+            @RequestBody(required = false) SupplyDto.ApproveScrapSaleRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        SupplyDto.ScrapSaleResponse response = supplyService.approveScrapSale(id, request, userId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Kế toán đã phê duyệt phiếu xuất bán phế liệu thành công"));
+    }
+
+    @PostMapping("/scrap-sales/{id}/reject")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<SupplyDto.ScrapSaleResponse>> rejectScrapSale(
+            @PathVariable Long id,
+            @Valid @RequestBody SupplyDto.RejectScrapSaleRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        SupplyDto.ScrapSaleResponse response = supplyService.rejectScrapSale(id, request, userId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Kế toán đã từ chối phê duyệt phiếu xuất bán phế liệu"));
+    }
+
+    @PostMapping("/scrap-sales/{id}/transfer-money")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    public ResponseEntity<ApiResponse<SupplyDto.ScrapSaleResponse>> transferScrapSaleMoney(
+            @PathVariable Long id,
+            @RequestBody(required = false) SupplyDto.TransferScrapSaleMoneyRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        SupplyDto.ScrapSaleResponse response = supplyService.transferScrapSaleMoney(id, request, userId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Quản lý kho đã gửi thông báo bàn giao tiền bán phế liệu cho Kế toán"));
+    }
+
+    @PostMapping("/scrap-sales/{id}/confirm-payment")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<SupplyDto.ScrapSaleResponse>> confirmScrapSalePayment(
+            @PathVariable Long id,
+            @RequestBody(required = false) SupplyDto.ConfirmScrapSalePaymentRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long userId = userDetails != null ? userDetails.getId() : 1L;
+        SupplyDto.ScrapSaleResponse response = supplyService.confirmScrapSalePayment(id, request, userId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Kế toán đã xác nhận nhận đủ tiền bán và tự động tạo Phiếu Thu vào quỹ công ty"));
+    }
+
+    // ================= TRIGGER CẢNH BÁO TỒN KHO THỦ CÔNG =================
+
+    @PostMapping("/check-low-stock-alert")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INVENTORY_MANAGER')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> triggerLowStockAlert() {
+        int count = supplyService.triggerLowStockAlert();
+        return ResponseEntity.ok(ApiResponse.success(
+                Map.of("emailsSent", count, "status", "SUCCESS"),
+                "Đã quét danh mục tồn kho và gửi " + count + " email cảnh báo thành công!"
+        ));
     }
 }

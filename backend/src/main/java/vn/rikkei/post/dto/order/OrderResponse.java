@@ -81,6 +81,11 @@ public class OrderResponse {
     private BigDecimal remainingCashAmount;
     private String cashSubmissionCode;
 
+    // Hoàn hàng & Thu cước Shop
+    private Boolean isShopReturnFeeCollected;
+    private String returnFeePaidMethod;
+    private BigDecimal returnFeeAmount;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

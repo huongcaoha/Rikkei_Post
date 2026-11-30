@@ -22,4 +22,10 @@ public interface PayrollRecordRepository extends JpaRepository<PayrollRecord, Lo
 
     @Query("SELECT COALESCE(SUM(p.netSalary), 0) FROM PayrollRecord p WHERE p.status = 'PAID' AND p.month = :month AND p.year = :year")
     BigDecimal sumPaidSalaries(@Param("month") Integer month, @Param("year") Integer year);
+
+    @Query("SELECT COALESCE(SUM(p.netSalary), 0) FROM PayrollRecord p WHERE (p.status = 'PAID' OR p.status = 'APPROVED') AND ((p.year > :startYear OR (p.year = :startYear AND p.month >= :startMonth)) AND (p.year < :endYear OR (p.year = :endYear AND p.month <= :endMonth)))")
+    BigDecimal sumPaidSalariesInPeriod(@Param("startMonth") Integer startMonth, @Param("startYear") Integer startYear, @Param("endMonth") Integer endMonth, @Param("endYear") Integer endYear);
+
+    @Query("SELECT COALESCE(SUM(p.netSalary), 0) FROM PayrollRecord p WHERE p.status = 'PAID' OR p.status = 'APPROVED'")
+    BigDecimal sumAllTimePaidSalaries();
 }

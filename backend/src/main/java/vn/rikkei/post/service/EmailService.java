@@ -19,4 +19,6 @@ public interface EmailService {
     void sendOtpEmail(String toEmail, String otpCode);
 
     void sendRegistrationOtpEmail(String toEmail, String fullName, String otpCode);
+
+    void sendLowStockAlertEmail(String toEmail, String managerName, String warehouseName, java.util.List<vn.rikkei.post.dto.supply.SupplyDto.InventoryDetailDto> lowStockItems);
 }

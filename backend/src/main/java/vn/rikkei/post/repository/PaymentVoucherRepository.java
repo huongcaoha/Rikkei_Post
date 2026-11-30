@@ -24,5 +24,14 @@ public interface PaymentVoucherRepository extends JpaRepository<PaymentVoucher, 
     @Query("SELECT COALESCE(SUM(v.amount), 0) FROM PaymentVoucher v WHERE v.voucherType = 'RECEIPT' AND v.status = 'APPROVED' AND v.createdAt >= :startDate AND v.createdAt <= :endDate")
     BigDecimal sumApprovedReceipts(@Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
 
+    @Query("SELECT v.category, COALESCE(SUM(v.amount), 0) FROM PaymentVoucher v WHERE v.voucherType = 'PAYMENT' AND v.status = 'APPROVED' AND v.createdAt >= :startDate AND v.createdAt <= :endDate GROUP BY v.category")
+    List<Object[]> sumApprovedPaymentsGroupByCategory(@Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
+
+    @Query("SELECT COALESCE(SUM(v.amount), 0) FROM PaymentVoucher v WHERE v.voucherType = 'PAYMENT' AND v.status = 'APPROVED'")
+    BigDecimal sumAllTimeApprovedPayments();
+
+    @Query("SELECT COALESCE(SUM(v.amount), 0) FROM PaymentVoucher v WHERE v.voucherType = 'RECEIPT' AND v.status = 'APPROVED'")
+    BigDecimal sumAllTimeApprovedReceipts();
+
     long countByStatus(String status);
 }

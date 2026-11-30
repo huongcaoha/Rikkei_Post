@@ -129,6 +129,9 @@ export interface Order {
   settledCashAmount?: number;
   remainingCashAmount?: number;
   cashSubmissionCode?: string;
+  isShopReturnFeeCollected?: boolean;
+  returnFeePaidMethod?: string;
+  returnFeeAmount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -152,6 +155,7 @@ export interface CompleteReturnRequest {
   notes?: string;
   latitude?: number;
   longitude?: number;
+  collectedCashFromShop?: boolean;
 }
 
 export interface DeliveryFailureRequest {
@@ -883,6 +887,7 @@ export interface PaymentVoucher {
   approvedAt?: string;
   rejectionReason?: string;
   disbursementMethod?: string;
+  isExpenseProposal?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -974,6 +979,18 @@ export interface AccountantDashboard {
   approvedPaymentsAmount: number;
   paidSalariesAmount: number;
   expenseBreakdownByCategory?: Record<string, number>;
+
+  // Thống kê toàn thời gian (All-Time Treasury & Orders)
+  allTimeCompanyCash?: number;
+  allTimeShippingRevenue?: number;
+  allTimeCodCollected?: number;
+  allTimeCodPaidToMerchants?: number;
+  allTimeCodHoldingForMerchants?: number;
+  allTimeExpenses?: number;
+  allTimeDeliveredOrdersCount?: number;
+  allTimeReturnedOrdersCount?: number;
+  periodDeliveredOrdersCount?: number;
+  periodReturnedOrdersCount?: number;
 }
 
 // ================= HỆ THỐNG QUẢN LÝ VẬT TƯ & THIẾT BỊ =================
@@ -1062,6 +1079,17 @@ export interface SupplyTicket {
   updatedAt?: string;
 }
 
+export interface EquipmentRecallItem {
+  id?: number;
+  supplyItemId: number;
+  itemCode?: string;
+  itemName?: string;
+  unit?: string;
+  quantity: number;
+  serialNumber?: string;
+  damageDescription?: string;
+}
+
 export interface EquipmentRecallTicket {
   id: number;
   ticketCode: string;
@@ -1080,8 +1108,64 @@ export interface EquipmentRecallTicket {
   resolvedByName?: string;
   resolvedAt?: string;
   resolutionNotes?: string;
+  targetWarehouseId?: number;
+  targetWarehouseName?: string;
+  items?: EquipmentRecallItem[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ScrapSaleItem {
+  id?: number;
+  supplyItemId: number;
+  itemCode?: string;
+  itemName?: string;
+  unit?: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  notes?: string;
+}
+
+export interface ScrapSale {
+  id: number;
+  saleCode: string;
+  warehouseId: number;
+  warehouseName: string;
+  buyerName: string;
+  buyerPhone?: string;
+  totalAmount: number;
+  status: 'CHO_DUYET' | 'DA_DUYET' | 'TU_CHOI' | 'CHO_XAC_NHAN_TIEN' | 'HOAN_THANH' | string;
+  creatorId?: number;
+  creatorName?: string;
+  notes?: string;
+  approvedByUserId?: number;
+  approvedByUserName?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+  moneyTransferredAt?: string;
+  moneyTransferNotes?: string;
+  moneyReceivedByUserId?: number;
+  moneyReceivedByName?: string;
+  moneyReceivedAt?: string;
+  receiptVoucherId?: number;
+  receiptVoucherCode?: string;
+  items?: ScrapSaleItem[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateScrapSaleRequest {
+  warehouseId: number;
+  buyerName: string;
+  buyerPhone?: string;
+  notes?: string;
+  items: {
+    supplyItemId: number;
+    quantity: number;
+    unitPrice: number;
+    notes?: string;
+  }[];
 }
 
 export interface SupplyDashboardStats {
@@ -1095,6 +1179,25 @@ export interface SupplyDashboardStats {
   totalExportTickets: number;
   lowStockAlerts: SupplyInventoryDetail[];
 }
+
+export interface PostOfficeAsset {
+  id: number;
+  postOfficeId: number;
+  postOfficeCode?: string;
+  postOfficeName: string;
+  postOfficeType?: string;
+  supplyItemId: number;
+  itemCode: string;
+  itemName: string;
+  category?: string;
+  unit?: string;
+  quantity: number;
+  lastReceivedAt?: string;
+  lastRecalledAt?: string;
+  notes?: string;
+  updatedAt?: string;
+}
+
 
 
 

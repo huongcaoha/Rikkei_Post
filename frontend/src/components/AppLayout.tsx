@@ -31,6 +31,10 @@ import {
   ChevronDown,
   ShoppingBag,
   Boxes,
+  ShieldCheck,
+  Wrench,
+  AlertTriangle,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from './ContinuousScannerModal';
@@ -75,18 +79,18 @@ export const AppLayout: React.FC = () => {
   // Xây dựng danh sách menu gom nhóm Dropdown / SubMenu chuẩn logistics
   const menuItems: any[] = [];
 
-  // 1. Tổng quan Dashboard (Mục đơn ở đầu)
-  if (!isShipper && user) {
+  // 1. Tổng quan Dashboard (Mục đơn ở đầu - Không hiển thị cho Kế toán và Shipper)
+  if (!isShipper && !(isAccountant && !isAdmin) && user) {
     menuItems.push({
       key: '/dashboard',
       icon: <LayoutDashboard size={18} />,
       label: isAdmin
         ? 'Tổng quan Hệ thống'
         : isBranchManager
-        ? 'Tổng quan Chi nhánh'
-        : isPostOfficeManager
-        ? 'Tổng quan Bưu cục'
-        : 'Tổng quan (Dashboard)',
+          ? 'Tổng quan Chi nhánh'
+          : isPostOfficeManager
+            ? 'Tổng quan Bưu cục'
+            : 'Tổng quan (Dashboard)',
     });
   }
 
@@ -99,10 +103,10 @@ export const AppLayout: React.FC = () => {
       label: isShipper
         ? 'Đơn hàng của tôi'
         : isBranchManager
-        ? 'Đơn hàng Chi nhánh'
-        : isPostOfficeManager
-        ? 'Đơn hàng Bưu cục'
-        : 'Quản lý đơn hàng',
+          ? 'Đơn hàng Chi nhánh'
+          : isPostOfficeManager
+            ? 'Đơn hàng Bưu cục'
+            : 'Quản lý đơn hàng',
     });
   }
   if (canCreateOrder) {
@@ -131,7 +135,7 @@ export const AppLayout: React.FC = () => {
       icon: <Search size={18} />,
       label: 'Tra cứu hành trình',
     });
-  } else if (omsChildren.length > 0) {
+  } else if (omsChildren.length > 0 && !(isInventoryManager && !isAdmin) && !(isAccountant && !isAdmin)) {
     menuItems.push({
       key: 'sub-oms',
       icon: <Package size={18} />,
@@ -172,19 +176,63 @@ export const AppLayout: React.FC = () => {
       label: 'Điều vận xe gom bao hàng (TMS/Hub)',
     });
   }
-  if (isAdmin || isBranchManager || isPostOfficeManager || isInventoryManager || isWarehouseStaff) {
-    wmsChildren.push({
-      key: '/wms/supplies',
-      icon: <Boxes size={16} />,
-      label: 'Quản lý Vật tư & Thiết bị',
-    });
-  }
   if (wmsChildren.length > 0) {
     menuItems.push({
       key: 'sub-wms',
       icon: <Layers size={18} />,
       label: 'Khai Thác Kho & Chia Chọn (WMS)',
       children: wmsChildren,
+    });
+  }
+
+  // 3b. Nhóm Quản Lý Vật Tư & Thiết Bị (Dropdown / SubMenu độc lập)
+  if (isAdmin || isBranchManager || isPostOfficeManager || isInventoryManager || isWarehouseStaff || isAccountant) {
+    const supplyChildren: any[] = [
+      {
+        key: '/wms/supplies?tab=INVENTORY',
+        icon: <Boxes size={16} />,
+        label: 'Tồn kho & Cảnh báo tồn thấp',
+      },
+      {
+        key: '/wms/supplies?tab=POST_OFFICE_ASSETS',
+        icon: <ShieldCheck size={16} />,
+        label: 'Tài sản cấp cho Kho / Bưu cục',
+      },
+      {
+        key: '/wms/supplies?tab=DAMAGED_SUPPLIES',
+        icon: <Wrench size={16} />,
+        label: 'Quản lý Vật tư bị hỏng',
+      },
+      {
+        key: '/wms/supplies?tab=SCRAP_SALES',
+        icon: <DollarSign size={16} />,
+        label: 'Phiếu xuất bán phế liệu',
+      },
+      {
+        key: '/wms/supplies?tab=RECALL_TICKETS',
+        icon: <AlertTriangle size={16} />,
+        label: 'Phiếu thu hồi đồ hỏng',
+      },
+      {
+        key: '/wms/supplies?tab=TICKETS',
+        icon: <FileText size={16} />,
+        label: 'Phiếu xuất - nhập kho cấp phát',
+      },
+    ];
+
+    if (isAdmin || isInventoryManager) {
+      supplyChildren.push({
+        key: '/wms/supplies?tab=WAREHOUSES',
+        icon: <Building2 size={16} />,
+        label: 'Danh mục & Kho vật tư',
+      });
+    }
+
+    menuItems.push({
+      key: 'sub-supplies',
+      icon: <Boxes size={18} />,
+      label: 'Quản Lý Vật Tư & Thiết Bị',
+      children: supplyChildren,
     });
   }
 
@@ -243,11 +291,18 @@ export const AppLayout: React.FC = () => {
       label: 'Bảng Điều Khiển Kế Toán',
     });
   }
-  if (isAdmin || isBranchManager || isPostOfficeManager || isAccountant) {
+  if (isAdmin || isBranchManager || isPostOfficeManager || isInventoryManager || isAccountant) {
     financeChildren.push({
       key: '/vouchers/management',
       icon: <Receipt size={16} />,
-      label: 'Quản lý Phiếu Thu - Chi',
+      label: 'Phiếu Thu - Chi & Đề Xuất Chi',
+    });
+  }
+  if (isAdmin || isAccountant) {
+    financeChildren.push({
+      key: '/wms/supplies?tab=SCRAP_SALES',
+      icon: <DollarSign size={16} />,
+      label: 'Duyệt bán & Thu tiền phế liệu',
     });
   }
   if (isAdmin || isBranchManager || isPostOfficeManager) {
@@ -289,8 +344,8 @@ export const AppLayout: React.FC = () => {
       label: isAdmin
         ? 'Quản lý nhân sự toàn quốc'
         : isBranchManager
-        ? 'Quản lý nhân sự Chi nhánh'
-        : 'Quản lý nhân sự Bưu cục',
+          ? 'Quản lý nhân sự Chi nhánh'
+          : 'Quản lý nhân sự Bưu cục',
     });
     adminChildren.push({
       key: '/admin/routes',
@@ -353,7 +408,10 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/wms/bags')) return '/wms/bags';
     if (path.startsWith('/wms/dispatch')) return '/wms/dispatch';
     if (path.startsWith('/wms/trucks')) return '/wms/trucks';
-    if (path.startsWith('/wms/supplies') || path.startsWith('/inventory')) return '/wms/supplies';
+    if (path.startsWith('/wms/supplies')) {
+      if (location.search) return `${path}${location.search}`;
+      return '/wms/supplies?tab=INVENTORY';
+    }
     if (path.startsWith('/wms/sorting-scanner')) return '/wms/sorting-scanner';
     if (path.startsWith('/driver/portal')) return '/driver/portal';
     if (path.startsWith('/tms/manifests')) return '/tms/manifests';
@@ -376,7 +434,8 @@ export const AppLayout: React.FC = () => {
 
   const getSubMenuKeyForPath = (path: string): string | null => {
     if (path.startsWith('/orders') || path.startsWith('/track')) return 'sub-oms';
-    if (path.startsWith('/shipper') || path.startsWith('/wms/bags') || path.startsWith('/wms/dispatch') || path.startsWith('/wms/sorting-scanner') || path.startsWith('/wms/supplies') || path.startsWith('/inventory')) return 'sub-wms';
+    if (path.startsWith('/wms/supplies')) return 'sub-supplies';
+    if (path.startsWith('/shipper') || path.startsWith('/wms/bags') || path.startsWith('/wms/dispatch') || path.startsWith('/wms/sorting-scanner')) return 'sub-wms';
     if (path.startsWith('/wms/trucks') || path.startsWith('/driver') || path.startsWith('/tms')) return 'sub-tms';
     if (path.startsWith('/accountant') || path.startsWith('/vouchers') || path.startsWith('/payroll') || path.startsWith('/billing')) return 'sub-finance';
     if (path.startsWith('/admin') || path.startsWith('/ecommerce')) return 'sub-admin';
@@ -481,7 +540,7 @@ export const AppLayout: React.FC = () => {
         </div>
         {user ? (
           <div className="p-4 border-t space-y-3 flex-shrink-0 bg-white">
-            <div 
+            <div
               className="bg-gray-50 p-3 rounded-xl border border-gray-200 text-xs cursor-pointer hover:bg-red-50/50 transition-colors"
               onClick={() => {
                 setMobileDrawerOpen(false);
@@ -566,9 +625,9 @@ export const AppLayout: React.FC = () => {
         width={260}
         className="hidden md:flex flex-col h-screen sticky top-0 border-r border-gray-200 shadow-sm z-30"
       >
-        <div 
+        <div
           className="p-4 flex items-center space-x-3 border-b border-gray-100 cursor-pointer flex-shrink-0"
-          onClick={() => navigate(user ? '/dashboard' : '/track')}
+          onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : '/dashboard') : '/track')}
         >
           <div className="w-10 h-10 rounded-lg bg-red-600 flex items-center justify-center text-white shadow-md">
             <Truck size={22} />
@@ -605,7 +664,7 @@ export const AppLayout: React.FC = () => {
         <div className="bg-white px-3 flex md:hidden items-center justify-between border-b border-gray-200 h-14 shadow-xs sticky top-0 z-40">
           <div
             className="flex items-center space-x-1.5 cursor-pointer select-none active:opacity-80 transition-opacity"
-            onClick={() => navigate(user ? '/dashboard' : '/track')}
+            onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : '/dashboard') : '/track')}
           >
             <div className="w-7 h-7 rounded-lg bg-red-600 flex items-center justify-center text-white font-bold text-xs shadow-xs">
               <Truck size={15} />
@@ -731,9 +790,8 @@ export const AppLayout: React.FC = () => {
       <div className="fixed bottom-0 left-0 right-0 h-16 bg-white/95 backdrop-blur-md border-t border-gray-200 z-50 flex md:hidden items-center justify-around px-2 shadow-lg">
         <button
           onClick={() => navigate(user ? '/dashboard' : '/track')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${
-            location.pathname === '/dashboard' ? 'text-red-600 font-bold' : 'text-gray-500'
-          }`}
+          className={`flex flex-col items-center justify-center flex-1 py-1 ${location.pathname === '/dashboard' ? 'text-red-600 font-bold' : 'text-gray-500'
+            }`}
         >
           <LayoutDashboard size={19} />
           <span className="text-[10px] mt-0.5">Tổng quan</span>
@@ -741,9 +799,8 @@ export const AppLayout: React.FC = () => {
 
         <button
           onClick={() => navigate('/orders')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${
-            location.pathname.startsWith('/orders') ? 'text-red-600 font-bold' : 'text-gray-500'
-          }`}
+          className={`flex flex-col items-center justify-center flex-1 py-1 ${location.pathname.startsWith('/orders') ? 'text-red-600 font-bold' : 'text-gray-500'
+            }`}
         >
           <Package size={19} />
           <span className="text-[10px] mt-0.5">Đơn hàng</span>
@@ -755,9 +812,8 @@ export const AppLayout: React.FC = () => {
             onClick={() => setGlobalScannerOpen(true)}
             className="flex flex-col items-center justify-center flex-1 -mt-5 focus:outline-none group"
           >
-            <div className={`w-13 h-13 rounded-full text-white shadow-xl flex items-center justify-center border-4 border-white transition-transform active:scale-90 ${
-              canInbound ? 'bg-red-600' : 'bg-amber-600'
-            }`}>
+            <div className={`w-13 h-13 rounded-full text-white shadow-xl flex items-center justify-center border-4 border-white transition-transform active:scale-90 ${canInbound ? 'bg-red-600' : 'bg-amber-600'
+              }`}>
               <Scan size={22} />
             </div>
             <span className="text-[10px] font-bold text-gray-700 mt-0.5">
@@ -767,9 +823,8 @@ export const AppLayout: React.FC = () => {
         ) : (
           <button
             onClick={() => navigate('/track')}
-            className={`flex flex-col items-center justify-center flex-1 py-1 ${
-              location.pathname.startsWith('/track') ? 'text-red-600 font-bold' : 'text-gray-500'
-            }`}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${location.pathname.startsWith('/track') ? 'text-red-600 font-bold' : 'text-gray-500'
+              }`}
           >
             <Search size={19} />
             <span className="text-[10px] mt-0.5">Tra cứu</span>
@@ -779,9 +834,8 @@ export const AppLayout: React.FC = () => {
         {(isShipper || isWarehouseStaff || isPostOfficeManager || isAdmin) && (
           <button
             onClick={() => navigate('/shipper/tasks')}
-            className={`flex flex-col items-center justify-center flex-1 py-1 ${
-              location.pathname.startsWith('/shipper') ? 'text-red-600 font-bold' : 'text-gray-500'
-            }`}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${location.pathname.startsWith('/shipper') ? 'text-red-600 font-bold' : 'text-gray-500'
+              }`}
           >
             <Truck size={19} />
             <span className="text-[10px] mt-0.5">{isShipper ? 'Bưu tá' : 'Kho vận'}</span>

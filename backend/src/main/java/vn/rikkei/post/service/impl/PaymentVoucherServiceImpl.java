@@ -17,6 +17,7 @@ import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.NotificationService;
 import vn.rikkei.post.service.PaymentVoucherService;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -33,6 +34,9 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private final UserRepository userRepository;
     private final WarehouseRepository warehouseRepository;
     private final NotificationService notificationService;
+    private final vn.rikkei.post.repository.MerchantWalletRepository walletRepository;
+    private final vn.rikkei.post.repository.WalletTransactionRepository walletTransactionRepository;
+    private final vn.rikkei.post.service.WebSocketNotificationService webSocketNotificationService;
     private final Random random = new Random();
 
     @Override
@@ -57,6 +61,8 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .filter(r -> !r.equals("ROLE_MERCHANT"))
                 .findFirst().orElse("ROLE_STAFF");
 
+        boolean isProposal = Boolean.TRUE.equals(request.getIsExpenseProposal()) || "PAYMENT".equals(type);
+
         PaymentVoucher voucher = PaymentVoucher.builder()
                 .voucherCode(code)
                 .voucherType(type)
@@ -71,6 +77,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .warehouseId(whId)
                 .warehouseName(whName)
                 .provinceId(provId)
+                .isExpenseProposal(isProposal)
                 .status("PENDING")
                 .build();
 
@@ -79,13 +86,21 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 user.getFullName(), type, code, request.getAmount());
 
         // Gửi thông báo tới bộ phận Kế toán (ROLE_ACCOUNTANT & ROLE_ADMIN)
-        String typeLabel = "RECEIPT".equals(type) ? "Phiếu thu" : "Phiếu chi";
+        String typeLabel = "RECEIPT".equals(type) ? "Phiếu thu" : "Phiếu chi (Đề xuất chi)";
         String notifMsg = String.format("%s [%s] số tiền %,d đ được tạo bởi %s (%s). Vui lòng xét duyệt!",
                 typeLabel, code, request.getAmount().longValue(), user.getFullName(), whName);
         notificationService.notifyUsersByRole("ROLE_ACCOUNTANT", "Yêu cầu duyệt " + typeLabel + " mới", notifMsg, "VOUCHER", "/accountant/vouchers");
         notificationService.notifyUsersByRole("ROLE_ADMIN", "Yêu cầu duyệt " + typeLabel + " mới", notifMsg, "VOUCHER", "/accountant/vouchers");
 
-        return mapToResponse(saved);
+        PaymentVoucherResponse response = mapToResponse(saved);
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/vouchers", response);
+            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", response);
+        } catch (Exception ex) {
+            log.warn("Không thể gửi thông báo WebSocket phiếu: {}", ex.getMessage());
+        }
+
+        return response;
     }
 
     @Override
@@ -175,13 +190,64 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         log.info("Kế toán {} đã duyệt & giải ngân phiếu {} [{}] số tiền: {}",
                 currentUser.getFullName(), saved.getVoucherType(), saved.getVoucherCode(), saved.getAmount());
 
+        // LƯU Ý THEO YÊU CẦU: Nếu phê duyệt đơn đề xuất chi thì sẽ cộng số tiền trong đơn đề xuất chi vào tài khoản của người đề xuất
+        if ("PAYMENT".equalsIgnoreCase(saved.getVoucherType())) {
+            vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(saved.getCreatedByUserId())
+                    .orElseGet(() -> {
+                        User creator = userRepository.findById(saved.getCreatedByUserId()).orElse(null);
+                        vn.rikkei.post.entity.MerchantWallet newWallet = vn.rikkei.post.entity.MerchantWallet.builder()
+                                .merchantId(saved.getCreatedByUserId())
+                                .availableBalance(BigDecimal.ZERO)
+                                .holdingCodBalance(BigDecimal.ZERO)
+                                .totalWithdrawn(BigDecimal.ZERO)
+                                .bankName("Ví nội bộ Rikkei Post")
+                                .bankAccountNumber(creator != null && creator.getPhoneNumber() != null ? creator.getPhoneNumber() : "RKP" + saved.getCreatedByUserId())
+                                .bankAccountHolder(creator != null && creator.getFullName() != null ? creator.getFullName() : saved.getCreatedByUserName())
+                                .build();
+                        return walletRepository.save(newWallet);
+                    });
+
+            wallet.setAvailableBalance(wallet.getAvailableBalance().add(saved.getAmount()));
+            walletRepository.save(wallet);
+
+            vn.rikkei.post.entity.WalletTransaction tx = vn.rikkei.post.entity.WalletTransaction.builder()
+                    .merchantId(saved.getCreatedByUserId())
+                    .walletId(wallet.getId())
+                    .transactionCode("DXC-" + System.currentTimeMillis() + "-" + (100 + random.nextInt(900)))
+                    .transactionType("EXPENSE_REIMBURSEMENT")
+                    .amount(saved.getAmount())
+                    .balanceAfter(wallet.getAvailableBalance())
+                    .status("COMPLETED")
+                    .referenceCode(saved.getVoucherCode())
+                    .description("Giải ngân đề xuất chi: " + saved.getTitle())
+                    .build();
+            walletTransactionRepository.save(tx);
+
+            log.info("Đã cộng {} đ vào tài khoản người đề xuất ID {} (Số dư mới: {} đ)",
+                    saved.getAmount(), saved.getCreatedByUserId(), wallet.getAvailableBalance());
+
+            try {
+                webSocketNotificationService.notifyGeneric("/topic/wallet/" + saved.getCreatedByUserId(), wallet);
+            } catch (Exception ex) {
+                log.warn("Không thể gửi thông báo WebSocket ví: {}", ex.getMessage());
+            }
+        }
+
         // Gửi thông báo tới người tạo phiếu
-        String typeLabel = "RECEIPT".equals(saved.getVoucherType()) ? "Phiếu thu" : "Phiếu chi";
-        String msg = String.format("Chúc mừng! %s [%s] số tiền %,d đ của bạn đã được Kế toán %s phê duyệt và giải ngân thành công.",
+        String typeLabel = "RECEIPT".equals(saved.getVoucherType()) ? "Phiếu thu" : "Phiếu chi (Đề xuất chi)";
+        String msg = String.format("Chúc mừng! %s [%s] số tiền %,d đ của bạn đã được Kế toán %s phê duyệt và tiền đã được cộng vào tài khoản thành công.",
                 typeLabel, saved.getVoucherCode(), saved.getAmount().longValue(), currentUser.getFullName());
         notificationService.createNotification(saved.getCreatedByUserId(), typeLabel + " đã được giải ngân", msg, "VOUCHER", "/vouchers/my");
 
-        return mapToResponse(saved);
+        PaymentVoucherResponse response = mapToResponse(saved);
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/vouchers", response);
+            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", response);
+        } catch (Exception ex) {
+            log.warn("Không thể gửi thông báo WebSocket phiếu: {}", ex.getMessage());
+        }
+
+        return response;
     }
 
     @Override
@@ -205,12 +271,20 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 currentUser.getFullName(), saved.getVoucherType(), saved.getVoucherCode(), request.getRejectionReason());
 
         // Gửi thông báo tới người tạo phiếu
-        String typeLabel = "RECEIPT".equals(saved.getVoucherType()) ? "Phiếu thu" : "Phiếu chi";
+        String typeLabel = "RECEIPT".equals(saved.getVoucherType()) ? "Phiếu thu" : "Phiếu chi (Đề xuất chi)";
         String msg = String.format("%s [%s] số tiền %,d đ của bạn bị Kế toán từ chối. Lý do: %s",
                 typeLabel, saved.getVoucherCode(), saved.getAmount().longValue(), request.getRejectionReason());
         notificationService.createNotification(saved.getCreatedByUserId(), typeLabel + " bị từ chối", msg, "VOUCHER", "/vouchers/my");
 
-        return mapToResponse(saved);
+        PaymentVoucherResponse response = mapToResponse(saved);
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/vouchers", response);
+            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", response);
+        } catch (Exception ex) {
+            log.warn("Không thể gửi thông báo WebSocket phiếu: {}", ex.getMessage());
+        }
+
+        return response;
     }
 
     @Override
@@ -254,6 +328,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .approvedAt(v.getApprovedAt())
                 .rejectionReason(v.getRejectionReason())
                 .disbursementMethod(v.getDisbursementMethod())
+                .isExpenseProposal(v.getIsExpenseProposal())
                 .createdAt(v.getCreatedAt())
                 .updatedAt(v.getUpdatedAt())
                 .build();

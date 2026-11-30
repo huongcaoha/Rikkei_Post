@@ -24,7 +24,7 @@ public class PaymentVoucherController {
     private final PaymentVoucherService voucherService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_STAFF')")
     public ResponseEntity<ApiResponse<PaymentVoucherResponse>> createVoucher(
             @Valid @RequestBody CreateVoucherRequest request,
             @AuthenticationPrincipal CustomUserDetails currentUser
@@ -47,7 +47,7 @@ public class PaymentVoucherController {
     }
 
     @GetMapping("/all")
-    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'INVENTORY_MANAGER')")
     public ResponseEntity<ApiResponse<List<PaymentVoucherResponse>>> getAllVouchers(
             @RequestParam(required = false) String voucherType,
             @RequestParam(required = false) String status,

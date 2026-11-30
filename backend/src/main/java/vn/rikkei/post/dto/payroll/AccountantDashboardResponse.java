@@ -38,4 +38,31 @@ public class AccountantDashboardResponse {
 
     // 8. Tóm tắt theo danh mục chi
     private Map<String, BigDecimal> expenseBreakdownByCategory;
+
+    // --- THỐNG KÊ TOÀN THỜI GIAN (ALL-TIME COMPANY TREASURY & ORDERS) ---
+    // 9. Tổng tiền mặt & số dư công ty đang nắm giữ từ trước đến giờ
+    private BigDecimal allTimeCompanyCash;
+
+    // 10. Tổng doanh thu cước vận chuyển tích lũy toàn thời gian (các đơn hoàn tất)
+    private BigDecimal allTimeShippingRevenue;
+
+    // 11. Tổng tiền COD đã thu hộ toàn thời gian
+    private BigDecimal allTimeCodCollected;
+
+    // 12. Tổng tiền COD đã chi trả cho các Shop toàn thời gian
+    private BigDecimal allTimeCodPaidToMerchants;
+
+    // 13. Tổng tiền COD thực tế đang tạm giữ hộ các Shop (chưa chi trả đối soát)
+    private BigDecimal allTimeCodHoldingForMerchants;
+
+    // 14. Tổng chi phí hoạt động & lương đã chi toàn thời gian
+    private BigDecimal allTimeExpenses;
+
+    // 15. Tổng số đơn giao thành công & hoàn hàng thành công toàn thời gian
+    private long allTimeDeliveredOrdersCount;
+    private long allTimeReturnedOrdersCount;
+
+    // 16. Số đơn giao & hoàn trong kỳ thống kê
+    private long periodDeliveredOrdersCount;
+    private long periodReturnedOrdersCount;
 }

@@ -31,6 +31,7 @@ public class PaymentVoucherResponse {
     private LocalDateTime approvedAt;
     private String rejectionReason;
     private String disbursementMethod;
+    private Boolean isExpenseProposal;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

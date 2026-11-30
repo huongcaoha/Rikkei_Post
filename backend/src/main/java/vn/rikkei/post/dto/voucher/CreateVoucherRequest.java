@@ -29,4 +29,5 @@ public class CreateVoucherRequest {
     private String description;
     private String proofAttachmentUrl;
     private Long warehouseId;
+    private Boolean isExpenseProposal;
 }

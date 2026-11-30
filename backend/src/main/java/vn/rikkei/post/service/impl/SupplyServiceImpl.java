@@ -10,11 +10,14 @@ import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.SupplyService;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -29,6 +32,13 @@ public class SupplyServiceImpl implements SupplyService {
     private final UserRepository userRepository;
     private final WarehouseRepository postOfficeRepository;
     private final vn.rikkei.post.service.NotificationService notificationService;
+    private final EquipmentRecallItemRepository recallItemRepository;
+    private final ScrapSaleRepository scrapSaleRepository;
+    private final ScrapSaleItemRepository scrapSaleItemRepository;
+    private final vn.rikkei.post.scheduler.SupplyAlertScheduler alertScheduler;
+    private final PostOfficeSupplyInventoryRepository postOfficeAssetRepository;
+    private final PaymentVoucherRepository paymentVoucherRepository;
+    private final vn.rikkei.post.service.WebSocketNotificationService webSocketNotificationService;
 
     // ================= KHO VẬT TƯ =================
 
@@ -219,21 +229,7 @@ public class SupplyServiceImpl implements SupplyService {
     @Override
     @Transactional
     public SupplyInventory updateInventoryQuantity(Long warehouseId, Long itemId, int quantity, int damagedQuantity) {
-        SupplyWarehouse wh = getWarehouseById(warehouseId);
-        SupplyItem item = getItemById(itemId);
-
-        SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(warehouseId, itemId)
-                .orElse(SupplyInventory.builder()
-                        .warehouse(wh)
-                        .item(item)
-                        .quantity(0)
-                        .damagedQuantity(0)
-                        .build());
-
-        inv.setQuantity(quantity);
-        inv.setDamagedQuantity(damagedQuantity);
-        inv.setLastRestockedAt(LocalDateTime.now());
-        return inventoryRepository.save(inv);
+        throw new UnsupportedOperationException("Chức năng cập nhật tồn kho thủ công đã bị vô hiệu hóa! Tồn kho chỉ được sửa đổi thông qua phiếu nhập và xuất kho có trạng thái thành công.");
     }
 
     // ================= PHIẾU XUẤT NHẬP KHO =================
@@ -316,12 +312,13 @@ public class SupplyServiceImpl implements SupplyService {
                     throw new IllegalArgumentException("Vật tư [" + item.getItemName() + "] trong kho chỉ còn " 
                             + inv.getQuantity() + " " + item.getUnit() + ", không đủ số lượng xuất " + qty + "!");
                 }
-                inv.setQuantity(inv.getQuantity() - qty);
+                // LƯU Ý THEO YÊU CẦU: Tạo phiếu xuất kho CHƯA ĐƯỢC TRỪ VẬT TƯ VỘI
+                // Tồn kho chỉ được trừ khi phía bên bưu cục nhận bấm "Đã xác nhận là nhận đủ vật tư"
             } else {
                 inv.setQuantity(inv.getQuantity() + qty);
                 inv.setLastRestockedAt(LocalDateTime.now());
+                inventoryRepository.save(inv);
             }
-            inventoryRepository.save(inv);
 
             SupplyTicketItem ti = SupplyTicketItem.builder()
                     .ticket(ticket)
@@ -365,12 +362,154 @@ public class SupplyServiceImpl implements SupplyService {
 
     @Override
     @Transactional
+    public SupplyDto.SupplyTicketResponse updateTicket(Long id, SupplyDto.UpdateTicketRequest req, Long userId) {
+        SupplyTicket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu xuất/nhập ID: " + id));
+
+        if (!"CHO_XAC_NHAN".equalsIgnoreCase(ticket.getStatus())) {
+            throw new IllegalStateException("Chỉ được sửa thông tin phiếu xuất kho khi phiếu đang ở trạng thái Chờ xác nhận (chưa nhận đủ hàng)!");
+        }
+
+        if (req.getWarehouseId() != null) {
+            SupplyWarehouse wh = getWarehouseById(req.getWarehouseId());
+            ticket.setWarehouse(wh);
+        }
+
+        if (req.getTargetPostOfficeId() != null) {
+            ticket.setTargetPostOfficeId(req.getTargetPostOfficeId());
+            ticket.setTargetPostOfficeName(req.getTargetPostOfficeName());
+        }
+        if (req.getPartnerOrSupplier() != null) {
+            ticket.setPartnerOrSupplier(req.getPartnerOrSupplier());
+        }
+        if (req.getReason() != null) {
+            ticket.setReason(req.getReason());
+        }
+        if (req.getNotes() != null) {
+            ticket.setNotes(req.getNotes());
+        }
+
+        if (req.getItems() != null && !req.getItems().isEmpty()) {
+            ticket.getItems().clear();
+            int totalQty = 0;
+            for (SupplyDto.TicketItemRequest itemReq : req.getItems()) {
+                SupplyItem item = getItemById(itemReq.getItemId());
+                int qty = itemReq.getQuantity();
+                if (qty <= 0) {
+                    throw new IllegalArgumentException("Số lượng cho vật tư [" + item.getItemName() + "] phải lớn hơn 0!");
+                }
+
+                SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(ticket.getWarehouse().getId(), item.getId())
+                        .orElse(SupplyInventory.builder().warehouse(ticket.getWarehouse()).item(item).quantity(0).damagedQuantity(0).build());
+
+                if (inv.getQuantity() < qty) {
+                    throw new IllegalArgumentException("Vật tư [" + item.getItemName() + "] trong kho chỉ còn " 
+                            + inv.getQuantity() + " " + item.getUnit() + ", không đủ số lượng xuất " + qty + "!");
+                }
+
+                SupplyTicketItem ti = SupplyTicketItem.builder()
+                        .ticket(ticket)
+                        .item(item)
+                        .itemCode(item.getItemCode())
+                        .itemName(item.getItemName())
+                        .unit(item.getUnit())
+                        .quantity(qty)
+                        .unitPrice(itemReq.getUnitPrice() != null ? itemReq.getUnitPrice() : item.getStandardPrice())
+                        .notes(itemReq.getNotes())
+                        .build();
+
+                ticket.getItems().add(ti);
+                totalQty += qty;
+            }
+            ticket.setTotalQuantity(totalQty);
+        }
+
+        SupplyTicket saved = ticketRepository.save(ticket);
+        log.info("Quản lý kho đã sửa phiếu xuất kho: {}", saved.getTicketCode());
+        return mapToTicketResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public SupplyDto.SupplyTicketResponse cancelTicket(Long id, Long userId, String reason) {
+        SupplyTicket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu xuất/nhập ID: " + id));
+
+        if (!"CHO_XAC_NHAN".equalsIgnoreCase(ticket.getStatus())) {
+            throw new IllegalStateException("Chỉ được hủy phiếu xuất kho khi phiếu đang ở trạng thái Chờ xác nhận (chưa nhận đủ hàng)!");
+        }
+
+        ticket.setStatus("CANCELLED");
+        String cancelNote = "[ĐÃ HỦY PHIẾU" + (reason != null && !reason.isBlank() ? ": " + reason : "") + "]";
+        ticket.setNotes(ticket.getNotes() != null ? ticket.getNotes() + "\n" + cancelNote : cancelNote);
+
+        SupplyTicket saved = ticketRepository.save(ticket);
+        log.info("Quản lý kho đã hủy phiếu xuất kho: {}", saved.getTicketCode());
+        return mapToTicketResponse(saved);
+    }
+
+    @Override
+    @Transactional
     public SupplyDto.SupplyTicketResponse confirmReceivedTicket(Long id, SupplyDto.ConfirmReceivedTicketRequest req, Long userId) {
         SupplyTicket ticket = ticketRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu xuất/nhập ID: " + id));
 
         if ("COMPLETED".equalsIgnoreCase(ticket.getStatus())) {
-            throw new IllegalStateException("Phiếu [" + ticket.getTicketCode() + "] đã ở trạng thái Hoàn thành, không thể sửa đổi hoặc thao tác lại!");
+            throw new IllegalStateException("Phiếu [" + ticket.getTicketCode() + "] đã ở trạng thái Hoàn thành, không thể thao tác lại!");
+        }
+        if ("CANCELLED".equalsIgnoreCase(ticket.getStatus())) {
+            throw new IllegalStateException("Phiếu [" + ticket.getTicketCode() + "] đã bị hủy trước đó!");
+        }
+
+        // LƯU Ý THEO YÊU CẦU: Chỉ trừ vật tư khi phía bên bưu cục nhận bấm "Đã xác nhận là nhận đủ vật tư"
+        if ("EXPORT".equalsIgnoreCase(ticket.getTicketType())) {
+            Warehouse po = null;
+            if (ticket.getTargetPostOfficeId() != null) {
+                po = postOfficeRepository.findById(ticket.getTargetPostOfficeId()).orElse(null);
+            }
+            String poName = ticket.getTargetPostOfficeName();
+            if (poName == null && po != null) poName = po.getName();
+            String poCode = po != null ? po.getCode() : null;
+            String poType = po != null ? po.getType() : null;
+
+            for (SupplyTicketItem ti : ticket.getItems()) {
+                // 1. Trừ tồn kho tại Kho vật tư xuất cấp
+                SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(ticket.getWarehouse().getId(), ti.getItem().getId())
+                        .orElseThrow(() -> new IllegalStateException("Không tìm thấy tồn kho vật tư: " + ti.getItemName()));
+                if (inv.getQuantity() < ti.getQuantity()) {
+                    throw new IllegalStateException("Không thể xác nhận nhận hàng: Vật tư [" + ti.getItemName() + "] tại kho chỉ còn " 
+                            + inv.getQuantity() + " " + ti.getUnit() + ", không đủ " + ti.getQuantity() + "!");
+                }
+                inv.setQuantity(inv.getQuantity() - ti.getQuantity());
+                inventoryRepository.save(inv);
+
+                // 2. Tự động cộng thêm vật tư vào danh sách tài sản/vật tư được kho/bưu cục đích quản lý
+                if (ticket.getTargetPostOfficeId() != null) {
+                    PostOfficeSupplyInventory poAsset = postOfficeAssetRepository
+                            .findByPostOfficeIdAndSupplyItemId(ticket.getTargetPostOfficeId(), ti.getItem().getId())
+                            .orElse(PostOfficeSupplyInventory.builder()
+                                    .postOfficeId(ticket.getTargetPostOfficeId())
+                                    .postOfficeCode(poCode)
+                                    .postOfficeName(poName != null ? poName : "Kho / Bưu cục " + ticket.getTargetPostOfficeId())
+                                    .postOfficeType(poType)
+                                    .supplyItem(ti.getItem())
+                                    .itemCode(ti.getItemCode())
+                                    .itemName(ti.getItemName())
+                                    .category(ti.getItem() != null ? ti.getItem().getCategory() : null)
+                                    .unit(ti.getUnit())
+                                    .quantity(0)
+                                    .build());
+
+                    poAsset.setQuantity((poAsset.getQuantity() != null ? poAsset.getQuantity() : 0) + ti.getQuantity());
+                    poAsset.setLastReceivedAt(LocalDateTime.now());
+                    if (poName != null) poAsset.setPostOfficeName(poName);
+                    if (poCode != null) poAsset.setPostOfficeCode(poCode);
+                    if (poType != null) poAsset.setPostOfficeType(poType);
+                    postOfficeAssetRepository.save(poAsset);
+                    log.info("Đã cộng thêm {} {} vào danh mục tài sản quản lý của kho/bưu cục [{}]", 
+                            ti.getQuantity(), ti.getItemName(), poName);
+                }
+            }
         }
 
         User receiver = userId != null ? userRepository.findById(userId).orElse(null) : null;
@@ -385,12 +524,12 @@ public class SupplyServiceImpl implements SupplyService {
         }
 
         SupplyTicket saved = ticketRepository.save(ticket);
-        log.info("Phiếu {} đã được xác nhận nhận đủ đồ bởi {}", saved.getTicketCode(), receiverName);
+        log.info("Phiếu {} đã được xác nhận nhận đủ đồ bởi {}, tồn kho đã được trừ tương ứng", saved.getTicketCode(), receiverName);
 
         // Gửi thông báo đến người tạo phiếu xuất hoặc Quản lý kho vật tư
         String title = "✅ Đã nhận đủ vật tư: " + saved.getTicketCode();
         String content = "Bưu cục [" + (saved.getTargetPostOfficeName() != null ? saved.getTargetPostOfficeName() : "Đích") 
-                + "] đã kiểm đếm và bấm xác nhận nhận đủ toàn bộ " + saved.getTotalQuantity() + " vật tư, thiết bị.";
+                + "] đã kiểm đếm và bấm xác nhận nhận đủ toàn bộ " + saved.getTotalQuantity() + " vật tư, thiết bị. Tồn kho đã được trừ thành công.";
         if (saved.getCreatorId() != null) {
             notificationService.createNotification(saved.getCreatorId(), title, content, "SUPPLY_CONFIRMED", "/wms/supplies");
         }
@@ -448,26 +587,29 @@ public class SupplyServiceImpl implements SupplyService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<EquipmentRecallTicket> getRecallTickets(String status, Long postOfficeId) {
+    public List<SupplyDto.RecallTicketResponse> getRecallTickets(String status, Long postOfficeId) {
+        List<EquipmentRecallTicket> list;
         if (postOfficeId != null) {
-            return recallRepository.findByPostOfficeIdOrderByCreatedAtDesc(postOfficeId);
+            list = recallRepository.findByPostOfficeIdOrderByCreatedAtDesc(postOfficeId);
+        } else if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
+            list = recallRepository.findByStatusOrderByCreatedAtDesc(status.trim().toUpperCase());
+        } else {
+            list = recallRepository.findAllByOrderByCreatedAtDesc();
         }
-        if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
-            return recallRepository.findByStatusOrderByCreatedAtDesc(status.trim().toUpperCase());
-        }
-        return recallRepository.findAllByOrderByCreatedAtDesc();
+        return list.stream().map(this::mapToRecallResponse).toList();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public EquipmentRecallTicket getRecallTicketById(Long id) {
-        return recallRepository.findById(id)
+    public SupplyDto.RecallTicketResponse getRecallTicketById(Long id) {
+        EquipmentRecallTicket ticket = recallRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu thu hồi ID: " + id));
+        return mapToRecallResponse(ticket);
     }
 
     @Override
     @Transactional
-    public EquipmentRecallTicket createRecallTicket(SupplyDto.CreateRecallRequest req, Long userId) {
+    public SupplyDto.RecallTicketResponse createRecallTicket(SupplyDto.CreateRecallRequest req, Long userId) {
         User requester = userId != null ? userRepository.findById(userId).orElse(null) : null;
 
         String poName = req.getPostOfficeName();
@@ -482,31 +624,106 @@ public class SupplyServiceImpl implements SupplyService {
         int randSeq = (int) (1000 + Math.random() * 9000);
         String ticketCode = "TH_" + datePart + "_" + randSeq;
 
+        String eqName = req.getEquipmentName();
+        int totalQty = req.getQuantity() != null && req.getQuantity() > 0 ? req.getQuantity() : 1;
+        String damageDesc = req.getDamageDescription() != null ? req.getDamageDescription().trim() : "Báo hỏng vật tư";
+
+        // Xác định kho đích thu hồi
+        Long targetWhId = req.getTargetWarehouseId();
+        String targetWhName = null;
+        if (targetWhId != null) {
+            SupplyWarehouse targetWh = warehouseRepository.findById(targetWhId).orElse(null);
+            if (targetWh != null) targetWhName = targetWh.getName();
+        } else {
+            List<SupplyWarehouse> whList = warehouseRepository.findAll();
+            if (!whList.isEmpty()) {
+                targetWhId = whList.get(0).getId();
+                targetWhName = whList.get(0).getName();
+            }
+        }
+
         EquipmentRecallTicket ticket = EquipmentRecallTicket.builder()
                 .ticketCode(ticketCode)
                 .postOfficeId(req.getPostOfficeId())
                 .postOfficeName(poName)
-                .equipmentName(req.getEquipmentName().trim())
-                .supplyItemId(req.getSupplyItemId())
-                .quantity(req.getQuantity() != null && req.getQuantity() > 0 ? req.getQuantity() : 1)
-                .serialNumber(req.getSerialNumber())
-                .damageDescription(req.getDamageDescription().trim())
+                .targetWarehouseId(targetWhId)
+                .targetWarehouseName(targetWhName)
                 .status("CHO_THU_HOI") // Trạng thái mặc định ban đầu
                 .requesterId(userId)
                 .requesterName(requester != null ? requester.getFullName() : "Quản lý bưu cục")
                 .requesterPhone(req.getRequesterPhone() != null ? req.getRequesterPhone() : (requester != null ? requester.getPhoneNumber() : null))
                 .build();
 
+        List<EquipmentRecallItem> recallItems = new ArrayList<>();
+
+        if (req.getItems() != null && !req.getItems().isEmpty()) {
+            totalQty = 0;
+            StringBuilder nameSummary = new StringBuilder();
+            StringBuilder descSummary = new StringBuilder();
+
+            for (SupplyDto.RecallItemRequest itemReq : req.getItems()) {
+                SupplyItem sItem = getItemById(itemReq.getSupplyItemId());
+                int itemQty = itemReq.getQuantity() != null && itemReq.getQuantity() > 0 ? itemReq.getQuantity() : 1;
+                String itemDesc = itemReq.getDamageDescription() != null && !itemReq.getDamageDescription().isBlank()
+                        ? itemReq.getDamageDescription().trim() : damageDesc;
+
+                EquipmentRecallItem ri = EquipmentRecallItem.builder()
+                        .recallTicket(ticket)
+                        .supplyItem(sItem)
+                        .itemCode(sItem.getItemCode())
+                        .itemName(sItem.getItemName())
+                        .unit(sItem.getUnit())
+                        .quantity(itemQty)
+                        .serialNumber(itemReq.getSerialNumber())
+                        .damageDescription(itemDesc)
+                        .build();
+                recallItems.add(ri);
+                totalQty += itemQty;
+
+                if (nameSummary.length() > 0) nameSummary.append(", ");
+                nameSummary.append(sItem.getItemName()).append(" (x").append(itemQty).append(")");
+
+                if (descSummary.length() > 0) descSummary.append("; ");
+                descSummary.append(sItem.getItemName()).append(": ").append(itemDesc);
+            }
+
+            eqName = nameSummary.toString();
+            if (eqName.length() > 150) eqName = eqName.substring(0, 147) + "...";
+            damageDesc = descSummary.toString();
+            ticket.setSupplyItemId(req.getItems().get(0).getSupplyItemId());
+        } else if (req.getSupplyItemId() != null) {
+            SupplyItem sItem = getItemById(req.getSupplyItemId());
+            EquipmentRecallItem ri = EquipmentRecallItem.builder()
+                    .recallTicket(ticket)
+                    .supplyItem(sItem)
+                    .itemCode(sItem.getItemCode())
+                    .itemName(sItem.getItemName())
+                    .unit(sItem.getUnit())
+                    .quantity(totalQty)
+                    .serialNumber(req.getSerialNumber())
+                    .damageDescription(damageDesc)
+                    .build();
+            recallItems.add(ri);
+            ticket.setSupplyItemId(req.getSupplyItemId());
+        }
+
+        ticket.setEquipmentName(eqName != null && !eqName.isBlank() ? eqName : "Vật tư hỏng cần thu hồi");
+        ticket.setQuantity(totalQty);
+        ticket.setSerialNumber(req.getSerialNumber());
+        ticket.setDamageDescription(damageDesc);
+        ticket.setItems(recallItems);
+
         EquipmentRecallTicket saved = recallRepository.save(ticket);
         log.info("Bưu cục {} đã tạo phiếu thu hồi đồ hỏng mã: {} - {} (Trạng thái: CHO_THU_HOI)", 
                 poName, saved.getTicketCode(), saved.getEquipmentName());
-        return saved;
+        return mapToRecallResponse(saved);
     }
 
     @Override
     @Transactional
-    public EquipmentRecallTicket resolveRecallTicket(Long id, SupplyDto.ResolveRecallRequest req, Long userId) {
-        EquipmentRecallTicket ticket = getRecallTicketById(id);
+    public SupplyDto.RecallTicketResponse resolveRecallTicket(Long id, SupplyDto.ResolveRecallRequest req, Long userId) {
+        EquipmentRecallTicket ticket = recallRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu thu hồi ID: " + id));
         if ("DA_THU_HOI".equalsIgnoreCase(ticket.getStatus())) {
             throw new IllegalStateException("Phiếu thu hồi [" + ticket.getTicketCode() + "] đã ở trạng thái ĐÃ THU HỒI trước đó!");
         }
@@ -519,9 +736,562 @@ public class SupplyServiceImpl implements SupplyService {
         ticket.setResolvedAt(LocalDateTime.now());
         ticket.setResolutionNotes(req.getResolutionNotes().trim());
 
+        // Xác định kho tiếp nhận thu hồi để cộng dồn vật tư hỏng
+        Long targetWhId = req.getTargetWarehouseId() != null ? req.getTargetWarehouseId() : ticket.getTargetWarehouseId();
+        if (targetWhId == null) {
+            List<SupplyWarehouse> whList = warehouseRepository.findAll();
+            if (!whList.isEmpty()) {
+                targetWhId = whList.get(0).getId();
+            }
+        }
+
+        if (targetWhId != null) {
+            SupplyWarehouse wh = getWarehouseById(targetWhId);
+            ticket.setTargetWarehouseId(wh.getId());
+            ticket.setTargetWarehouseName(wh.getName());
+
+            // 1. Khi phiếu thu hồi vật tư bị hỏng đc xác nhận là đã thu hồi thì sẽ cộng dồn số lượng vật tư bị hỏng tương ứng vào kho vật tư
+            // 2. Đồng thời TRỪ số lượng vật tư tương ứng trong kho Hub / Bưu cục đang quản lý tài sản này
+            if (ticket.getItems() != null && !ticket.getItems().isEmpty()) {
+                for (EquipmentRecallItem ri : ticket.getItems()) {
+                    SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(wh.getId(), ri.getSupplyItem().getId())
+                            .orElse(SupplyInventory.builder()
+                                    .warehouse(wh)
+                                    .item(ri.getSupplyItem())
+                                    .quantity(0)
+                                    .damagedQuantity(0)
+                                    .build());
+                    inv.setDamagedQuantity(inv.getDamagedQuantity() + ri.getQuantity());
+                    inventoryRepository.save(inv);
+                    log.info("Kho [{}] đã cộng dồn {} {} hỏng cho vật tư [{}]", 
+                            wh.getName(), ri.getQuantity(), ri.getUnit(), ri.getItemName());
+
+                    // Trừ khỏi tài sản quản lý tại Kho / Bưu cục
+                    if (ticket.getPostOfficeId() != null && ri.getSupplyItem() != null) {
+                        Optional<PostOfficeSupplyInventory> optPoAsset = postOfficeAssetRepository
+                                .findByPostOfficeIdAndSupplyItemId(ticket.getPostOfficeId(), ri.getSupplyItem().getId());
+                        if (optPoAsset.isPresent()) {
+                            PostOfficeSupplyInventory poAsset = optPoAsset.get();
+                            int curQty = poAsset.getQuantity() != null ? poAsset.getQuantity() : 0;
+                            poAsset.setQuantity(Math.max(0, curQty - ri.getQuantity()));
+                            poAsset.setLastRecalledAt(LocalDateTime.now());
+                            postOfficeAssetRepository.save(poAsset);
+                            log.info("Kho/Bưu cục [{}] đã bị trừ {} {} do thu hồi hỏng", 
+                                    poAsset.getPostOfficeName(), ri.getQuantity(), ri.getItemName());
+                        }
+                    }
+                }
+            } else if (ticket.getSupplyItemId() != null) {
+                SupplyItem sItem = getItemById(ticket.getSupplyItemId());
+                SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(wh.getId(), sItem.getId())
+                        .orElse(SupplyInventory.builder()
+                                .warehouse(wh)
+                                .item(sItem)
+                                .quantity(0)
+                                .damagedQuantity(0)
+                                .build());
+                int qty = ticket.getQuantity() != null ? ticket.getQuantity() : 1;
+                inv.setDamagedQuantity(inv.getDamagedQuantity() + qty);
+                inventoryRepository.save(inv);
+                log.info("Kho [{}] đã cộng dồn {} vật tư hỏng [{}]", wh.getName(), qty, sItem.getItemName());
+
+                if (ticket.getPostOfficeId() != null) {
+                    Optional<PostOfficeSupplyInventory> optPoAsset = postOfficeAssetRepository
+                            .findByPostOfficeIdAndSupplyItemId(ticket.getPostOfficeId(), sItem.getId());
+                    if (optPoAsset.isPresent()) {
+                        PostOfficeSupplyInventory poAsset = optPoAsset.get();
+                        int curQty = poAsset.getQuantity() != null ? poAsset.getQuantity() : 0;
+                        poAsset.setQuantity(Math.max(0, curQty - qty));
+                        poAsset.setLastRecalledAt(LocalDateTime.now());
+                        postOfficeAssetRepository.save(poAsset);
+                        log.info("Kho/Bưu cục [{}] đã bị trừ {} {} do thu hồi hỏng", 
+                                poAsset.getPostOfficeName(), qty, sItem.getItemName());
+                    }
+                }
+            }
+        }
+
         EquipmentRecallTicket saved = recallRepository.save(ticket);
         log.info("Quản lý kho đã thu hồi thành công tài sản hỏng phiếu: {} (Trạng thái: DA_THU_HOI)", saved.getTicketCode());
-        return saved;
+        return mapToRecallResponse(saved);
+    }
+
+    // ================= VẬT TƯ & TÀI SẢN CẤP CHO KHO HUB / BƯU CỤC =================
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SupplyDto.PostOfficeAssetResponse> getPostOfficeAssets(Long postOfficeId) {
+        List<PostOfficeSupplyInventory> list = postOfficeId != null
+                ? postOfficeAssetRepository.findByPostOfficeIdOrderByItemNameAsc(postOfficeId)
+                : postOfficeAssetRepository.findAllByOrderByPostOfficeNameAscItemNameAsc();
+        return list.stream().map(this::mapToPostOfficeAssetResponse).toList();
+    }
+
+    private SupplyDto.RecallTicketResponse mapToRecallResponse(EquipmentRecallTicket ticket) {
+        if (ticket == null) return null;
+        List<SupplyDto.RecallItemResponse> itemResponses = new ArrayList<>();
+        if (ticket.getItems() != null) {
+            for (EquipmentRecallItem ri : ticket.getItems()) {
+                itemResponses.add(SupplyDto.RecallItemResponse.builder()
+                        .id(ri.getId())
+                        .supplyItemId(ri.getSupplyItem() != null ? ri.getSupplyItem().getId() : null)
+                        .itemCode(ri.getItemCode() != null ? ri.getItemCode() : (ri.getSupplyItem() != null ? ri.getSupplyItem().getItemCode() : null))
+                        .itemName(ri.getItemName() != null ? ri.getItemName() : (ri.getSupplyItem() != null ? ri.getSupplyItem().getItemName() : null))
+                        .unit(ri.getUnit() != null ? ri.getUnit() : (ri.getSupplyItem() != null ? ri.getSupplyItem().getUnit() : null))
+                        .quantity(ri.getQuantity())
+                        .serialNumber(ri.getSerialNumber())
+                        .damageDescription(ri.getDamageDescription())
+                        .build());
+            }
+        }
+
+        return SupplyDto.RecallTicketResponse.builder()
+                .id(ticket.getId())
+                .ticketCode(ticket.getTicketCode())
+                .postOfficeId(ticket.getPostOfficeId())
+                .postOfficeName(ticket.getPostOfficeName())
+                .equipmentName(ticket.getEquipmentName())
+                .supplyItemId(ticket.getSupplyItemId())
+                .quantity(ticket.getQuantity())
+                .serialNumber(ticket.getSerialNumber())
+                .damageDescription(ticket.getDamageDescription())
+                .status(ticket.getStatus())
+                .requesterId(ticket.getRequesterId())
+                .requesterName(ticket.getRequesterName())
+                .requesterPhone(ticket.getRequesterPhone())
+                .resolvedById(ticket.getResolvedById())
+                .resolvedByName(ticket.getResolvedByName())
+                .resolvedAt(ticket.getResolvedAt())
+                .resolutionNotes(ticket.getResolutionNotes())
+                .targetWarehouseId(ticket.getTargetWarehouseId())
+                .targetWarehouseName(ticket.getTargetWarehouseName())
+                .items(itemResponses)
+                .createdAt(ticket.getCreatedAt())
+                .updatedAt(ticket.getUpdatedAt())
+                .build();
+    }
+
+    private SupplyDto.PostOfficeAssetResponse mapToPostOfficeAssetResponse(PostOfficeSupplyInventory asset) {
+        if (asset == null) return null;
+        return SupplyDto.PostOfficeAssetResponse.builder()
+                .id(asset.getId())
+                .postOfficeId(asset.getPostOfficeId())
+                .postOfficeCode(asset.getPostOfficeCode())
+                .postOfficeName(asset.getPostOfficeName())
+                .postOfficeType(asset.getPostOfficeType())
+                .supplyItemId(asset.getSupplyItem() != null ? asset.getSupplyItem().getId() : null)
+                .itemCode(asset.getItemCode())
+                .itemName(asset.getItemName())
+                .category(asset.getCategory())
+                .unit(asset.getUnit())
+                .quantity(asset.getQuantity())
+                .lastReceivedAt(asset.getLastReceivedAt())
+                .lastRecalledAt(asset.getLastRecalledAt())
+                .notes(asset.getNotes())
+                .updatedAt(asset.getUpdatedAt())
+                .build();
+    }
+
+    // ================= QUẢN LÝ VẬT TƯ HỎNG & BÁN PHẾ LIỆU =================
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SupplyDto.InventoryDetailDto> getDamagedInventories(Long warehouseId) {
+        List<SupplyInventory> all = inventoryRepository.findAll();
+        return all.stream()
+                .filter(inv -> warehouseId == null || (inv.getWarehouse() != null && warehouseId.equals(inv.getWarehouse().getId())))
+                .filter(inv -> inv.getDamagedQuantity() != null && inv.getDamagedQuantity() > 0)
+                .map(inv -> {
+                    SupplyItem item = inv.getItem();
+                    SupplyWarehouse wh = inv.getWarehouse();
+                    return SupplyDto.InventoryDetailDto.builder()
+                            .id(inv.getId())
+                            .warehouseId(wh != null ? wh.getId() : null)
+                            .warehouseName(wh != null ? wh.getName() : null)
+                            .itemId(item != null ? item.getId() : null)
+                            .itemCode(item != null ? item.getItemCode() : null)
+                            .itemName(item != null ? item.getItemName() : null)
+                            .category(item != null ? item.getCategory() : null)
+                            .unit(item != null ? item.getUnit() : null)
+                            .quantity(inv.getQuantity())
+                            .damagedQuantity(inv.getDamagedQuantity())
+                            .minStockAlert(item != null ? item.getMinStockAlert() : 5)
+                            .updatedAt(inv.getUpdatedAt())
+                            .build();
+                })
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public SupplyDto.ScrapSaleResponse createScrapSale(SupplyDto.CreateScrapSaleRequest req, Long userId) {
+        SupplyWarehouse wh = getWarehouseById(req.getWarehouseId());
+        User creator = userId != null ? userRepository.findById(userId).orElse(null) : null;
+
+        if (req.getItems() == null || req.getItems().isEmpty()) {
+            throw new IllegalArgumentException("Danh sách vật tư phế liệu xuất bán không được để trống!");
+        }
+
+        // Kiểm tra không cho phép chọn trùng lặp loại vật tư trong cùng 1 phiếu
+        Set<Long> seenItemIds = new HashSet<>();
+        for (SupplyDto.ScrapSaleItemRequest itemReq : req.getItems()) {
+            if (!seenItemIds.add(itemReq.getSupplyItemId())) {
+                SupplyItem sItem = getItemById(itemReq.getSupplyItemId());
+                throw new IllegalArgumentException("Không được chọn trùng lặp loại vật tư [" + sItem.getItemName() + "] trong cùng một phiếu xuất bán!");
+            }
+        }
+
+        String datePart = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyMMdd"));
+        int randSeq = (int) (1000 + Math.random() * 9000);
+        String saleCode = "PL_" + datePart + "_" + randSeq;
+
+        ScrapSale sale = ScrapSale.builder()
+                .saleCode(saleCode)
+                .warehouse(wh)
+                .warehouseName(wh.getName())
+                .buyerName(req.getBuyerName().trim())
+                .buyerPhone(req.getBuyerPhone())
+                .creatorId(userId)
+                .creatorName(creator != null ? creator.getFullName() : "Quản lý kho")
+                .notes(req.getNotes())
+                .status("CHO_DUYET") // Theo yêu cầu: Phiếu tạo xong cần chờ kế toán bấm xác nhận duyệt thì mới được bán
+                .build();
+
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        List<ScrapSaleItem> saleItems = new ArrayList<>();
+
+        for (SupplyDto.ScrapSaleItemRequest itemReq : req.getItems()) {
+            SupplyItem sItem = getItemById(itemReq.getSupplyItemId());
+            int qty = itemReq.getQuantity();
+            if (qty <= 0) {
+                throw new IllegalArgumentException("Số lượng xuất bán vật tư [" + sItem.getItemName() + "] phải lớn hơn 0!");
+            }
+            if (itemReq.getUnitPrice() == null || itemReq.getUnitPrice().compareTo(BigDecimal.ZERO) < 0) {
+                throw new IllegalArgumentException("Đơn giá thu hồi cho [" + sItem.getItemName() + "] không hợp lệ!");
+            }
+
+            SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(wh.getId(), sItem.getId())
+                    .orElseThrow(() -> new IllegalArgumentException("Kho không có tồn kho cho vật tư: " + sItem.getItemName()));
+
+            if (inv.getDamagedQuantity() < qty) {
+                throw new IllegalArgumentException("Vật tư hỏng [" + sItem.getItemName() + "] trong kho chỉ còn "
+                        + inv.getDamagedQuantity() + " " + sItem.getUnit() + ", không đủ số lượng xuất bán " + qty + "!");
+            }
+
+            // CHÚ Ý: Chưa trừ tồn kho hỏng tại đây vì phiếu cần chờ kế toán duyệt mới được bán.
+            // Tồn kho hỏng sẽ chính thức được trừ khi Kế toán bấm phê duyệt bán!
+
+            BigDecimal itemTotal = itemReq.getUnitPrice().multiply(BigDecimal.valueOf(qty));
+            totalAmount = totalAmount.add(itemTotal);
+
+            ScrapSaleItem si = ScrapSaleItem.builder()
+                    .scrapSale(sale)
+                    .supplyItem(sItem)
+                    .itemCode(sItem.getItemCode())
+                    .itemName(sItem.getItemName())
+                    .unit(sItem.getUnit())
+                    .quantity(qty)
+                    .unitPrice(itemReq.getUnitPrice())
+                    .totalPrice(itemTotal)
+                    .notes(itemReq.getNotes())
+                    .build();
+            saleItems.add(si);
+        }
+
+        sale.setTotalAmount(totalAmount);
+        sale.setItems(saleItems);
+
+        ScrapSale saved = scrapSaleRepository.save(sale);
+        log.info("Quản lý kho đã tạo phiếu xuất bán phế liệu mã: {} tổng tiền dự kiến: {} đ (Trạng thái: CHO_DUYET)", 
+                saved.getSaleCode(), totalAmount);
+
+        // Gửi thông báo đến Kế toán và Admin
+        String title = "🔔 Phiếu xuất bán phế liệu mới cần duyệt: " + saved.getSaleCode();
+        String content = "Quản lý kho " + (creator != null ? creator.getFullName() : "") + " đã lập phiếu bán phế liệu mã [" 
+                + saved.getSaleCode() + "] tại " + wh.getName() + " với tổng số tiền " 
+                + String.format("%,d đ", totalAmount.longValue()) + ". Vui lòng phê duyệt giá & số lượng xuất bán!";
+        notificationService.notifyUsersByRole("ROLE_ACCOUNTANT", title, content, "SCRAP_SALE", "/wms/supplies");
+        notificationService.notifyUsersByRole("ROLE_ADMIN", title, content, "SCRAP_SALE", "/wms/supplies");
+
+        return mapToScrapSaleResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SupplyDto.ScrapSaleResponse getScrapSaleById(Long id) {
+        ScrapSale sale = scrapSaleRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu bán phế liệu ID: " + id));
+        return mapToScrapSaleResponse(sale);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SupplyDto.ScrapSaleResponse> getScrapSales(Long warehouseId) {
+        List<ScrapSale> list = warehouseId != null
+                ? scrapSaleRepository.findByWarehouseIdOrderByCreatedAtDesc(warehouseId)
+                : scrapSaleRepository.findAllByOrderByCreatedAtDesc();
+        return list.stream().map(this::mapToScrapSaleResponse).toList();
+    }
+
+    @Override
+    @Transactional
+    public SupplyDto.ScrapSaleResponse approveScrapSale(Long id, SupplyDto.ApproveScrapSaleRequest req, Long userId) {
+        ScrapSale sale = scrapSaleRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu bán phế liệu ID: " + id));
+
+        if (!"CHO_DUYET".equalsIgnoreCase(sale.getStatus())) {
+            throw new IllegalStateException("Phiếu bán phế liệu [" + sale.getSaleCode() + "] đang ở trạng thái [" 
+                    + sale.getStatus() + "], không thể phê duyệt!");
+        }
+
+        User accountant = userId != null ? userRepository.findById(userId).orElse(null) : null;
+        SupplyWarehouse wh = sale.getWarehouse();
+
+        // Kiểm tra và chính thức TRỪ số lượng vật tư hỏng trong kho khi Kế toán duyệt bán
+        for (ScrapSaleItem si : sale.getItems()) {
+            SupplyInventory inv = inventoryRepository.findByWarehouseIdAndItemId(wh.getId(), si.getSupplyItem().getId())
+                    .orElseThrow(() -> new IllegalStateException("Không tìm thấy tồn kho cho: " + si.getItemName()));
+
+            if (inv.getDamagedQuantity() < si.getQuantity()) {
+                throw new IllegalStateException("Không thể duyệt bán: Vật tư hỏng [" + si.getItemName() + "] chỉ còn " 
+                        + inv.getDamagedQuantity() + " " + si.getUnit() + ", không đủ số lượng " + si.getQuantity() + "!");
+            }
+            inv.setDamagedQuantity(inv.getDamagedQuantity() - si.getQuantity());
+            inventoryRepository.save(inv);
+            log.info("Kế toán đã duyệt bán phế liệu: trừ {} {} hỏng của vật tư [{}] tại kho [{}]", 
+                    si.getQuantity(), si.getUnit(), si.getItemName(), wh.getName());
+        }
+
+        sale.setStatus("DA_DUYET");
+        sale.setApprovedByUserId(userId);
+        sale.setApprovedByUserName(accountant != null ? accountant.getFullName() : "Kế toán viên");
+        sale.setApprovedAt(LocalDateTime.now());
+        if (req != null && req.getNotes() != null && !req.getNotes().isBlank()) {
+            String noteApp = "[Kế toán duyệt: " + req.getNotes().trim() + "]";
+            sale.setNotes(sale.getNotes() != null ? sale.getNotes() + "\n" + noteApp : noteApp);
+        }
+
+        ScrapSale saved = scrapSaleRepository.save(sale);
+        log.info("Kế toán {} đã phê duyệt phiếu bán phế liệu: {}", sale.getApprovedByUserName(), saved.getSaleCode());
+
+        // Thông báo cho Quản lý kho
+        String title = "✅ Kế toán đã phê duyệt phiếu xuất bán phế liệu: " + saved.getSaleCode();
+        String content = "Phiếu bán phế liệu [" + saved.getSaleCode() + "] tổng tiền " 
+                + String.format("%,d đ", saved.getTotalAmount().longValue()) 
+                + " đã được kế toán phê duyệt. Quản lý kho hãy xuất kho bàn giao đồ cho bên thu mua và chuyển tiền cho kế toán!";
+        if (saved.getCreatorId() != null) {
+            notificationService.createNotification(saved.getCreatorId(), title, content, "SCRAP_SALE", "/wms/supplies");
+        }
+        notificationService.notifyUsersByRole("ROLE_INVENTORY_MANAGER", title, content, "SCRAP_SALE", "/wms/supplies");
+
+        return mapToScrapSaleResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public SupplyDto.ScrapSaleResponse rejectScrapSale(Long id, SupplyDto.RejectScrapSaleRequest req, Long userId) {
+        ScrapSale sale = scrapSaleRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu bán phế liệu ID: " + id));
+
+        if (!"CHO_DUYET".equalsIgnoreCase(sale.getStatus())) {
+            throw new IllegalStateException("Chỉ được từ chối khi phiếu đang ở trạng thái Chờ duyệt!");
+        }
+
+        User accountant = userId != null ? userRepository.findById(userId).orElse(null) : null;
+        sale.setStatus("TU_CHOI");
+        sale.setRejectionReason(req != null && req.getReason() != null ? req.getReason().trim() : "Kế toán từ chối phê duyệt");
+        sale.setApprovedByUserId(userId);
+        sale.setApprovedByUserName(accountant != null ? accountant.getFullName() : "Kế toán viên");
+        sale.setApprovedAt(LocalDateTime.now());
+
+        ScrapSale saved = scrapSaleRepository.save(sale);
+        log.info("Kế toán {} đã từ chối phiếu bán phế liệu: {}, lý do: {}", 
+                sale.getApprovedByUserName(), saved.getSaleCode(), saved.getRejectionReason());
+
+        if (saved.getCreatorId() != null) {
+            notificationService.createNotification(saved.getCreatorId(), 
+                    "❌ Phiếu bán phế liệu bị từ chối: " + saved.getSaleCode(), 
+                    "Lý do: " + saved.getRejectionReason(), "SCRAP_SALE", "/wms/supplies");
+        }
+
+        return mapToScrapSaleResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public SupplyDto.ScrapSaleResponse transferScrapSaleMoney(Long id, SupplyDto.TransferScrapSaleMoneyRequest req, Long userId) {
+        ScrapSale sale = scrapSaleRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu bán phế liệu ID: " + id));
+
+        if (!"DA_DUYET".equalsIgnoreCase(sale.getStatus())) {
+            throw new IllegalStateException("Chỉ được bàn giao tiền cho kế toán khi phiếu đã được Kế toán duyệt bán (Trạng thái hiện tại: " + sale.getStatus() + ")!");
+        }
+
+        sale.setStatus("CHO_XAC_NHAN_TIEN");
+        sale.setMoneyTransferredAt(LocalDateTime.now());
+        if (req != null && req.getNotes() != null && !req.getNotes().isBlank()) {
+            sale.setMoneyTransferNotes(req.getNotes().trim());
+        }
+
+        ScrapSale saved = scrapSaleRepository.save(sale);
+        log.info("Quản lý kho đã chuyển số tiền bán {} đ của phiếu {} cho Kế toán", saved.getTotalAmount(), saved.getSaleCode());
+
+        // Gửi thông báo đến Kế toán
+        String title = "💵 Bàn giao tiền bán phế liệu: " + saved.getSaleCode();
+        String content = "Quản lý kho đã bán xong và bàn giao số tiền " 
+                + String.format("%,d đ", saved.getTotalAmount().longValue()) 
+                + " của phiếu [" + saved.getSaleCode() + "] cho kế toán. Vui lòng bấm xác nhận nhận tiền!";
+        notificationService.notifyUsersByRole("ROLE_ACCOUNTANT", title, content, "SCRAP_SALE", "/wms/supplies");
+        notificationService.notifyUsersByRole("ROLE_ADMIN", title, content, "SCRAP_SALE", "/wms/supplies");
+
+        return mapToScrapSaleResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public SupplyDto.ScrapSaleResponse confirmScrapSalePayment(Long id, SupplyDto.ConfirmScrapSalePaymentRequest req, Long userId) {
+        ScrapSale sale = scrapSaleRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu bán phế liệu ID: " + id));
+
+        if ("HOAN_THANH".equalsIgnoreCase(sale.getStatus())) {
+            throw new IllegalStateException("Phiếu bán phế liệu [" + sale.getSaleCode() + "] đã hoàn tất và đã tạo phiếu thu, không thể thao tác lại!");
+        }
+        if (!"CHO_XAC_NHAN_TIEN".equalsIgnoreCase(sale.getStatus()) && !"DA_DUYET".equalsIgnoreCase(sale.getStatus())) {
+            throw new IllegalStateException("Chỉ được xác nhận nhận tiền khi phiếu ở trạng thái Đã duyệt hoặc Đã bàn giao tiền (Trạng thái hiện tại: " + sale.getStatus() + ")!");
+        }
+
+        User accountant = userId != null ? userRepository.findById(userId).orElse(null) : null;
+        String accountantName = accountant != null ? accountant.getFullName() : "Kế toán viên";
+
+        sale.setStatus("HOAN_THANH"); // Khóa cứng vĩnh viễn
+        sale.setMoneyReceivedByUserId(userId);
+        sale.setMoneyReceivedByName(accountantName);
+        sale.setMoneyReceivedAt(LocalDateTime.now());
+
+        // TỰ ĐỘNG TẠO PHIẾU THU TRONG HỆ THỐNG KẾ TOÁN
+        String voucherCode = generateUniqueReceiptVoucherCode();
+        StringBuilder itemSummary = new StringBuilder();
+        if (sale.getItems() != null) {
+            for (ScrapSaleItem si : sale.getItems()) {
+                if (itemSummary.length() > 0) itemSummary.append(", ");
+                itemSummary.append(si.getItemName()).append(" (x").append(si.getQuantity()).append(" ").append(si.getUnit()).append(")");
+            }
+        }
+
+        String paymentMethod = (req != null && req.getPaymentMethod() != null && !req.getPaymentMethod().isBlank())
+                ? req.getPaymentMethod().trim().toUpperCase() : "CASH";
+
+        PaymentVoucher pv = PaymentVoucher.builder()
+                .voucherCode(voucherCode)
+                .voucherType("RECEIPT") // Phiếu thu tiền
+                .category("OTHER")
+                .amount(sale.getTotalAmount())
+                .title("Thu tiền bán phế liệu vật tư hỏng mã " + sale.getSaleCode())
+                .description("Thu tiền bán thanh lý phế liệu từ bên mua: " + sale.getBuyerName()
+                        + (sale.getBuyerPhone() != null ? " (SĐT: " + sale.getBuyerPhone() + ")" : "")
+                        + " theo phiếu xuất bán " + sale.getSaleCode() 
+                        + ". Kho xuất: " + sale.getWarehouseName() 
+                        + ". Chi tiết hàng bán: " + itemSummary.toString()
+                        + (req != null && req.getNotes() != null && !req.getNotes().isBlank() ? " | Ghi chú kế toán: " + req.getNotes().trim() : ""))
+                .createdByUserId(userId)
+                .createdByUserName(accountantName)
+                .createdByUserRole("ROLE_ACCOUNTANT")
+                .warehouseId(sale.getWarehouse() != null ? sale.getWarehouse().getId() : null)
+                .warehouseName(sale.getWarehouseName())
+                .status("APPROVED") // Phiếu thu đã thu thực tế vào quỹ
+                .approvedByUserId(userId)
+                .approvedByUserName(accountantName)
+                .approvedAt(LocalDateTime.now())
+                .disbursementMethod(paymentMethod)
+                .isExpenseProposal(false)
+                .build();
+
+        PaymentVoucher savedPv = paymentVoucherRepository.save(pv);
+        sale.setReceiptVoucherId(savedPv.getId());
+        sale.setReceiptVoucherCode(savedPv.getVoucherCode());
+
+        ScrapSale saved = scrapSaleRepository.save(sale);
+        log.info("Kế toán {} đã xác nhận nhận đủ {} đ từ phiếu bán phế liệu {}. Đã tự động tạo Phiếu Thu mã: {}", 
+                accountantName, saved.getTotalAmount(), saved.getSaleCode(), savedPv.getVoucherCode());
+
+        // Bắn WebSocket thông báo cho Dashboard Kế toán
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/vouchers", savedPv);
+            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", savedPv);
+        } catch (Exception ex) {
+            log.warn("Không thể gửi thông báo WebSocket phiếu thu tự động: {}", ex.getMessage());
+        }
+
+        // Gửi thông báo đến Quản trị viên và Quản lý kho
+        String title = "💰 Đã thu tiền bán phế liệu & Tự động tạo Phiếu Thu: " + savedPv.getVoucherCode();
+        String content = "Kế toán " + accountantName + " đã nhận đủ " + String.format("%,d đ", saved.getTotalAmount().longValue()) 
+                + " từ phiếu bán [" + saved.getSaleCode() + "] và đã tự động lập Phiếu Thu [" + savedPv.getVoucherCode() + "] ghi nhận vào quỹ công ty.";
+        if (saved.getCreatorId() != null) {
+            notificationService.createNotification(saved.getCreatorId(), title, content, "VOUCHER", "/accountant/vouchers");
+        }
+        notificationService.notifyUsersByRole("ROLE_INVENTORY_MANAGER", title, content, "SCRAP_SALE", "/wms/supplies");
+        notificationService.notifyUsersByRole("ROLE_ADMIN", title, content, "VOUCHER", "/accountant/vouchers");
+
+        return mapToScrapSaleResponse(saved);
+    }
+
+    private String generateUniqueReceiptVoucherCode() {
+        String monthStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"));
+        String code;
+        int maxAttempts = 100;
+        do {
+            int rand = 1000 + (int) (Math.random() * 9000);
+            code = "PT-" + monthStr + "-" + rand;
+            maxAttempts--;
+        } while (paymentVoucherRepository.findByVoucherCode(code).isPresent() && maxAttempts > 0);
+        return code;
+    }
+
+    private SupplyDto.ScrapSaleResponse mapToScrapSaleResponse(ScrapSale sale) {
+        List<SupplyDto.ScrapSaleItemResponse> items = new ArrayList<>();
+        if (sale.getItems() != null) {
+            for (ScrapSaleItem si : sale.getItems()) {
+                items.add(SupplyDto.ScrapSaleItemResponse.builder()
+                        .id(si.getId())
+                        .supplyItemId(si.getSupplyItem() != null ? si.getSupplyItem().getId() : null)
+                        .itemCode(si.getItemCode())
+                        .itemName(si.getItemName())
+                        .unit(si.getUnit())
+                        .quantity(si.getQuantity())
+                        .unitPrice(si.getUnitPrice())
+                        .totalPrice(si.getTotalPrice())
+                        .notes(si.getNotes())
+                        .build());
+            }
+        }
+
+        return SupplyDto.ScrapSaleResponse.builder()
+                .id(sale.getId())
+                .saleCode(sale.getSaleCode())
+                .warehouseId(sale.getWarehouse() != null ? sale.getWarehouse().getId() : null)
+                .warehouseName(sale.getWarehouseName() != null ? sale.getWarehouseName() : (sale.getWarehouse() != null ? sale.getWarehouse().getName() : null))
+                .buyerName(sale.getBuyerName())
+                .buyerPhone(sale.getBuyerPhone())
+                .totalAmount(sale.getTotalAmount())
+                .status(sale.getStatus())
+                .creatorId(sale.getCreatorId())
+                .creatorName(sale.getCreatorName())
+                .notes(sale.getNotes())
+                .approvedByUserId(sale.getApprovedByUserId())
+                .approvedByUserName(sale.getApprovedByUserName())
+                .approvedAt(sale.getApprovedAt())
+                .rejectionReason(sale.getRejectionReason())
+                .moneyTransferredAt(sale.getMoneyTransferredAt())
+                .moneyTransferNotes(sale.getMoneyTransferNotes())
+                .moneyReceivedByUserId(sale.getMoneyReceivedByUserId())
+                .moneyReceivedByName(sale.getMoneyReceivedByName())
+                .moneyReceivedAt(sale.getMoneyReceivedAt())
+                .receiptVoucherId(sale.getReceiptVoucherId())
+                .receiptVoucherCode(sale.getReceiptVoucherCode())
+                .items(items)
+                .createdAt(sale.getCreatedAt())
+                .updatedAt(sale.getUpdatedAt())
+                .build();
     }
 
     // ================= DASHBOARD KPI =================
@@ -582,5 +1352,10 @@ public class SupplyServiceImpl implements SupplyService {
                 .totalExportTickets(exportTickets)
                 .lowStockAlerts(lowStockAlerts)
                 .build();
+    }
+
+    @Override
+    public int triggerLowStockAlert() {
+        return alertScheduler.checkAndSendLowStockAlerts();
     }
 }

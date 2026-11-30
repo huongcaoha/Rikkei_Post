@@ -1,5 +1,5 @@
 # TÀI LIỆU THIẾT KẾ CƠ SỞ DỮ LIỆU CODE-FIRST & ORM ENTITY SPECIFICATION
-## HỆ THỐNG QUẢN LÝ BƯU CHÍNH & CHUYỂN PHÁT NHANH RIKKEI_POST
+## HỆ THỐNG QUẢN LÝ BƯU CHÍNH & CHUYỂN PHÁT NHANH RIKKEI_POST (PHIÊN BẢN v3.0)
 
 ---
 
@@ -11,13 +11,52 @@
 | **Framework ORM** | **Spring Data JPA / Hibernate 6.x** trên nền tảng **Java 21 LTS** & **Spring Boot 4.1.x** |
 | **Hệ quản trị CSDL** | **PostgreSQL 15+** |
 | **Cấu hình DDL-Auto** | `spring.jpa.hibernate.ddl-auto=update` |
+| **Phiên bản tài liệu** | **3.0.0** (Cập nhật đầy đủ 38 Entities, quan hệ, chỉ mục hiệu năng và phân hệ Kế toán/Lương 3P) |
+| **Ngày cập nhật** | 27/11/2026 |
 
 ---
 
-## 1. MÔ HÌNH THỰC THỂ USER & ROLE (MANY-TO-MANY QUA BẢNG `user_role`)
+## 1. SƠ ĐỒ QUAN HỆ THỰC THỂ TỔNG THỂ (MERMAID ERD)
 
-Trong hệ thống **Rikkei_Post**, một người dùng có thể đảm nhiệm **nhiều vai trò** khác nhau (ví dụ: Vừa là chủ shop vừa là quản trị viên, hoặc vừa là thủ kho vừa là bưu tá phát hàng). 
-Để đáp ứng điều này, hệ thống thiết kế quan hệ **N-N (Many-to-Many)** giữa thực thể `User` và thực thể `Role`, ORM sẽ tự động tạo ra bảng trung gian **`user_role`**.
+```mermaid
+erDiagram
+    users ||--o{ user_role : "gán"
+    roles ||--o{ user_role : "thuộc về"
+    users ||--o{ merchant_addresses : "sở hữu"
+    users ||--o{ orders : "tạo (merchant)"
+    users ||--o{ merchant_wallets : "sở hữu ví"
+    users ||--o{ payroll_records : "nhận lương"
+    users ||--o{ attendance_records : "chấm công"
+    users ||--o{ payment_vouchers : "lập phiếu"
+
+    merchant_wallets ||--o{ wallet_transactions : "biến động số dư"
+
+    warehouses ||--o{ orders : "bưu cục phụ trách"
+    warehouses ||--o{ master_bags : "kho xuất / đích"
+    warehouses ||--o{ dispatch_orders : "kho xuất / đích"
+    warehouses ||--o{ payment_vouchers : "thuộc bưu cục"
+
+    orders ||--o{ order_tracking_logs : "lịch sử hành trình"
+    orders ||--o{ shipper_assignments : "phân công giao nhận"
+    orders ||--o{ bag_items : "đóng vào bao"
+    orders ||--o{ reconciliation_items : "đối soát"
+
+    master_bags ||--o{ bag_items : "chứa các kiện"
+    master_bags ||--o{ dispatch_order_items : "nạp lên xe"
+
+    dispatch_orders ||--o{ dispatch_order_items : "chứa danh sách bao"
+    trucks ||--o{ dispatch_orders : "xe vận chuyển"
+    users ||--o{ dispatch_orders : "tài xế phụ trách"
+
+    reconciliation_sheets ||--o{ reconciliation_items : "danh sách đơn"
+    shippers ||--o{ shipper_cash_submissions : "nộp tiền ca"
+```
+
+---
+
+## 2. QUAN HỆ ĐA VAI TRÒ (MANY-TO-MANY USER & ROLE)
+
+Trong hệ thống **Rikkei_Post**, một người dùng có thể sở hữu **nhiều vai trò** (ví dụ: Vừa là Bưu tá `ROLE_SHIPPER` vừa là Nhân viên kho `ROLE_WAREHOUSE_STAFF`, hoặc Vừa là Shop `ROLE_MERCHANT` vừa là Quản trị viên `ROLE_ADMIN`).
 
 ```
        +------------------------------------+               +------------------------------------+
@@ -34,7 +73,6 @@ Trong hệ thống **Rikkei_Post**, một người dùng có thể đảm nhiệ
        | - roles: Set<Role>                 |                                 |
        +-----------------+------------------+                                 |
                          | 1                                                  |
-                         |                                                    |
                          |          +-------------------------------+         |
                          +--------->|       Table: user_role        |<--------+
                                   N |-------------------------------| N
@@ -44,221 +82,120 @@ Trong hệ thống **Rikkei_Post**, một người dùng có thể đảm nhiệ
                                     +-------------------------------+
 ```
 
-### 1.1. Code Entity `Role.java`
-```java
-package vn.rikkei.post.entity;
+---
 
-import jakarta.persistence.*;
-import lombok.*;
+## 3. DANH MỤC CÁC THỰC THỂ CỐT LÕI (CORE CODE-FIRST ENTITIES)
 
-@Entity
-@Table(name = "roles")
-@Getter
-@Setter
-@NoArgsConstructor
-@AllArgsConstructor
-@Builder
-public class Role {
+### 3.1. Phân hệ Bưu gửi & Vận đơn (`Order.java`)
+- **Bảng CSDL**: `orders`
+- **Chỉ mục hiệu năng (Composite Indexes)**:
+  - `idx_orders_tracking_code`: Tra cứu nhanh theo mã vận đơn bưu chính.
+  - `idx_orders_merchant_id`: Lọc danh sách đơn hàng theo người gửi.
+  - `idx_orders_current_status`: Lọc danh sách theo trạng thái luân chuyển.
+  - `idx_orders_routing_code`: Phân luồng chia chọn và gán cửa Chute.
+  - `idx_orders_assigned_po`: Tối ưu lọc đơn theo bưu cục phụ trách.
+  - `idx_orders_assigned_shipper`: Tối ưu hiển thị đơn hàng trên ứng dụng Shipper.
+  - `idx_orders_created_at`: Tối ưu thống kê Dashboard kế toán theo khoảng ngày.
+- **Trường dữ liệu quan trọng**:
+  - `id`: Long (PK).
+  - `tracking_code`: String (Unique, e.g., `RKP261120000001`).
+  - `merchant_id`: Long (ID chủ shop).
+  - Người gửi: `sender_name`, `sender_phone`, `sender_address`, `sender_province_id`, `sender_ward_name`, `sender_lat`, `sender_lng`.
+  - Người nhận: `receiver_name`, `receiver_phone`, `receiver_address`, `receiver_province_id`, `receiver_ward_name`, `receiver_lat`, `receiver_lng`.
+  - Trọng lượng & Kích thước: `actual_weight_gram`, `length_cm`, `width_cm`, `height_cm`, `volumetric_weight_gram`, `billable_weight_gram`.
+  - Cước phí: `shipping_fee`, `insurance_fee`, `other_surcharge`, `total_fee`, `cod_amount`, `payment_party` (`SENDER`/`RECEIVER`).
+  - Lấy hàng: `pickup_type` (`DROP_OFF`/`DOOR_PICKUP`), `pickup_fee`.
+  - POD & Ngoại lệ: `pod_photo_url`, `pod_signature_url`, `pod_latitude`, `pod_longitude`, `pod_receiver_name`, `delivery_otp`, `delivery_attempts`, `failure_proof_photo_url`, `rescheduled_delivery_date`.
+  - Nghiệp vụ Hoàn hàng & Thu cước Shop: `is_shop_return_fee_collected` (Boolean), `return_fee_paid_method` (`WALLET`/`CASH`), `return_fee_amount` (BigDecimal).
+  - Thanh toán & Nộp tiền: `payment_method` (`CASH`/`VIETQR`/`BANK_TRANSFER`), `is_cash_settled` (Boolean), `settled_cash_amount` (BigDecimal), `cash_submission_code`.
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+### 3.2. Phân hệ Bao tải Gom hàng WMS (`MasterBag.java` & `BagItem.java`)
+- **Bảng CSDL**: `master_bags` & `bag_items`
+- **Chỉ mục**: `idx_master_bags_code`, `idx_master_bags_seal`, `idx_master_bags_status`.
+- **Trường dữ liệu `MasterBag`**:
+  - `id`: Long (PK).
+  - `bag_code`: String (Unique, e.g., `BAG261127-1001`).
+  - `origin_warehouse_id`: Long (FK -> `warehouses`).
+  - `dest_warehouse_id`: Long (FK -> `warehouses`).
+  - `seal_number`: String (Unique, mã kẹp chì niêm phong).
+  - `status`: String (`OPEN`, `SEALED`, `ASSIGNED_TO_DRIVER`, `IN_TRANSIT`, `ARRIVED_AT_HUB`, `UNSEALED`).
+  - `assigned_driver_id`, `assigned_driver_name`, `assigned_driver_phone`: Thông tin tài xế nhận bao tải.
+  - `assigned_truck_id`, `assigned_truck_plate`: Biển số xe tải chở bao.
+  - `dispatched_at`, `arrived_at_hub_at`: Thời gian xuất/nhập kho.
+  - `total_items`: Số kiện trong bao.
+  - `total_weight_kg`: Tổng cân nặng bao tải.
+  - `sealed_by_user_id`, `sealed_at`: Nhân viên niêm phong chì.
 
-    @Column(name = "role_name", unique = true, nullable = false, length = 50)
-    private String roleName; // e.g. "ROLE_MERCHANT", "ROLE_SHIPPER", "ROLE_WAREHOUSE_STAFF", "ROLE_DISPATCHER", "ROLE_ACCOUNTANT", "ROLE_ADMIN"
+### 3.3. Phân hệ Lệnh Điều Vận Xe Tải TMS (`DispatchOrder.java` & `DispatchOrderItem.java`)
+- **Bảng CSDL**: `dispatch_orders` & `dispatch_order_items`
+- **Chỉ mục**: `idx_dispatch_code`, `idx_dispatch_status`, `idx_dispatch_origin`, `idx_dispatch_dest`, `idx_dispatch_driver`, `idx_dispatch_created_at`.
+- **Trường dữ liệu `DispatchOrder`**:
+  - `id`: Long (PK).
+  - `dispatch_code`: String (Unique, e.g., `DO261127-2969`).
+  - `origin_warehouse_id`, `dest_warehouse_id`: FK -> `warehouses`.
+  - `driver_id`: FK -> `users` (Tài xế phụ trách).
+  - `driver_name`, `driver_phone`: Thông tin tài xế.
+  - `truck_id`, `truck_plate`: Xe tải vận chuyển.
+  - `status`: String (`PICKED_UP`, `IN_TRANSIT`, `COMPLETED`, `CANCELLED`).
+  - `total_bags`, `total_weight_kg`, `total_items`: Tổng tải trọng và kiện.
+  - `departure_time`, `completed_time`: Thời gian khởi hành và kết thúc.
+- **Trường dữ liệu `DispatchOrderItem`**:
+  - `id`: Long (PK).
+  - `dispatch_order_id`: FK -> `dispatch_orders`.
+  - `master_bag_id`: FK -> `master_bags`.
+  - `bag_code`, `seal_number`: Mã bao và seal chì.
+  - `status`: String (`LOADED`, `DELIVERED`, `REJECTED`).
+  - `is_received_at_dest`: Boolean (Đánh dấu đã được kho đích quét nhập hay chưa).
+  - `received_at`: Thời gian kho đích quét nhận.
 
-    @Column(name = "description", length = 255)
-    private String description;
-}
-```
+### 3.4. Phân hệ Kế toán Quản trị & Bảng kê COD (`MerchantWallet.java`, `PaymentVoucher.java`, `ReconciliationSheet.java`)
+- **`merchant_wallets`**:
+  - `id`: Long (PK).
+  - `merchant_id`: Long (Unique).
+  - `available_balance`: Số dư khả dụng (dùng cấn trừ cước phát và hoàn hàng).
+  - `holding_cod_balance`: Tiền COD đang tạm giữ chờ đối soát.
+  - `bank_name`, `bank_account_number`, `bank_account_holder`.
+- **`wallet_transactions`**:
+  - `transaction_code`, `transaction_type` (`COD_PAYOUT`, `FEE_DEDUCTION`, `WITHDRAWAL`, `DEPOSIT`), `amount`, `balance_after`, `status`.
+- **`payment_vouchers`** (Phiếu thu - chi kế toán):
+  - `voucher_code`: Mã phiếu dạng `PT-202611-0001` (Thu) hoặc `PC-202611-0001` (Chi).
+  - `voucher_type`: `RECEIPT` (Phiếu thu) / `PAYMENT` (Phiếu chi).
+  - `category`: Phân loại chi phí (`OPERATING_EXPENSE`, `OFFICE_SUPPLIES`, `VEHICLE_MAINTENANCE`, `FUEL_ALLOWANCE`, `RENTAL`, `SALARY_ADVANCE`, `COD_SETTLEMENT`, `OTHER`).
+  - `amount`: Số tiền.
+  - `proof_attachment_url`: Link ảnh hóa đơn/chứng từ đính kèm.
+  - `status`: `PENDING` (Chờ duyệt), `APPROVED` (Đã duyệt), `REJECTED` (Từ chối).
+  - `created_by_user_id`, `approved_by_user_id`, `approved_at`.
 
-### 1.2. Code Entity `User.java`
-```java
-package vn.rikkei.post.entity;
-
-import jakarta.persistence.*;
-import lombok.*;
-import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UpdateTimestamp;
-
-import java.time.LocalDateTime;
-import java.util.HashSet;
-import java.util.Set;
-
-@Entity
-@Table(name = "users", indexes = {
-    @Index(name = "idx_user_phone", columnList = "phone_number"),
-    @Index(name = "idx_user_email", columnList = "email")
-})
-@Getter
-@Setter
-@NoArgsConstructor
-@AllArgsConstructor
-@Builder
-public class User {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(name = "username", unique = true, nullable = false, length = 50)
-    private String username;
-
-    @Column(name = "password", nullable = false, length = 255)
-    private String password;
-
-    @Column(name = "full_name", nullable = false, length = 100)
-    private String fullName;
-
-    @Column(name = "phone_number", unique = true, nullable = false, length = 15)
-    private String phoneNumber;
-
-    @Column(name = "email", unique = true, nullable = false, length = 100)
-    private String email;
-
-    @Column(name = "avatar_url", length = 500)
-    private String avatarUrl;
-
-    @Column(name = "assigned_post_office_id")
-    private Long assignedPostOfficeId;
-
-    @Column(name = "is_active", nullable = false)
-    @Builder.Default
-    private Boolean isActive = true;
-
-    // Quan hệ Many-to-Many tự động sinh bảng trung gian user_role
-    @ManyToMany(fetch = FetchType.EAGER, cascade = {CascadeType.PERSIST, CascadeType.MERGE})
-    @JoinTable(
-        name = "user_role",
-        joinColumns = @JoinColumn(name = "user_id", referencedColumnName = "id"),
-        inverseJoinColumns = @JoinColumn(name = "role_id", referencedColumnName = "id")
-    )
-    @Builder.Default
-    private Set<Role> roles = new HashSet<>();
-
-    @CreationTimestamp
-    @Column(name = "created_at", updatable = false)
-    private LocalDateTime createdAt;
-
-    @UpdateTimestamp
-    @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
-}
-```
+### 3.5. Phân hệ Nhân sự & Tính lương 3P Logistics (`PayrollRecord.java` & `AttendanceRecord.java`)
+- **`payroll_records`**:
+  - `payroll_code`: Mã bảng lương nhân sự dạng `PR-202611-0001`.
+  - `month`, `year`, `user_id`, `employee_name`, `role_name`, `warehouse_id`.
+  - Sản lượng: `standard_work_days`, `actual_work_days`, `total_work_hours`, `overtime_hours`, `delivered_orders_count`, `picked_orders_count`, `total_trip_km`, `sorted_packages_count`.
+  - Cấu trúc 3P: `base_salary_p1` (Lương vị trí P1), `production_salary_p2` (Lương sản lượng P2), `bonus_kpi_p3` (Thưởng hiệu quả P3).
+  - Phụ cấp & Khấu trừ: `allowance_fuel`, `allowance_phone`, `allowance_other`, `deduction_debt`, `net_salary` (Thực lĩnh).
+  - AI Explain: `ai_explanation_report` (Báo cáo giải trình AI chi tiết), `status` (`DRAFT`, `APPROVED`, `PAID`).
+- **`attendance_records`**:
+  - `user_id`, `check_in_time`, `check_out_time`, `face_matched` (Boolean), `match_confidence` (Độ khớp FaceID), `gps_lat`, `gps_lng`, `status`.
 
 ---
 
-## 2. DANH MỤC CÁC ENTITY CODE-FIRST KHÁC TRONG HỆ THỐNG
+## 4. TỐI ƯU HÓA HIỆU NĂNG CHỈ MỤC CƠ SỞ DỮ LIỆU (DATABASE INDEXING STRATEGY)
 
-### 2.1. Entity `MerchantAddress.java` (Sổ địa chỉ kho của Shop)
-- `@Table(name = "merchant_addresses")`
-- `id`: Long (PK)
-- `user`: `@ManyToOne` `User` (FK: `merchant_id`)
-- `contactName`, `contactPhone`: String
-- `provinceId`, `provinceName`, `districtId`, `districtName`, `wardId`, `wardName`: String / Integer
-- `streetAddress`: String
-- `latitude`, `longitude`: Double (tọa độ địa lý)
-- `isDefault`: Boolean
+Để đáp ứng khối lượng xử lý hàng triệu bưu gửi mỗi ngày và giảm tải cho CPU của máy chủ PostgreSQL, hệ thống thiết lập các chỉ mục tối ưu:
 
-### 2.2. Entity `Order.java` (Bưu gửi / Vận đơn)
-- `@Table(name = "orders", indexes = {@Index(name = "idx_order_tracking", columnList = "tracking_code"), @Index(name = "idx_order_status", columnList = "current_status")})`
-- `id`: Long (PK)
-- `trackingCode`: String (Unique, format: `RKP...`)
-- `merchantId`: Long
-- Thông tin Người gửi: `senderName`, `senderPhone`, `senderAddress`, `senderProvinceId`, `senderDistrictId`, `senderWardId`, `senderLat`, `senderLng`
-- Thông tin Người nhận: `receiverName`, `receiverPhone`, `receiverAddress`, `receiverProvinceId`, `receiverDistrictId`, `receiverWardId`, `receiverLat`, `receiverLng`
-- Bưu kiện & Trọng lượng: `itemName`, `itemValue`, `actualWeightGram`, `lengthCm`, `widthCm`, `heightCm`, `volumetricWeightGram`, `billableWeightGram`
-- Chi phí & Tiền thu hộ: `shippingFee`, `insuranceFee`, `totalFee`, `codAmount`, `paymentParty` (SENDER/RECEIVER), `serviceType` (STANDARD/EXPRESS/ROAD_FREIGHT)
-- Định tuyến & Trạng thái: `routingCode`, `currentStatus`, `deliveryAttempts`, `notes`
-- `createdAt`, `updatedAt`
-
-### 2.3. Entity `PricingMatrix.java` (Bảng giá cước động)
-- `@Table(name = "pricing_matrix")`
-- `id`: Long (PK)
-- `serviceType`: String (`STANDARD`, `EXPRESS`, `ROAD_FREIGHT`)
-- `zoneType`: String (`INTRA_PROVINCE`, `INTRA_REGION`, `INTER_REGION_NEAR`, `INTER_REGION_FAR`)
-- `baseWeightGram`, `basePrice`, `stepWeightGram`, `stepPrice`: Integer & BigDecimal
-- `estimatedDeliveryHours`: Integer
-
-### 2.4. Entity `Warehouse.java` (Bưu cục & Trung tâm chia chọn Hub)
-- `@Table(name = "warehouses")`
-- `id`: Long (PK)
-- `code`: String (Unique)
-- `name`: String
-- `type`: String (`HUB`, `SPOKE_POST_OFFICE`)
-- `provinceId`, `districtId`, `address`: Integer & String
-- `latitude`, `longitude`: Double
-- `capacityPackages`: Integer
-
-### 2.5. Entity `MasterBag.java` & `BagItem.java` (Bao tải gom hàng & Chi tiết kiện)
-- `MasterBag`: `id`, `bagCode` (Unique), `originWarehouseId`, `destWarehouseId`, `sealNumber` (Unique), `status` (`OPEN`, `SEALED`, `MANIFESTED`, `DISPATCHED`, `RECEIVED`, `UNSEALED`), `totalItems`, `totalWeightKg`, `sealedByUserId`, `sealedAt`
-- `BagItem`: `id`, `@ManyToOne MasterBag`, `trackingCode`, `weightGram`, `scannedAt`
-
-### 2.6. Entity `ShipmentManifest.java` (Bảng kê chuyến xe tải liên tỉnh)
-- `@Table(name = "shipment_manifests")`
-- `id`: Long (PK)
-- `manifestCode`: String (Unique)
-- `tripCode`, `vehiclePlate`, `driverName`, `driverPhone`: String
-- `originHubId`, `destHubId`: Long
-- `truckSealNumber`: String
-- `departureScheduledAt`, `departureActualAt`, `arrivalEstimatedAt`, `arrivalActualAt`: LocalDateTime
-- `totalBags`, `totalPackages`: Integer
-- `status`: String (`SCHEDULED`, `LOADING`, `DISPATCHED`, `ARRIVED`, `COMPLETED`)
-
-### 2.7. Entity `ShipperAssignment.java` (Nhiệm vụ điều phối giao/nhận)
-- `@Table(name = "shipper_assignments")`
-- `id`: Long (PK)
-- `shipperId`: Long
-- `trackingCode`: String
-- `taskType`: String (`PICKUP`, `DELIVERY`)
-- `sequenceOrder`: Integer (Thứ tự giao tối ưu theo VRP)
-- `status`: String (`ASSIGNED`, `IN_PROGRESS`, `SUCCESS`, `FAILED`)
-- `failReason`, `podPhotoUrl`, `podSignatureUrl`, `podLatitude`, `podLongitude`, `otpCode`: String, Double
-- `completedAt`: LocalDateTime
-
-### 2.8. Entity `OrderTrackingLog.java` (Nhật ký hành trình Event Sourcing)
-- `@Table(name = "order_tracking_logs")`
-- `id`: Long (PK)
-- `trackingCode`: String
-- `status`: String
-- `locationType`: String (`POST_OFFICE`, `HUB`, `ON_ROAD`, `CONSIGNEE_DOOR`)
-- `locationId`: Long
-- `locationName`, `description`, `actorName`, `deviceInfo`: String
-- `actorId`: Long
-- `gpsLat`, `gpsLng`: Double
-- `createdAt`: LocalDateTime
-
-### 2.9. Entity `MerchantWallet.java` & `ReconciliationSheet.java` (Ví & Đối soát COD)
-- `MerchantWallet`: `id`, `merchantId` (Unique), `availableBalance`, `holdingCodBalance`, `totalWithdrawn`, `bankName`, `bankAccountNumber`, `bankAccountHolder`, `updatedAt`
-- `ReconciliationSheet`: `id`, `sheetCode` (Unique), `merchantId`, `startDate`, `endDate`, `totalOrders`, `totalCod`, `totalShippingFee`, `totalInsuranceFee`, `netPayout`, `status` (`PENDING`, `APPROVED`, `TRANSFERRED`, `REJECTED`), `bankTransactionCode`
+| Bảng CSDL | Tên Index | Các cột được đánh chỉ mục | Mục đích tối ưu |
+| :--- | :--- | :--- | :--- |
+| `orders` | `idx_orders_tracking_code` | `tracking_code` (Unique) | Tra cứu vận đơn $< 5\text{ms}$ |
+| `orders` | `idx_orders_current_status`| `current_status` | Lọc danh sách trạng thái luân chuyển |
+| `orders` | `idx_orders_assigned_po`   | `assigned_post_office_id` | Lọc nhanh bưu gửi theo bưu cục quản lý |
+| `orders` | `idx_orders_assigned_shipper` | `assigned_shipper_id` | Tải đơn hàng nhanh trên app Bưu tá |
+| `orders` | `idx_orders_created_at`    | `created_at` | Truy vấn Dashboard Kế toán theo khoảng ngày |
+| `master_bags` | `idx_master_bags_seal`| `seal_number` (Unique) | Bắn súng barcode mã seal kẹp chì |
+| `dispatch_orders` | `idx_dispatch_code`| `dispatch_code` (Unique) | Tìm kiếm lệnh điều vận xe tải |
+| `payment_vouchers` | `idx_voucher_status` | `status`, `voucher_type` | Phân trang danh sách phiếu duyệt chi |
+| `payroll_records` | `idx_payroll_user_period` | `user_id, month, year` | Kiểm tra tránh trùng lặp bảng lương |
 
 ---
 
-## 3. CẤU HÌNH CODE-FIRST HIBERNATE TRONG `application.yml`
-
-```yaml
-spring:
-  datasource:
-    url: jdbc:postgresql://localhost:5432/rkp_logistics
-    username: rkp_admin
-    password: rkp_password_2026
-    driver-class-name: org.postgresql.Driver
-
-  jpa:
-    database-platform: org.hibernate.dialect.PostgreSQLDialect
-    hibernate:
-      ddl-auto: update # Tự động tạo bảng, khóa ngoại, bảng user_role khi chạy ứng dụng
-    show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
-        jdbc:
-          batch_size: 50
-```
-
----
-
-| **Tác giả & Kiến trúc sư CSDL duy nhất** |
-| :---: |
-| **Nguyễn Công Hưởng** |
-| *(Solo Fullstack Lead & Database Architect)* |
+*Tác giả và Kiến trúc sư CSDL:*
+**Nguyễn Công Hưởng** *(Solo Fullstack Lead & Database Architect)*

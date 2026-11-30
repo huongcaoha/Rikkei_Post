@@ -248,6 +248,18 @@ public class Order {
     @Column(name = "estimated_delivery_at")
     private LocalDateTime estimatedDeliveryAt;
 
+    // --- Hoàn hàng & Thu cước Shop ---
+    @Column(name = "is_shop_return_fee_collected", columnDefinition = "boolean default false")
+    @Builder.Default
+    private Boolean isShopReturnFeeCollected = false;
+
+    @Column(name = "return_fee_paid_method", length = 30)
+    private String returnFeePaidMethod; // "WALLET", "CASH"
+
+    @Column(name = "return_fee_amount", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal returnFeeAmount = BigDecimal.ZERO;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

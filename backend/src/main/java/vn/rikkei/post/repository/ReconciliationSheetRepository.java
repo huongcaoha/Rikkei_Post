@@ -20,4 +20,10 @@ public interface ReconciliationSheetRepository extends JpaRepository<Reconciliat
     Page<ReconciliationSheet> findByStatusOrderByCreatedAtDesc(String status, Pageable pageable);
 
     List<ReconciliationSheet> findTop10ByOrderByCreatedAtDesc();
+
+    @org.springframework.data.jpa.repository.Query("SELECT COALESCE(SUM(s.netPayout), 0) FROM ReconciliationSheet s WHERE s.status = 'TRANSFERRED' OR s.status = 'PAID'")
+    java.math.BigDecimal sumAllTimePaidReconciliations();
+
+    @org.springframework.data.jpa.repository.Query("SELECT COALESCE(SUM(s.netPayout), 0) FROM ReconciliationSheet s WHERE s.status = 'PENDING'")
+    java.math.BigDecimal sumPendingReconciliations();
 }
