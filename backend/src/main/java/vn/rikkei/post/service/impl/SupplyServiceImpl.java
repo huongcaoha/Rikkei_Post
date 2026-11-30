@@ -16,8 +16,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -1341,6 +1343,49 @@ public class SupplyServiceImpl implements SupplyService {
                 })
                 .toList();
 
+        List<ScrapSale> allSales = scrapSaleRepository.findAll();
+        long totalScrapSales = allSales.size();
+        BigDecimal totalScrapRevenue = allSales.stream()
+                .filter(s -> "HOAN_THANH".equalsIgnoreCase(s.getStatus()) && s.getTotalAmount() != null)
+                .map(ScrapSale::getTotalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        long totalDeployedAssets = postOfficeAssetRepository.findAll().stream()
+                .mapToLong(a -> a.getQuantity() != null ? a.getQuantity() : 0)
+                .sum();
+
+        double stockHealthRate = totalItems > 0
+                ? Math.max(0.0, Math.min(100.0, ((totalItems - (double) lowStockAlerts.size()) * 100.0 / totalItems)))
+                : 100.0;
+
+        Map<String, String> categoryNames = Map.of(
+                "THIET_BI_MAY_MOC", "Thiết bị máy móc & CNTT",
+                "DUNG_CU_KHO", "Dụng cụ kho bãi & vận chuyển",
+                "VAT_TU_DONG_GOI", "Vật tư đóng gói & niêm phong",
+                "DONG_PHUC", "Đồng phục & bảo hộ lao động"
+        );
+
+        Map<String, List<SupplyInventory>> byCategory = allInv.stream()
+                .filter(i -> i.getItem() != null && i.getItem().getCategory() != null)
+                .collect(Collectors.groupingBy(i -> i.getItem().getCategory()));
+
+        List<SupplyDto.CategoryStatDto> categoryStats = categoryNames.entrySet().stream()
+                .map(entry -> {
+                    String catKey = entry.getKey();
+                    List<SupplyInventory> invs = byCategory.getOrDefault(catKey, List.of());
+                    long count = invs.stream().map(i -> i.getItem().getId()).distinct().count();
+                    long inStock = invs.stream().mapToLong(SupplyInventory::getQuantity).sum();
+                    long damaged = invs.stream().mapToLong(SupplyInventory::getDamagedQuantity).sum();
+                    return SupplyDto.CategoryStatDto.builder()
+                            .category(catKey)
+                            .categoryName(entry.getValue())
+                            .itemCount(count)
+                            .inStockQuantity(inStock)
+                            .damagedQuantity(damaged)
+                            .build();
+                })
+                .toList();
+
         return SupplyDto.DashboardStats.builder()
                 .totalWarehouses(totalWarehouses)
                 .totalItems(totalItems)
@@ -1350,6 +1395,11 @@ public class SupplyServiceImpl implements SupplyService {
                 .resolvedRecallTickets(resolvedRecalls)
                 .totalImportTickets(importTickets)
                 .totalExportTickets(exportTickets)
+                .totalScrapSales(totalScrapSales)
+                .totalScrapRevenue(totalScrapRevenue)
+                .totalDeployedAssets(totalDeployedAssets)
+                .stockHealthRate(stockHealthRate)
+                .categoryStats(categoryStats)
                 .lowStockAlerts(lowStockAlerts)
                 .build();
     }

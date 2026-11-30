@@ -977,16 +977,21 @@ export interface AccountantDashboard {
   pendingPayrollCount: number;
   approvedReceiptsAmount: number;
   approvedPaymentsAmount: number;
+  operationalExpensesAmount?: number;
   paidSalariesAmount: number;
+  isProfitable?: boolean;
   expenseBreakdownByCategory?: Record<string, number>;
 
   // Thống kê toàn thời gian (All-Time Treasury & Orders)
   allTimeCompanyCash?: number;
+  companyEquityCash?: number;
   allTimeShippingRevenue?: number;
   allTimeCodCollected?: number;
   allTimeCodPaidToMerchants?: number;
   allTimeCodHoldingForMerchants?: number;
   allTimeExpenses?: number;
+  allTimeOperationalExpenses?: number;
+  allTimePaidSalaries?: number;
   allTimeDeliveredOrdersCount?: number;
   allTimeReturnedOrdersCount?: number;
   periodDeliveredOrdersCount?: number;
@@ -1168,6 +1173,14 @@ export interface CreateScrapSaleRequest {
   }[];
 }
 
+export interface CategoryStat {
+  category: string;
+  categoryName: string;
+  itemCount: number;
+  inStockQuantity: number;
+  damagedQuantity: number;
+}
+
 export interface SupplyDashboardStats {
   totalWarehouses: number;
   totalItems: number;
@@ -1177,6 +1190,11 @@ export interface SupplyDashboardStats {
   resolvedRecallTickets: number;
   totalImportTickets: number;
   totalExportTickets: number;
+  totalScrapSales?: number;
+  totalScrapRevenue?: number;
+  totalDeployedAssets?: number;
+  stockHealthRate?: number;
+  categoryStats?: CategoryStat[];
   lowStockAlerts: SupplyInventoryDetail[];
 }
 
@@ -1197,6 +1215,50 @@ export interface PostOfficeAsset {
   notes?: string;
   updatedAt?: string;
 }
+
+export interface Post {
+  id: number;
+  title: string;
+  slug: string;
+  summary?: string;
+  content: string;
+  thumbnailUrl?: string;
+  category: string;
+  categoryName?: string;
+  status: string;
+  authorName?: string;
+  authorId?: number;
+  viewCount: number;
+  isFeatured: boolean;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PostSummary {
+  id: number;
+  title: string;
+  slug: string;
+  summary?: string;
+  thumbnailUrl?: string;
+  category: string;
+  categoryName?: string;
+  status: string;
+  authorName?: string;
+  viewCount: number;
+  isFeatured: boolean;
+  publishedAt?: string;
+  createdAt: string;
+}
+
+export interface PostPageResponse {
+  items: PostSummary[];
+  totalElements: number;
+  totalPages: number;
+  currentPage: number;
+  pageSize: number;
+}
+
 
 
 

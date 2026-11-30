@@ -49,12 +49,15 @@ export const DashboardPage: React.FC = () => {
   const canInboundWarehouse = isAdmin || isBranchManager || isPostOfficeManager || isWarehouseStaff;
   const isShipper = userRoles.includes('ROLE_SHIPPER');
   const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
+  const isInventoryManager = userRoles.includes('ROLE_INVENTORY_MANAGER');
 
   useEffect(() => {
     if (isAccountant && !isAdmin) {
       navigate('/accountant/dashboard', { replace: true });
+    } else if (isInventoryManager && !isAdmin) {
+      navigate('/inventory/dashboard', { replace: true });
     }
-  }, [isAccountant, isAdmin, navigate]);
+  }, [isAccountant, isInventoryManager, isAdmin, navigate]);
 
   const dashboardTitle = isAdmin
     ? 'Tổng quan Hệ thống Toàn quốc'

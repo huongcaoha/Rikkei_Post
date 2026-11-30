@@ -403,17 +403,18 @@ public class PayrollServiceImpl implements PayrollService {
         // 3. Tiền thực tế phải chi trả cho Khách hàng / Shop (sau khi đã trừ cước vận chuyển nếu Shop trả cước)
         BigDecimal totalMerchantPayable = orderRepository.sumDeliveredMerchantPayableInPeriod(startDateTime, endDateTime);
 
-        // 4. Tổng chi phí trong kỳ: Phiếu chi đã duyệt + Lương nhân sự đã thanh toán/duyệt
-        BigDecimal approvedPayments = voucherRepository.sumApprovedPayments(startDateTime, endDateTime);
+        // 4. Tổng chi phí trong kỳ: Phiếu chi vận hành đã duyệt (không trùng lương) + Lương nhân sự đã thanh toán
+        BigDecimal approvedOperationalPayments = voucherRepository.sumApprovedOperationalPayments(startDateTime, endDateTime);
         BigDecimal approvedReceipts = voucherRepository.sumApprovedReceipts(startDateTime, endDateTime);
         BigDecimal paidSalaries = payrollRepository.sumPaidSalariesInPeriod(
                 startDateTime.getMonthValue(), startDateTime.getYear(),
                 endDateTime.getMonthValue(), endDateTime.getYear()
         );
-        BigDecimal totalExpenses = approvedPayments.add(paidSalaries);
+        BigDecimal totalExpenses = approvedOperationalPayments.add(paidSalaries);
 
-        // 5. Lợi nhuận ròng = Doanh thu ship - Tổng chi phí hoạt động & lương
-        BigDecimal netProfit = totalShipping.subtract(totalExpenses);
+        // 5. Lợi nhuận ròng = (Doanh thu cước + Thu quỹ) - (Chi phí vận hành + Lương nhân sự)
+        BigDecimal totalRevenues = totalShipping.add(approvedReceipts);
+        BigDecimal netProfit = totalRevenues.subtract(totalExpenses);
 
         // 6. Số lượng chờ duyệt
         long pendingVouchers = voucherRepository.countByStatus("PENDING");
@@ -438,8 +439,10 @@ public class PayrollServiceImpl implements PayrollService {
             breakdown.put(catLabel, amt);
         }
         if (breakdown.isEmpty()) {
-            breakdown.put("Chi phí hoạt động vận hành", approvedPayments);
-            breakdown.put("Lương nhân sự", paidSalaries);
+            breakdown.put("Chi phí hoạt động vận hành", approvedOperationalPayments);
+            if (paidSalaries.compareTo(BigDecimal.ZERO) > 0) {
+                breakdown.put("Lương & Thưởng nhân sự (3P)", paidSalaries);
+            }
         }
 
         // --- THỐNG KÊ TOÀN THỜI GIAN (TỪ TRƯỚC ĐẾN NAY) ---
@@ -455,19 +458,21 @@ public class PayrollServiceImpl implements PayrollService {
             allTimeCodHolding = allTimeCod.subtract(allTimePaidReconcil);
         }
         // Tổng phiếu chi & lương toàn thời gian
-        BigDecimal allTimeApprovedPayments = voucherRepository.sumAllTimeApprovedPayments();
+        BigDecimal allTimeOperationalExpenses = voucherRepository.sumAllTimeApprovedOperationalPayments();
         BigDecimal allTimeApprovedReceipts = voucherRepository.sumAllTimeApprovedReceipts();
         BigDecimal allTimePaidSalaries = payrollRepository.sumAllTimePaidSalaries();
-        BigDecimal allTimeExpenses = allTimeApprovedPayments.add(allTimePaidSalaries);
+        BigDecimal allTimeExpenses = allTimeOperationalExpenses.add(allTimePaidSalaries);
 
         // Số tiền công ty đang nắm giữ hiện tại từ trước đến nay (All-time Cash):
-        // Tiền mặt = (COD thu hộ + Doanh thu cước hoàn tất + Phiếu thu quỹ đã duyệt) - (COD đã chi trả shop + Phiếu chi đã duyệt + Lương đã trả)
+        // Tiền mặt = (COD thu hộ + Doanh thu cước hoàn tất + Phiếu thu quỹ đã duyệt) - (COD đã chi trả shop + Chi phí hoạt động đã duyệt + Lương đã trả)
         BigDecimal allTimeCompanyCash = allTimeCod
                 .add(allTimeShipping)
                 .add(allTimeApprovedReceipts)
                 .subtract(allTimePaidReconcil)
-                .subtract(allTimeApprovedPayments)
+                .subtract(allTimeOperationalExpenses)
                 .subtract(allTimePaidSalaries);
+
+        BigDecimal companyEquityCash = allTimeCompanyCash.subtract(allTimeCodHolding);
 
         long allTimeDeliveredCount = orderRepository.countAllTimeDelivered();
         long allTimeReturnedCount = orderRepository.countAllTimeReturned();
@@ -479,19 +484,24 @@ public class PayrollServiceImpl implements PayrollService {
                 .totalMerchantPayable(totalMerchantPayable)
                 .totalShippingRevenue(totalShipping)
                 .totalExpenses(totalExpenses)
+                .operationalExpensesAmount(approvedOperationalPayments)
+                .paidSalariesAmount(paidSalaries)
                 .netProfit(netProfit)
+                .isProfitable(netProfit.compareTo(BigDecimal.ZERO) >= 0)
                 .pendingVouchersCount(pendingVouchers)
                 .pendingPayrollCount(pendingPayroll)
                 .approvedReceiptsAmount(approvedReceipts)
-                .approvedPaymentsAmount(approvedPayments)
-                .paidSalariesAmount(paidSalaries)
+                .approvedPaymentsAmount(approvedOperationalPayments.add(paidSalaries))
                 .expenseBreakdownByCategory(breakdown)
                 .allTimeCompanyCash(allTimeCompanyCash)
+                .companyEquityCash(companyEquityCash)
                 .allTimeShippingRevenue(allTimeShipping)
                 .allTimeCodCollected(allTimeCod)
                 .allTimeCodPaidToMerchants(allTimePaidReconcil)
                 .allTimeCodHoldingForMerchants(allTimeCodHolding)
                 .allTimeExpenses(allTimeExpenses)
+                .allTimeOperationalExpenses(allTimeOperationalExpenses)
+                .allTimePaidSalaries(allTimePaidSalaries)
                 .allTimeDeliveredOrdersCount(allTimeDeliveredCount)
                 .allTimeReturnedOrdersCount(allTimeReturnedCount)
                 .periodDeliveredOrdersCount(periodDeliveredCount)

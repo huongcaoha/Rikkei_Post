@@ -40,6 +40,11 @@ dependencies {
     // PayOS SDK for VietQR Online Top-up & Shipper Cash Settlement
     implementation 'vn.payos:payos-java:2.0.1'
 
+    // Apache PDFBox & Apache Tika (Spring AI Tika Document Reader core) for multi-format RAG (PDF, DOCX, XLSX, TXT, MD...)
+    implementation 'org.apache.pdfbox:pdfbox:3.0.3'
+    implementation 'org.apache.tika:tika-core:2.9.2'
+    implementation 'org.apache.tika:tika-parsers-standard-package:2.9.2'
+
     // Lombok
     compileOnly 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'

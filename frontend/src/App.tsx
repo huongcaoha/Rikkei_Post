@@ -30,11 +30,18 @@ const AreaSortingScannerPage = lazy(() => import('./pages/AreaSortingScannerPage
 const DispatchManagementPage = lazy(() => import('./pages/DispatchManagementPage').then(m => ({ default: m.DispatchManagementPage })));
 const NetworkTopologyMapPage = lazy(() => import('./pages/NetworkTopologyMapPage').then(m => ({ default: m.NetworkTopologyMapPage })));
 const AccountantDashboardPage = lazy(() => import('./pages/AccountantDashboardPage').then(m => ({ default: m.AccountantDashboardPage })));
+const InventoryDashboardPage = lazy(() => import('./pages/InventoryDashboardPage').then(m => ({ default: m.InventoryDashboardPage })));
 const VoucherManagementPage = lazy(() => import('./pages/VoucherManagementPage').then(m => ({ default: m.VoucherManagementPage })));
 const HubPayrollApprovalPage = lazy(() => import('./pages/HubPayrollApprovalPage').then(m => ({ default: m.HubPayrollApprovalPage })));
 const MyPayrollPage = lazy(() => import('./pages/MyPayrollPage').then(m => ({ default: m.MyPayrollPage })));
 const EcommerceIntegrationPage = lazy(() => import('./pages/EcommerceIntegrationPage').then(m => ({ default: m.EcommerceIntegrationPage })));
 const SupplyManagementPage = lazy(() => import('./pages/SupplyManagementPage').then(m => ({ default: m.SupplyManagementPage })));
+const HomePage = lazy(() => import('./pages/public/HomePage').then(m => ({ default: m.HomePage })));
+const PostDetailPage = lazy(() => import('./pages/public/PostDetailPage').then(m => ({ default: m.PostDetailPage })));
+const AdminPostManagementPage = lazy(() => import('./pages/admin/AdminPostManagementPage').then(m => ({ default: m.AdminPostManagementPage })));
+const AdminLlmConfigPage = lazy(() => import('./pages/admin/AdminLlmConfigPage').then(m => ({ default: m.AdminLlmConfigPage })));
+const AdminKnowledgeBasePage = lazy(() => import('./pages/admin/AdminKnowledgeBasePage').then(m => ({ default: m.AdminKnowledgeBasePage })));
+const AdminAiMarketingPage = lazy(() => import('./pages/admin/AdminAiMarketingPage').then(m => ({ default: m.AdminAiMarketingPage })));
 
 const PageLoadingFallback: React.FC = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center space-y-3 py-12">
@@ -79,11 +86,26 @@ const AdminRoute: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
 const HomeRedirect: React.FC = () => {
   const { user } = useAuth();
   const isAccountant = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ACCOUNTANT');
+  const isInventoryManager = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_INVENTORY_MANAGER');
   const isAdmin = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ADMIN');
   if (isAccountant && !isAdmin) {
     return <Navigate to="/accountant/dashboard" replace />;
   }
+  if (isInventoryManager && !isAdmin) {
+    return <Navigate to="/inventory/dashboard" replace />;
+  }
   return <Navigate to="/dashboard" replace />;
+};
+
+const RootRoute: React.FC = () => {
+  const { token, loading } = useAuth();
+  if (loading) {
+    return <PageLoadingFallback />;
+  }
+  if (!token) {
+    return <HomePage />;
+  }
+  return <HomeRedirect />;
 };
 
 export const App: React.FC = () => {
@@ -92,7 +114,10 @@ export const App: React.FC = () => {
       <BrowserRouter>
         <Suspense fallback={<PageLoadingFallback />}>
           <Routes>
-            {/* Public Auth Routes (No Layout) */}
+            {/* Public Standalone Pages (No Dashboard Layout) */}
+            <Route path="/" element={<RootRoute />} />
+            <Route path="/home" element={<HomePage />} />
+            <Route path="/posts/:slug" element={<PostDetailPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
 
@@ -104,16 +129,19 @@ export const App: React.FC = () => {
 
               {/* Protected Merchant Portal Routes */}
               <Route element={<ProtectedRoute />}>
-                <Route path="/" element={<HomeRedirect />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/orders" element={<OrdersListPage />} />
                 <Route path="/orders/create" element={<CreateOrderPage />} />
                 <Route path="/orders/batch" element={<BatchOrderPage />} />
                 <Route path="/orders/print/:trackingCode" element={<PrintLabelPage />} />
 
-                {/* Chỉ duy nhất Quản trị viên (ADMIN) mới có quyền truy cập và quản lý Hệ thống Sàn TMĐT */}
+                {/* Chỉ duy nhất Quản trị viên (ADMIN) mới có quyền truy cập và quản lý Hệ thống Sàn TMĐT & Quản lý bài viết CMS */}
                 <Route element={<AdminRoute />}>
                   <Route path="/ecommerce/channels" element={<EcommerceIntegrationPage />} />
+                  <Route path="/admin/posts" element={<AdminPostManagementPage />} />
+                  <Route path="/admin/llm-configs" element={<AdminLlmConfigPage />} />
+                  <Route path="/admin/knowledge-base" element={<AdminKnowledgeBasePage />} />
+                  <Route path="/admin/ai-marketing" element={<AdminAiMarketingPage />} />
                 </Route>
 
                 <Route path="/admin/staff" element={<StaffManagementPage />} />
@@ -133,6 +161,7 @@ export const App: React.FC = () => {
                 <Route path="/tms/route-optimizer" element={<VrpRouteOptimizationPage />} />
                 <Route path="/billing/reconciliation" element={<BillingReconciliationPage />} />
                 <Route path="/accountant/dashboard" element={<AccountantDashboardPage />} />
+                <Route path="/inventory/dashboard" element={<InventoryDashboardPage />} />
                 <Route path="/vouchers/management" element={<VoucherManagementPage />} />
                 <Route path="/payroll/hub-approval" element={<HubPayrollApprovalPage />} />
                 <Route path="/payroll/my" element={<MyPayrollPage />} />

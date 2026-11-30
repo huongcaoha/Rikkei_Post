@@ -35,6 +35,8 @@ import {
   Wrench,
   AlertTriangle,
   FileText,
+  Newspaper,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from './ContinuousScannerModal';
@@ -79,19 +81,27 @@ export const AppLayout: React.FC = () => {
   // Xây dựng danh sách menu gom nhóm Dropdown / SubMenu chuẩn logistics
   const menuItems: any[] = [];
 
-  // 1. Tổng quan Dashboard (Mục đơn ở đầu - Không hiển thị cho Kế toán và Shipper)
+  // 1. Tổng quan Dashboard (Mục đơn ở đầu - Phù hợp theo Role)
   if (!isShipper && !(isAccountant && !isAdmin) && user) {
-    menuItems.push({
-      key: '/dashboard',
-      icon: <LayoutDashboard size={18} />,
-      label: isAdmin
-        ? 'Tổng quan Hệ thống'
-        : isBranchManager
-          ? 'Tổng quan Chi nhánh'
-          : isPostOfficeManager
-            ? 'Tổng quan Bưu cục'
-            : 'Tổng quan (Dashboard)',
-    });
+    if (isInventoryManager && !isAdmin) {
+      menuItems.push({
+        key: '/inventory/dashboard',
+        icon: <LayoutDashboard size={18} />,
+        label: 'Tổng quan Kho Vật Tư',
+      });
+    } else {
+      menuItems.push({
+        key: '/dashboard',
+        icon: <LayoutDashboard size={18} />,
+        label: isAdmin
+          ? 'Tổng quan Hệ thống'
+          : isBranchManager
+            ? 'Tổng quan Chi nhánh'
+            : isPostOfficeManager
+              ? 'Tổng quan Bưu cục'
+              : 'Tổng quan (Dashboard)',
+      });
+    }
   }
 
   // 2. Nhóm Quản Lý Đơn Hàng (OMS)
@@ -188,6 +198,11 @@ export const AppLayout: React.FC = () => {
   // 3b. Nhóm Quản Lý Vật Tư & Thiết Bị (Dropdown / SubMenu độc lập)
   if (isAdmin || isBranchManager || isPostOfficeManager || isInventoryManager || isWarehouseStaff || isAccountant) {
     const supplyChildren: any[] = [
+      {
+        key: '/inventory/dashboard',
+        icon: <LayoutDashboard size={16} />,
+        label: '📊 Dashboard Kho Vật Tư',
+      },
       {
         key: '/wms/supplies?tab=INVENTORY',
         icon: <Boxes size={16} />,
@@ -378,6 +393,11 @@ export const AppLayout: React.FC = () => {
       icon: <ShoppingBag size={16} />,
       label: 'Kết nối Sàn TMĐT & Open API',
     });
+    adminChildren.push({
+      key: '/admin/posts',
+      icon: <Newspaper size={16} />,
+      label: 'Quản lý Bài viết & Tin tức',
+    });
   }
   if (adminChildren.length > 0) {
     menuItems.push({
@@ -417,6 +437,7 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/tms/manifests')) return '/tms/manifests';
     if (path.startsWith('/tms/carriers')) return '/tms/carriers';
     if (path.startsWith('/tms/route-optimizer')) return '/tms/route-optimizer';
+    if (path.startsWith('/inventory/dashboard')) return '/inventory/dashboard';
     if (path.startsWith('/accountant/dashboard')) return '/accountant/dashboard';
     if (path.startsWith('/vouchers/management')) return '/vouchers/management';
     if (path.startsWith('/payroll/hub-approval')) return '/payroll/hub-approval';
@@ -427,6 +448,7 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/admin/warehouses')) return '/admin/warehouses';
     if (path.startsWith('/admin/network-map')) return '/admin/network-map';
     if (path.startsWith('/admin/pricing')) return '/admin/pricing';
+    if (path.startsWith('/admin/posts')) return '/admin/posts';
     if (path.startsWith('/profile')) return '/profile';
     if (path.startsWith('/dashboard')) return '/dashboard';
     return path;
@@ -627,7 +649,7 @@ export const AppLayout: React.FC = () => {
       >
         <div
           className="p-4 flex items-center space-x-3 border-b border-gray-100 cursor-pointer flex-shrink-0"
-          onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : '/dashboard') : '/track')}
+          onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : (isInventoryManager && !isAdmin ? '/inventory/dashboard' : '/dashboard')) : '/track')}
         >
           <div className="w-10 h-10 rounded-lg bg-red-600 flex items-center justify-center text-white shadow-md">
             <Truck size={22} />
@@ -664,7 +686,7 @@ export const AppLayout: React.FC = () => {
         <div className="bg-white px-3 flex md:hidden items-center justify-between border-b border-gray-200 h-14 shadow-xs sticky top-0 z-40">
           <div
             className="flex items-center space-x-1.5 cursor-pointer select-none active:opacity-80 transition-opacity"
-            onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : '/dashboard') : '/track')}
+            onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : (isInventoryManager && !isAdmin ? '/inventory/dashboard' : '/dashboard')) : '/track')}
           >
             <div className="w-7 h-7 rounded-lg bg-red-600 flex items-center justify-center text-white font-bold text-xs shadow-xs">
               <Truck size={15} />
@@ -719,11 +741,20 @@ export const AppLayout: React.FC = () => {
         <Header className="bg-white px-6 hidden md:flex items-center justify-between border-b border-gray-200 h-16 shadow-xs">
           {user ? (
             <>
-              {/* Bên trái: Giữ khoảng trống hoặc nhãn hệ thống nhẹ */}
-              <div className="flex items-center space-x-2">
+              {/* Bên trái: Giữ khoảng trống hoặc nhãn hệ thống nhẹ & Link trang chủ */}
+              <div className="flex items-center space-x-3">
                 <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">
                   Hệ thống Quản lý Bưu chính & Chuyển phát Thông minh
                 </span>
+                <span className="text-gray-300">|</span>
+                <button
+                  onClick={() => window.open('/home', '_blank')}
+                  className="flex items-center space-x-1 text-xs text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 px-2.5 py-1 rounded-md font-medium transition-colors"
+                  title="Mở trang chủ Rikkei Post trong tab mới"
+                >
+                  <Globe size={13} />
+                  <span>Trang chủ Website</span>
+                </button>
               </div>
 
               {/* Bên phải: Chuông thông báo sát với phần Xin chào, Tên người dùng */}
@@ -863,8 +894,8 @@ export const AppLayout: React.FC = () => {
           window.dispatchEvent(new CustomEvent('rikkei-order-updated'));
         }}
       />
-      {/* Trợ lý AI CSKH Tra cứu Thông minh Toàn Cục */}
-      <AiChatWidget />
+      {/* Trợ lý AI CSKH Tra cứu Thông minh: Chỉ hiển thị cho Khách hàng / Chủ Shop hoặc người dùng chưa đăng nhập, KHÔNG hiển thị cho Nhân viên & Quản lý */}
+      {!isStaffOrAdmin && <AiChatWidget />}
       {/* Modal Chấm Công FaceID & Định vị GPS */}
       <AttendanceModal
         open={attendanceModalOpen}

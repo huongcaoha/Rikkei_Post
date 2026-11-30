@@ -12,6 +12,7 @@ import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
 import vn.rikkei.post.entity.Ward;
 import vn.rikkei.post.entity.Warehouse;
+import vn.rikkei.post.entity.Post;
 import vn.rikkei.post.repository.DeliveryRouteRepository;
 import vn.rikkei.post.repository.PricingMatrixRepository;
 import vn.rikkei.post.repository.PricingPolicyRepository;
@@ -20,6 +21,7 @@ import vn.rikkei.post.repository.RoleRepository;
 import vn.rikkei.post.repository.UserRepository;
 import vn.rikkei.post.repository.WardRepository;
 import vn.rikkei.post.repository.WarehouseRepository;
+import vn.rikkei.post.repository.PostRepository;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,6 +61,7 @@ public class DataInitializer implements CommandLineRunner {
     private final vn.rikkei.post.repository.SupplyItemRepository supplyItemRepository;
     private final vn.rikkei.post.repository.SupplyInventoryRepository supplyInventoryRepository;
     private final vn.rikkei.post.repository.EquipmentRecallTicketRepository recallTicketRepository;
+    private final PostRepository postRepository;
 
     @Override
     @Transactional
@@ -736,6 +739,79 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.update("UPDATE orders SET current_status = 'AT_SORTING_HUB', assigned_shipper_id = NULL, assigned_shipper_name = NULL, assigned_shipper_phone = NULL WHERE tracking_code = 'RKP261126926314'");
         } catch (Exception ex) {
             log.warn("Lỗi cập nhật đơn RKP261126926314 trong DataInitializer: {}", ex.getMessage());
+        }
+        // Khởi tạo bài viết mẫu cho trang Home và Tin tức công ty
+        if (postRepository.count() == 0) {
+            postRepository.save(Post.builder()
+                    .title("Rikkei Post mở rộng mạng lưới 63 tỉnh thành & Tối ưu hóa vận chuyển đa phương thức")
+                    .slug("rikkei-post-mo-rong-mang-luoi-63-tinh-thanh")
+                    .summary("Rikkei Post chính thức hoàn tất phủ sóng mạng lưới bưu cục và trung tâm chia chọn tự động tại 63 tỉnh thành toàn quốc, ứng dụng AI dự báo lộ trình thông minh.")
+                    .content("<h3>1. Khẳng định vị thế chuyển phát công nghệ cao</h3><p>Rikkei Post tự hào là đơn vị tiên phong ứng dụng công nghệ trí tuệ nhân tạo (AI) và hệ thống phân loại bưu gửi tự động hóa tại các Hub trung chuyển lớn miền Bắc, miền Trung và miền Nam.</p><h3>2. Mạng lưới 500+ bưu cục thông minh</h3><p>Với hơn 500 bưu cục trải dài từ thành thị đến nông thôn, đội ngũ 3.000 bưu tá chuyên nghiệp và hệ thống xe tải chuyên dụng kết nối liên tục 24/7, Rikkei Post cam kết thời gian giao nhận tối ưu, đáp ứng mọi nhu cầu gửi hàng hỏa tốc và thương mại điện tử.</p>")
+                    .category("NEWS")
+                    .status("PUBLISHED")
+                    .isFeatured(true)
+                    .authorName("Ban Truyền Thông Rikkei Post")
+                    .viewCount(1250L)
+                    .publishedAt(java.time.LocalDateTime.now().minusDays(2))
+                    .thumbnailUrl("https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=800&q=80")
+                    .build());
+
+            postRepository.save(Post.builder()
+                    .title("Chính sách bồi thường thiệt hại và bảo hiểm hàng hóa chuyển phát Rikkei Post")
+                    .slug("chinh-sach-boi-thuong-thiet-hai-va-bao-hiem-hang-hoa")
+                    .summary("Quy định rõ ràng, minh bạch về quyền lợi của khách hàng và chủ shop khi gửi hàng tại Rikkei Post. Bồi thường lên đến 100% giá trị bưu gửi có khai giá.")
+                    .content("<h3>Chính Sách Bồi Thường & Bảo Hiểm Toàn Diện</h3><p>Nhằm đảm bảo tối đa quyền lợi cho quý đối tác kinh doanh và khách hàng, Rikkei Post ban hành quy chế bồi thường chi tiết:</p><ul><li><b>Bưu gửi mất mát/hư hỏng hoàn toàn có sử dụng dịch vụ khai giá:</b> Bồi thường 100% giá trị khai báo của bưu gửi.</li><li><b>Bưu gửi không sử dụng khai giá:</b> Bồi thường tối đa 04 lần cước chuyển phát bưu gửi tương ứng.</li><li><b>Thời gian xử lý khiếu nại:</b> Cam kết phản hồi và giải quyết bồi thường trong vòng 03 ngày làm việc kể từ khi xác minh nguyên nhân.</li></ul>")
+                    .category("POLICY")
+                    .status("PUBLISHED")
+                    .isFeatured(true)
+                    .authorName("Phòng Pháp Chế & Dịch Vụ Khách Hàng")
+                    .viewCount(2840L)
+                    .publishedAt(java.time.LocalDateTime.now().minusDays(5))
+                    .thumbnailUrl("https://images.unsplash.com/photo-1450133064473-71024230f91b?auto=format&fit=crop&w=800&q=80")
+                    .build());
+
+            postRepository.save(Post.builder()
+                    .title("Quy định danh mục hàng cấm gửi và điều kiện an toàn bưu chính hàng không")
+                    .slug("quy-dinh-danh-muc-hang-cam-gui-va-an-toan-hang-khong")
+                    .summary("Danh mục chi tiết các mặt hàng cấm lưu thông, hàng dễ cháy nổ, pin lithium và hóa chất độc hại theo quy định của Bộ Thông tin & Truyền thông và Cục Hàng không Việt Nam.")
+                    .content("<h3>Quy Định Về An Toàn Bưu Chính & Hàng Hóa Cấm Gửi</h3><p>Rikkei Post tuân thủ nghiêm ngặt Luật Bưu chính Việt Nam và các tiêu chuẩn an toàn hàng không IATA:</p><ol><li>Chất ma túy, chất kích thích thần kinh, vũ khí quân dụng, trang thiết bị quân sự.</li><li>Vật hoặc chất dễ nổ, dễ cháy và các chất gây nguy hiểm hoặc làm mất vệ sinh, gây ô nhiễm môi trường.</li><li>Các loại tài liệu, ấn phẩm phản động, đồi trụy nhằm phá hoại an ninh trật tự.</li><li>Sinh vật sống, tiền Việt Nam, tiền nước ngoài và các giấy tờ có giá trị như tiền.</li></ol>")
+                    .category("POLICY")
+                    .status("PUBLISHED")
+                    .isFeatured(false)
+                    .authorName("Ban An Ninh Mạng Lưới Rikkei Post")
+                    .viewCount(1520L)
+                    .publishedAt(java.time.LocalDateTime.now().minusDays(7))
+                    .thumbnailUrl("https://images.unsplash.com/photo-1578575437130-527eed3abbec?auto=format&fit=crop&w=800&q=80")
+                    .build());
+
+            postRepository.save(Post.builder()
+                    .title("Ưu đãi Tết 2026: Giảm ngay 20% cước chuyển phát hỏa tốc toàn quốc")
+                    .slug("uu-dai-tet-2026-giam-20-phan-tram-cuoc-hoa-toc")
+                    .summary("Chương trình tri ân quý khách hàng và các chủ shop online đồng hành cùng Rikkei Post trong năm 2026 với gói cước siêu tiết kiệm và cam kết giao đúng hẹn.")
+                    .content("<h3>Đón Xuân Bính Ngọ 2026 - Gửi Trọn Niềm Tin Cùng Rikkei Post</h3><p>Từ ngày 01/12 đến hết 28 Tết, tất cả các đơn hàng tạo qua cổng thông tin Rikkei Post hoặc kết nối API sàn TMĐT đều được áp dụng mức chiết khấu 20% cho dịch vụ Chuyển phát Hỏa tốc liên tỉnh.</p>")
+                    .category("PROMOTION")
+                    .status("PUBLISHED")
+                    .isFeatured(true)
+                    .authorName("Phòng Phát Triển Kinh Doanh")
+                    .viewCount(3410L)
+                    .publishedAt(java.time.LocalDateTime.now().minusDays(1))
+                    .thumbnailUrl("https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=800&q=80")
+                    .build());
+
+            postRepository.save(Post.builder()
+                    .title("Cẩm nang đóng gói hàng dễ vỡ & Hướng dẫn tra cứu hành trình tự động qua AI")
+                    .slug("cam-nang-dong-goi-hang-de-vo-va-tra-cuu-ai")
+                    .summary("Bí quyết đóng gói đồ gốm sứ, đồ điện tử công nghệ và mỹ phẩm an toàn khi gửi bưu chính cùng cách tương tác với Trợ lý ảo AI CSKH 24/7.")
+                    .content("<h3>1. Nguyên tắc đóng gói 3 lớp bảo vệ</h3><p>Đối với các mặt hàng chai lọ thủy tinh, nước hoa hoặc đồ điện tử: Cần sử dụng tối thiểu 2-3 lớp xốp bóng khí (bubble wrap), cố định các góc cạnh bằng mút xốp định hình và chèn chặt khoảng trống trong thùng carton bằng giấy hạt nở.</p><h3>2. Tra cứu tức thời qua Trợ lý AI</h3><p>Khách hàng chỉ cần nhập mã vận đơn hoặc hỏi trực tiếp Trợ lý AI ngay tại góc dưới màn hình, hệ thống sẽ phân tích dữ liệu GPS thực tế của xe tải và bưu tá để cung cấp thời gian giao hàng dự kiến (ETA) chính xác từng phút.</p>")
+                    .category("GUIDE")
+                    .status("PUBLISHED")
+                    .isFeatured(false)
+                    .authorName("Ban Đào Tạo & Tiêu Chuẩn Vận Hành")
+                    .viewCount(980L)
+                    .publishedAt(java.time.LocalDateTime.now().minusDays(3))
+                    .thumbnailUrl("https://images.unsplash.com/photo-1549465220-1a8b9238cd48?auto=format&fit=crop&w=800&q=80")
+                    .build());
+            log.info("✅ Đã khởi tạo 5 bài viết mẫu cho trang Home và Tin tức chính sách");
         }
     }
 }

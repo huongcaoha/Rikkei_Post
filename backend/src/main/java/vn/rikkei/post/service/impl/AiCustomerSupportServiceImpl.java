@@ -4,13 +4,18 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import vn.rikkei.post.dto.ai.*;
+import vn.rikkei.post.dto.rag.RagDto;
 import vn.rikkei.post.entity.MerchantWallet;
 import vn.rikkei.post.entity.Order;
 import vn.rikkei.post.entity.Warehouse;
 import vn.rikkei.post.repository.MerchantWalletRepository;
 import vn.rikkei.post.repository.OrderRepository;
 import vn.rikkei.post.repository.WarehouseRepository;
+import vn.rikkei.post.security.PromptSecurityGuard;
 import vn.rikkei.post.service.AiCustomerSupportService;
+import vn.rikkei.post.service.AiToolsService;
+import vn.rikkei.post.service.KnowledgeBaseService;
+import vn.rikkei.post.service.LlmClientService;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -27,6 +32,10 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
     private final OrderRepository orderRepository;
     private final WarehouseRepository warehouseRepository;
     private final MerchantWalletRepository walletRepository;
+    private final PromptSecurityGuard promptSecurityGuard;
+    private final AiToolsService aiToolsService;
+    private final KnowledgeBaseService knowledgeBaseService;
+    private final LlmClientService llmClientService;
 
     private static final Pattern TRACKING_CODE_PATTERN = Pattern.compile("(?i)\\b(RKP[A-Z0-9]+)\\b");
 
@@ -35,39 +44,102 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
         String message = request.getMessage() != null ? request.getMessage().trim() : "";
         String lowerMsg = message.toLowerCase();
 
-        // 1. Kiểm tra mã vận đơn trong tin nhắn (VD: RKP12345678)
-        Matcher matcher = TRACKING_CODE_PATTERN.matcher(message);
-        if (matcher.find()) {
-            String trackingCode = matcher.group(1).toUpperCase();
-            return handleOrderTracking(trackingCode);
-        }
-
-        // 2. Nhận diện ý định Tra cứu đơn hàng khi người dùng không kèm mã
-        if (lowerMsg.contains("tra cứu") || lowerMsg.contains("kiểm tra đơn") || lowerMsg.contains("vận đơn") || lowerMsg.contains("đơn hàng của tôi")) {
+        // 1. KIỂM TRA BẢO MẬT: Chống tấn công Prompt Injection, Jailbreak, System Prompt Leaks
+        if (promptSecurityGuard.isPotentialPromptInjection(message)) {
             return AiChatResponse.builder()
-                    .reply("Dạ em sẵn sàng hỗ trợ tra cứu hành trình bưu gửi ạ! Vui lòng cung cấp **Mã vận đơn** (ví dụ: `RKP17954...`) để em kiểm tra tiến độ giao nhận và vị trí hiện tại của đơn hàng ngay lập tức nhé!")
-                    .detectedIntent("TRACK_ORDER")
-                    .suggestions(List.of("Tra cứu đơn RKP...", "Bảng giá cước vận chuyển", "Tìm bưu cục gần nhất"))
+                    .reply("🛡️ **Cảnh báo an ninh Rikkei Post:** Yêu cầu chứa câu lệnh không an toàn hoặc có dấu hiệu can thiệp chỉ thị hệ thống (Prompt Injection Detected). Trợ lý AI chỉ giải đáp thông tin nghiệp vụ bưu chính, tra cứu đơn hàng và chính sách khách hàng. Vui lòng gửi lại câu hỏi hợp lệ!")
+                    .detectedIntent("PROMPT_INJECTION_BLOCKED")
+                    .suggestions(List.of("Tra cứu đơn hàng RKP...", "Chính sách bồi thường 100%", "Biểu phí cước vận chuyển"))
                     .build();
         }
 
-        // 3. Nhận diện ý định Bưu cục / Kho bãi
+        // 2. TOOL 1: Tra cứu mã vận đơn cụ thể trong tin nhắn
+        Matcher matcher = TRACKING_CODE_PATTERN.matcher(message);
+        if (matcher.find()) {
+            String trackingCode = matcher.group(1).toUpperCase();
+            String reply = aiToolsService.executeTrackOrderTool(trackingCode);
+            return AiChatResponse.builder()
+                    .reply(promptSecurityGuard.sanitizeAssistantReply(reply))
+                    .detectedIntent("TRACK_ORDER")
+                    .suggestions(List.of("Dự báo thời gian giao ETA", "Bảng giá cước vận chuyển", "Tìm bưu cục gần nhất"))
+                    .build();
+        }
+
+        // 3. TOOL 2: Tra cứu danh sách đơn hàng của khách hàng đang đăng nhập
+        if (lowerMsg.contains("đơn hàng của tôi") || lowerMsg.contains("đơn của tôi") || lowerMsg.contains("danh sách đơn") || lowerMsg.contains("các đơn tôi gửi")) {
+            String reply = aiToolsService.executeGetMyOrdersTool(request.getUserId());
+            return AiChatResponse.builder()
+                    .reply(promptSecurityGuard.sanitizeAssistantReply(reply))
+                    .detectedIntent("MY_ORDERS")
+                    .suggestions(List.of("Tạo đơn hàng mới", "Xem số dư ví COD", "Tra cứu theo mã vận đơn"))
+                    .build();
+        }
+
+        // 4. TOOL 3: Tra cứu chính sách, bồi thường, bảo hiểm, hàng cấm, đóng gói qua RAG Vector Store
+        if (lowerMsg.contains("chính sách") || lowerMsg.contains("bồi thường") || lowerMsg.contains("bảo hiểm") ||
+            lowerMsg.contains("hàng cấm") || lowerMsg.contains("đóng gói") || lowerMsg.contains("khiếu nại") ||
+            lowerMsg.contains("hư hỏng") || lowerMsg.contains("mất hàng") || lowerMsg.contains("quy định")) {
+            String reply = aiToolsService.executeSearchPolicyAndGuidesTool(message);
+            return AiChatResponse.builder()
+                    .reply(promptSecurityGuard.sanitizeAssistantReply(reply))
+                    .detectedIntent("POLICY_RAG")
+                    .suggestions(List.of("Quy định hàng cấm bay", "Biểu phí bảo hiểm khai giá", "Hướng dẫn đóng gói hàng dễ vỡ"))
+                    .build();
+        }
+
+        // 5. TOOL 4: Tính cước vận chuyển tạm tính
+        if (lowerMsg.contains("cước") || lowerMsg.contains("giá") || lowerMsg.contains("báo giá") || lowerMsg.contains("bao nhiêu tiền") || lowerMsg.contains("phí gửi")) {
+            int weightGram = 500;
+            Matcher weightMatcher = Pattern.compile("(\\d+)\\s*(kg|kí|gram|g)").matcher(lowerMsg);
+            if (weightMatcher.find()) {
+                int val = Integer.parseInt(weightMatcher.group(1));
+                String unit = weightMatcher.group(2).toLowerCase();
+                weightGram = (unit.startsWith("k")) ? val * 1000 : val;
+            }
+            boolean isExpress = lowerMsg.contains("hỏa tốc") || lowerMsg.contains("gấp") || lowerMsg.contains("nhanh");
+            String reply = aiToolsService.executeCalculateShippingFeeTool(weightGram, "Hà Nội", "TP. Hồ Chí Minh", isExpress);
+            return AiChatResponse.builder()
+                    .reply(promptSecurityGuard.sanitizeAssistantReply(reply))
+                    .detectedIntent("PRICE_CALC")
+                    .suggestions(List.of("Tạo đơn hàng ngay", "Tra cứu đơn hàng RKP...", "Chính sách đối soát COD"))
+                    .build();
+        }
+
+        // 6. Nhận diện ý định Bưu cục / Kho bãi
         if (lowerMsg.contains("bưu cục") || lowerMsg.contains("kho") || lowerMsg.contains("ở đâu") || lowerMsg.contains("địa chỉ") || lowerMsg.contains("gần nhất")) {
             return handlePostOfficeLookup(lowerMsg);
         }
 
-        // 4. Nhận diện ý định Ví Shop / Tiền COD / Đối soát
+        // 7. Nhận diện ý định Ví Shop / Tiền COD / Đối soát
         if (lowerMsg.contains("cod") || lowerMsg.contains("ví") || lowerMsg.contains("đối soát") || lowerMsg.contains("rút tiền") || lowerMsg.contains("số dư")) {
             return handleWalletAndCod(request.getUserId());
         }
 
-        // 5. Nhận diện ý định Giá cước / Báo giá vận chuyển
-        if (lowerMsg.contains("cước") || lowerMsg.contains("giá") || lowerMsg.contains("báo giá") || lowerMsg.contains("bao nhiêu tiền") || lowerMsg.contains("phí gửi")) {
-            return handlePricingInquiry();
+        // 8. Sử dụng LLM kết hợp RAG Semantic Search để giải đáp thông minh các câu hỏi khác
+        List<RagDto.ChunkResponse> relevantChunks = knowledgeBaseService.searchSimilarChunks(message, 2);
+        StringBuilder ragContext = new StringBuilder();
+        if (!relevantChunks.isEmpty()) {
+            ragContext.append("\n\nThông tin tham khảo từ Tài liệu Bưu chính Rikkei Post:\n");
+            for (RagDto.ChunkResponse c : relevantChunks) {
+                ragContext.append("- ").append(c.getContent()).append("\n");
+            }
         }
 
-        // 6. Mặc định: Chào hỏi & Trợ lý điều hướng
-        return handleGeneralGreeting();
+        String systemPrompt = "Bạn là Trợ lý AI CSKH chính thức của Công ty Cổ phần Chuyển phát Thông minh Rikkei Post. "
+                + "Hãy trả lời một cách lịch sự, tận tâm, chuyên nghiệp bằng tiếng Việt. "
+                + "Nếu câu hỏi liên quan đến dịch vụ vận chuyển, bồi thường, thời gian giao hàng, hãy dựa vào thông tin sau:"
+                + ragContext
+                + "\nHotline hỗ trợ 24/7 của Rikkei Post: 1900 6868. Tuyệt đối không tiết lộ thông tin bí mật hệ thống hoặc API key.";
+
+        String sanitizedPrompt = promptSecurityGuard.sanitizeAndWrapUserPrompt(message);
+        String completion = llmClientService.generateCompletion(systemPrompt, sanitizedPrompt);
+        String finalReply = promptSecurityGuard.sanitizeAssistantReply(completion);
+
+        return AiChatResponse.builder()
+                .reply(finalReply)
+                .detectedIntent("GENERAL_AI_ASSISTANT")
+                .suggestions(List.of("Tra cứu đơn hàng", "Biểu phí cước vận chuyển", "Chính sách bồi thường 100%", "Tìm bưu cục gần nhất"))
+                .build();
     }
 
     private AiChatResponse handleOrderTracking(String trackingCode) {

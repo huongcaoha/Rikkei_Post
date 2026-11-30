@@ -34,14 +34,21 @@ public class AccountantDashboardResponse {
     // 7. Tổng số phiếu thu & chi đã duyệt trong kỳ
     private BigDecimal approvedReceiptsAmount;
     private BigDecimal approvedPaymentsAmount;
+    private BigDecimal operationalExpensesAmount;
     private BigDecimal paidSalariesAmount;
 
     // 8. Tóm tắt theo danh mục chi
     private Map<String, BigDecimal> expenseBreakdownByCategory;
 
     // --- THỐNG KÊ TOÀN THỜI GIAN (ALL-TIME COMPANY TREASURY & ORDERS) ---
-    // 9. Tổng tiền mặt & số dư công ty đang nắm giữ từ trước đến giờ
+    // 9. Tổng tiền mặt & số dư công ty đang nắm giữ từ trước đến giờ (sau khi trừ lương và chi phí)
     private BigDecimal allTimeCompanyCash;
+
+    // Tiền mặt thực tế thuộc sở hữu công ty (Vốn tự có & Lãi tích lũy = Tổng tiền mặt - Tiền COD giữ hộ Shop)
+    private BigDecimal companyEquityCash;
+
+    // Đánh giá kinh doanh có lãi hay lỗ
+    private Boolean isProfitable;
 
     // 10. Tổng doanh thu cước vận chuyển tích lũy toàn thời gian (các đơn hoàn tất)
     private BigDecimal allTimeShippingRevenue;
@@ -57,6 +64,8 @@ public class AccountantDashboardResponse {
 
     // 14. Tổng chi phí hoạt động & lương đã chi toàn thời gian
     private BigDecimal allTimeExpenses;
+    private BigDecimal allTimeOperationalExpenses;
+    private BigDecimal allTimePaidSalaries;
 
     // 15. Tổng số đơn giao thành công & hoàn hàng thành công toàn thời gian
     private long allTimeDeliveredOrdersCount;

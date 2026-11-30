@@ -380,6 +380,19 @@ public class SupplyDto {
     @NoArgsConstructor
     @AllArgsConstructor
     @Builder
+    public static class CategoryStatDto {
+        private String category;
+        private String categoryName;
+        private long itemCount;
+        private long inStockQuantity;
+        private long damagedQuantity;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
     public static class DashboardStats {
         private long totalWarehouses;
         private long totalItems;
@@ -389,6 +402,11 @@ public class SupplyDto {
         private long resolvedRecallTickets; // Số phiếu đã thu hồi (DA_THU_HOI)
         private long totalImportTickets;
         private long totalExportTickets;
+        private long totalScrapSales;
+        private BigDecimal totalScrapRevenue;
+        private long totalDeployedAssets;
+        private double stockHealthRate;
+        private List<CategoryStatDto> categoryStats;
         private List<InventoryDetailDto> lowStockAlerts;
     }
 

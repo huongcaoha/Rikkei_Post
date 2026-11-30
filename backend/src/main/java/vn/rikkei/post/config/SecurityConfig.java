@@ -22,6 +22,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.client.RestTemplate;
 import vn.rikkei.post.security.CustomUserDetailsService;
 import vn.rikkei.post.security.JwtAuthenticationFilter;
+import vn.rikkei.post.security.RateLimitingFilter;
 
 import java.util.List;
 
@@ -32,6 +33,7 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthFilter;
+    private final RateLimitingFilter rateLimitingFilter;
     private final CustomUserDetailsService userDetailsService;
 
     @Bean
@@ -67,6 +69,7 @@ public class SecurityConfig {
                         // Public endpoints
                         .requestMatchers(
                                 "/api/v1/auth/**",
+                                "/api/v1/posts/public/**",
                                 "/api/v1/pricing/**",
                                 "/api/v1/locations/**",
                                 "/api/v1/orders/track/**",
@@ -77,13 +80,15 @@ public class SecurityConfig {
                                 "/api/v1/ecommerce/open/**",
                                 "/api/v1/ecommerce/webhook/**",
                                 "/ws-logistics/**",
-                                "/actuator/**",
+                                "/actuator/health",
+                                "/actuator/info",
                                 "/error"
                         ).permitAll()
                         // Protected endpoints
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())
+                .addFilterBefore(rateLimitingFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

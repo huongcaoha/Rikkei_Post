@@ -377,8 +377,8 @@ export const SupplyManagementPage: React.FC = () => {
     try {
       const payload = {
         ...values,
-        targetPostOfficeName: values.targetPostOfficeId 
-          ? postOffices.find(p => p.id === values.targetPostOfficeId)?.name 
+        targetPostOfficeName: values.targetPostOfficeId
+          ? postOffices.find(p => p.id === values.targetPostOfficeId)?.name
           : undefined
       };
       await supplyApi.createTicket(payload);
@@ -401,7 +401,7 @@ export const SupplyManagementPage: React.FC = () => {
       targetPostOfficeId: record.targetPostOfficeId,
       reason: record.reason,
       notes: record.notes,
-      items: record.items && record.items.length > 0 
+      items: record.items && record.items.length > 0
         ? record.items.map(it => ({ itemId: it.itemId, quantity: it.quantity, notes: it.notes }))
         : [{ itemId: items[0]?.id, quantity: 1 }]
     });
@@ -1508,114 +1508,9 @@ export const SupplyManagementPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
-            <Boxes className="text-purple-600" size={28} />
-            Quản Lý Vật Tư & Trang Thiết Bị Doanh Nghiệp
-          </h1>
-          <p className="text-gray-500 text-sm mt-1">
-            Quản lý kho vật tư, kiểm soát tồn kho thiết bị, phiếu xuất/nhập cấp phát và quy trình thu hồi đồ hỏng từ các bưu cục.
-          </p>
-        </div>
-        <Space wrap>
-          <Button icon={<RefreshCw size={15} />} onClick={loadAllData} loading={loading}>
-            Làm mới
-          </Button>
-
-          {/* Nút viết phiếu thu hồi dành cho cả Quản lý bưu cục và Quản lý kho */}
-          <Button
-            type="primary"
-            danger
-            icon={<Wrench size={15} />}
-            onClick={handleOpenCreateRecall}
-            className="font-bold rounded-xl h-10 px-4 shadow-sm"
-          >
-            + Viết Phiếu Thu Hồi Đồ Hỏng
-          </Button>
-
-          {isInventoryManager && (
-            <Button
-              type="primary"
-              icon={<FileText size={15} />}
-              onClick={handleOpenCreateTicket}
-              className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl h-10 px-4 shadow-sm"
-            >
-              + Lập Phiếu Xuất/Nhập
-            </Button>
-          )}
-
-          {isAdmin && (
-            <Button
-              icon={<Plus size={15} />}
-              onClick={handleOpenCreateWarehouse}
-              className="font-semibold rounded-xl h-10 px-4 border-purple-200 text-purple-700"
-            >
-              + Thêm Kho Vật Tư
-            </Button>
-          )}
-        </Space>
-      </div>
-
-      {/* KPI Dashboard Cards */}
-      <Row gutter={[16, 16]}>
-        <Col xs={12} sm={8} md={4}>
-          <Card className="rounded-2xl border-gray-100 shadow-xs bg-white p-2">
-            <div className="text-gray-500 text-xs font-semibold uppercase">Kho vật tư</div>
-            <div className="text-2xl font-black text-purple-700 mt-1">{stats?.totalWarehouses || 0}</div>
-            <div className="text-[11px] text-gray-400">Kho tổng & trung chuyển</div>
-          </Card>
-        </Col>
-        <Col xs={12} sm={8} md={5}>
-          <Card className="rounded-2xl border-blue-100 shadow-xs bg-blue-50/50 p-2 border">
-            <div className="text-blue-700 text-xs font-semibold uppercase">Danh mục vật tư</div>
-            <div className="text-2xl font-black text-blue-700 mt-1">{stats?.totalItems || 0}</div>
-            <div className="text-[11px] text-blue-600">Loại thiết bị & vật tư</div>
-          </Card>
-        </Col>
-        <Col xs={12} sm={8} md={5}>
-          <Card className="rounded-2xl border-green-100 shadow-xs bg-green-50/50 p-2 border">
-            <div className="text-green-700 text-xs font-semibold uppercase">Tồn kho sẵn sàng</div>
-            <div className="text-2xl font-black text-green-700 mt-1">{stats?.totalInStock || 0}</div>
-            <div className="text-[11px] text-green-600">Sẵn sàng cấp phát</div>
-          </Card>
-        </Col>
-        <Col xs={12} sm={8} md={5}>
-          <Card className="rounded-2xl border-amber-100 shadow-xs bg-amber-50/50 p-2 border">
-            <div className="text-amber-700 text-xs font-semibold uppercase">Phiếu chờ thu hồi</div>
-            <div className="text-2xl font-black text-amber-700 mt-1">{stats?.pendingRecallTickets || 0}</div>
-            <div className="text-[11px] text-amber-600">Trạng thái CHO_THU_HOI</div>
-          </Card>
-        </Col>
-        <Col xs={12} sm={8} md={5}>
-          <Card className="rounded-2xl border-gray-100 shadow-xs bg-gray-50/50 p-2 border">
-            <div className="text-gray-700 text-xs font-semibold uppercase">Đã thu hồi xong</div>
-            <div className="text-2xl font-black text-gray-700 mt-1">{stats?.resolvedRecallTickets || 0}</div>
-            <div className="text-[11px] text-gray-500">Đã về kho chờ thanh lý</div>
-          </Card>
-        </Col>
-      </Row>
-
-      {/* Cảnh báo tồn kho thấp nếu có */}
-      {stats && stats.lowStockAlerts && stats.lowStockAlerts.length > 0 && (
-        <Alert
-          message={
-            <div className="text-xs text-amber-900">
-              <span className="font-bold">Cảnh báo tồn kho thấp ({stats.lowStockAlerts.length} mặt hàng):</span>{' '}
-              {stats.lowStockAlerts.map(i => `${i.itemName} (còn ${i.quantity} ${i.unit})`).join(', ')}. Quản lý kho nên lập phiếu nhập hàng bổ sung!
-            </div>
-          }
-          type="warning"
-          showIcon
-          className="rounded-2xl border-amber-200 bg-amber-50/70"
-        />
-      )}
-
-      {/* Main Tabs Card */}
-      {/* Thẻ Dropdown kéo xuống chọn phân hệ quản lý riêng biệt theo yêu cầu */}
-      <div className="bg-gradient-to-r from-purple-50 via-white to-amber-50 p-4 rounded-2xl border border-purple-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      {/* Dynamic Section Header according to activeTab */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-100 shadow-xs">
+        <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-purple-600 flex items-center justify-center text-white shadow-md shadow-purple-200 shrink-0">
             {activeTab === 'SCRAP_SALES' ? (
               <DollarSign size={24} />
@@ -1627,539 +1522,572 @@ export const SupplyManagementPage: React.FC = () => {
               <AlertTriangle size={24} />
             ) : activeTab === 'TICKETS' ? (
               <FileText size={24} />
+            ) : activeTab === 'WAREHOUSES' || activeTab === 'ITEMS' ? (
+              <Building2 size={24} />
             ) : (
               <Boxes size={24} />
             )}
           </div>
           <div>
-            <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider flex items-center gap-1.5">
-              <span>Hệ Thống Phân Hệ Quản Trị Vật Tư & Thiết Bị</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            </div>
-            <h2 className="text-xl font-black text-gray-900 tracking-tight mt-0.5">
+            <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">
               {activeTab === 'SCRAP_SALES'
-                ? '💰 Quản Lý Phiếu Xuất Bán Phế Liệu Vật Tư Hỏng'
+                ? 'Phân Hệ Thanh Lý & Thu Hồi Vốn'
                 : activeTab === 'DAMAGED_SUPPLIES'
-                ? '🛠️ Quản Lý Danh Sách Các Vật Tư Bị Hỏng Lưu Kho'
-                : activeTab === 'POST_OFFICE_ASSETS'
-                ? '🏢 Quản Lý Tài Sản Cấp Cho Kho / Bưu Cục'
-                : activeTab === 'RECALL_TICKETS'
-                ? '⚠️ Phiếu Thu Hồi Đồ Hỏng Từ Bưu Cục Về Kho'
-                : activeTab === 'TICKETS'
-                ? '📋 Quản Lý Phiếu Xuất - Nhập Kho Cấp Phát'
-                : activeTab === 'WAREHOUSES' || activeTab === 'ITEMS'
-                ? '🏬 Quản Lý Danh Mục Vật Tư Chuẩn & Kho Lưu Trữ'
-                : '📦 Tồn Kho Vật Tư & Cảnh Báo Thiếu Hụt'}
-            </h2>
+                  ? 'Phân Hệ Vật Tư Hỏng Lưu Kho'
+                  : activeTab === 'POST_OFFICE_ASSETS'
+                    ? 'Phân Hệ Tài Sản Đã Cấp Phát'
+                    : activeTab === 'RECALL_TICKETS'
+                      ? 'Phân Hệ Thu Hồi Thiết Bị Hỏng'
+                      : activeTab === 'TICKETS'
+                        ? 'Phân Hệ Phiếu Nhập & Cấp Phát'
+                        : activeTab === 'WAREHOUSES' || activeTab === 'ITEMS'
+                          ? 'Phân Hệ Danh Mục & Kho Lưu Trữ'
+                          : 'Phân Hệ Tồn Kho & Cảnh Báo'}
+            </div>
+            <h1 className="text-xl md:text-2xl font-black text-gray-900 tracking-tight mt-0.5">
+              {activeTab === 'SCRAP_SALES'
+                ? 'Quản Lý Phiếu Xuất Bán Phế Liệu Vật Tư Hỏng'
+                : activeTab === 'DAMAGED_SUPPLIES'
+                  ? 'Danh Sách Vật Tư Bị Hỏng Lưu Kho Chờ Thanh Lý'
+                  : activeTab === 'POST_OFFICE_ASSETS'
+                    ? 'Tài Sản & Trang Thiết Bị Cấp Cho Kho / Bưu Cục'
+                    : activeTab === 'RECALL_TICKETS'
+                      ? 'Phiếu Thu Hồi Đồ Dùng, Máy Móc Hỏng Từ Bưu Cục'
+                      : activeTab === 'TICKETS'
+                        ? 'Quản Lý Phiếu Xuất - Nhập Kho Cấp Phát Thiết Bị'
+                        : activeTab === 'WAREHOUSES' || activeTab === 'ITEMS'
+                          ? 'Danh Mục Vật Tư Chuẩn & Hệ Thống Kho Lưu Trữ'
+                          : 'Tồn Kho Vật Tư & Cảnh Báo Thiếu Hụt'}
+            </h1>
+            <p className="text-gray-500 text-xs md:text-sm mt-0.5">
+              {activeTab === 'SCRAP_SALES'
+                ? 'Theo dõi quy trình lập phiếu xuất bán, kế toán phê duyệt, kho bàn giao tiền và kế toán xác nhận nhận đủ tiền tạo Phiếu Thu.'
+                : activeTab === 'DAMAGED_SUPPLIES'
+                  ? 'Kiểm soát số lượng các loại thiết bị, linh kiện bị hỏng đã thu hồi về kho tổng lưu trữ, sẵn sàng xuất bán thanh lý thu hồi vốn.'
+                  : activeTab === 'POST_OFFICE_ASSETS'
+                    ? 'Theo dõi trang thiết bị được công ty cấp phát tại bưu cục/kho hub. Chế độ chỉ xem kiểm soát chặt chẽ tránh thất thoát tài sản.'
+                    : activeTab === 'RECALL_TICKETS'
+                      ? 'Quy trình tiếp nhận báo hỏng từ bưu cục và quản lý kho xác nhận đã thu hồi vật tư hỏng về kho tổng an toàn.'
+                      : activeTab === 'TICKETS'
+                        ? 'Lập phiếu nhập kho mua mới và xuất cấp phát trang thiết bị cho các bưu cục, hỗ trợ chỉnh sửa/hủy trước khi bưu cục nhận đồ.'
+                        : activeTab === 'WAREHOUSES' || activeTab === 'ITEMS'
+                          ? 'Quản lý thông tin mạng lưới kho lưu trữ và quy chuẩn danh mục mã vật tư, định mức cảnh báo tồn kho tối thiểu.'
+                          : 'Kiểm soát số lượng vật tư sẵn sàng cấp phát, định mức cảnh báo tồn kho tối thiểu và kích hoạt quét gửi email cảnh báo tự động.'}
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 bg-white p-2 rounded-xl border border-gray-200 shadow-xs shrink-0">
-          <span className="text-xs font-bold text-gray-700 whitespace-nowrap pl-1">Phân hệ quản lý:</span>
-          <Select
-            value={activeTab === 'DASHBOARD' ? 'INVENTORY' : activeTab}
-            onChange={(val) => handleTabChange(val === 'INVENTORY' ? 'DASHBOARD' : val)}
-            className="w-72"
-            size="large"
-            options={[
-              { label: '📦 Tồn Kho & Cảnh Báo Thiếu Hụt', value: 'INVENTORY' },
-              { label: '🏢 Tài Sản Cấp Cho Kho / Bưu Cục', value: 'POST_OFFICE_ASSETS' },
-              { label: '🛠️ Quản Lý Danh Sách Vật Tư Bị Hỏng', value: 'DAMAGED_SUPPLIES' },
-              { label: '💰 Quản Lý Phiếu Xuất Bán Phế Liệu', value: 'SCRAP_SALES' },
-              { label: '⚠️ Phiếu Thu Hồi Đồ Hỏng Từ Bưu Cục', value: 'RECALL_TICKETS' },
-              { label: '📋 Phiếu Xuất - Nhập Kho Cấp Phát', value: 'TICKETS' },
-              ...(isAdmin || isInventoryManager ? [
-                { label: '🏬 Danh Mục Vật Tư & Kho Lưu Trữ', value: 'WAREHOUSES' }
-              ] : [])
-            ]}
-          />
-        </div>
+        <Space wrap>
+          <Button icon={<RefreshCw size={15} />} onClick={loadAllData} loading={loading} className="rounded-xl h-10 font-medium">
+            Làm mới
+          </Button>
+
+          {(activeTab === 'SCRAP_SALES' || activeTab === 'DAMAGED_SUPPLIES') && isInventoryManager && (
+            <Button
+              type="primary"
+              icon={<DollarSign size={15} />}
+              onClick={handleOpenCreateScrapSale}
+              className="bg-amber-600 hover:bg-amber-700 font-bold rounded-xl h-10 px-4 shadow-sm"
+            >
+              + Lập Phiếu Xuất Bán Phế Liệu
+            </Button>
+          )}
+
+          {activeTab === 'RECALL_TICKETS' && (
+            <Button
+              type="primary"
+              danger
+              icon={<Wrench size={15} />}
+              onClick={handleOpenCreateRecall}
+              className="font-bold rounded-xl h-10 px-4 shadow-sm"
+            >
+              + Viết Phiếu Thu Hồi Đồ Hỏng
+            </Button>
+          )}
+
+          {activeTab === 'TICKETS' && isInventoryManager && (
+            <Button
+              type="primary"
+              icon={<FileText size={15} />}
+              onClick={handleOpenCreateTicket}
+              className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl h-10 px-4 shadow-sm"
+            >
+              + Lập Phiếu Xuất/Nhập
+            </Button>
+          )}
+
+          {(activeTab === 'WAREHOUSES' || activeTab === 'ITEMS') && isAdmin && (
+            <Button
+              icon={<Plus size={15} />}
+              onClick={handleOpenCreateWarehouse}
+              className="font-semibold rounded-xl h-10 px-4 border-purple-200 text-purple-700"
+            >
+              + Thêm Kho Vật Tư
+            </Button>
+          )}
+
+          {(activeTab === 'WAREHOUSES' || activeTab === 'ITEMS') && isInventoryManager && (
+            <Button
+              type="primary"
+              icon={<Plus size={15} />}
+              onClick={handleOpenCreateItem}
+              className="bg-blue-600 hover:bg-blue-700 font-bold rounded-xl h-10 px-4 shadow-sm"
+            >
+              + Thêm Vật Tư Mới
+            </Button>
+          )}
+        </Space>
       </div>
 
-      <Card className="shadow-xs border-gray-200 rounded-2xl">
-        <Tabs
-          activeKey={activeTab}
-          onChange={handleTabChange}
-          items={[
-            {
-              key: 'DASHBOARD',
-              label: <span className="font-bold flex items-center gap-1.5"><Boxes size={16} /> 📊 Tồn Kho & Cảnh Báo</span>,
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Select
-                        placeholder="Lọc theo Kho vật tư"
-                        allowClear
-                        value={selectedWarehouseFilter}
-                        onChange={setSelectedWarehouseFilter}
-                        className="w-64"
-                        options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
-                      />
-                      <Select
-                        value={selectedCategoryFilter}
-                        onChange={setSelectedCategoryFilter}
-                        className="w-56"
-                        options={[
-                          { label: 'Tất cả phân loại', value: 'ALL' },
-                          { label: '🖥️ Thiết bị máy móc', value: 'THIET_BI_MAY_MOC' },
-                          { label: '🚜 Dụng cụ kho bãi', value: 'DUNG_CU_KHO' },
-                          { label: '📦 Vật tư đóng gói', value: 'VAT_TU_DONG_GOI' },
-                          { label: '👔 Đồng phục & bảo hộ', value: 'DONG_PHUC' }
-                        ]}
-                      />
-                    </div>
-                    {isInventoryManager && (
-                      <Button
-                        type="primary"
-                        icon={<Bell size={15} />}
-                        loading={alertChecking}
-                        onClick={handleTriggerLowStockAlert}
-                        className="bg-amber-600 hover:bg-amber-700 font-bold rounded-xl"
-                      >
-                        🔔 Quét Tồn Kho & Gửi Email Cảnh Báo Ngay
-                      </Button>
-                    )}
+      {/* Main Content Container per Tab */}
+      <Card className="shadow-xs border-gray-200 rounded-2xl p-2 md:p-4">
+        {(activeTab === 'DASHBOARD' || activeTab === 'INVENTORY') && (
+          <div className="space-y-4 pt-2">
+            {stats && stats.lowStockAlerts && stats.lowStockAlerts.length > 0 && (
+              <Alert
+                message={
+                  <div className="text-xs text-amber-900">
+                    <span className="font-bold">Cảnh báo tồn kho thấp ({stats.lowStockAlerts.length} mặt hàng):</span>{' '}
+                    {stats.lowStockAlerts.map(i => `${i.itemName} (còn ${i.quantity} ${i.unit})`).join(', ')}. Quản lý kho nên lập phiếu nhập hàng bổ sung!
                   </div>
+                }
+                type="warning"
+                showIcon
+                className="rounded-2xl border-amber-200 bg-amber-50/70 mb-3"
+              />
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  placeholder="Lọc theo Kho vật tư"
+                  allowClear
+                  value={selectedWarehouseFilter}
+                  onChange={setSelectedWarehouseFilter}
+                  className="w-64"
+                  options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
+                />
+                <Select
+                  value={selectedCategoryFilter}
+                  onChange={setSelectedCategoryFilter}
+                  className="w-56"
+                  options={[
+                    { label: 'Tất cả phân loại', value: 'ALL' },
+                    { label: '🖥️ Thiết bị máy móc', value: 'THIET_BI_MAY_MOC' },
+                    { label: '🚜 Dụng cụ kho bãi', value: 'DUNG_CU_KHO' },
+                    { label: '📦 Vật tư đóng gói', value: 'VAT_TU_DONG_GOI' },
+                    { label: '👔 Đồng phục & bảo hộ', value: 'DONG_PHUC' }
+                  ]}
+                />
+              </div>
+              {isInventoryManager && (
+                <Button
+                  type="primary"
+                  icon={<Bell size={15} />}
+                  loading={alertChecking}
+                  onClick={handleTriggerLowStockAlert}
+                  className="bg-amber-600 hover:bg-amber-700 font-bold rounded-xl"
+                >
+                  🔔 Quét Tồn Kho & Gửi Email Cảnh Báo Ngay
+                </Button>
+              )}
+            </div>
 
-                  <Table
-                    dataSource={inventories}
-                    columns={inventoryColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8, showSizeChanger: true }}
-                    className="rounded-xl overflow-hidden"
+            <Table
+              dataSource={inventories}
+              columns={inventoryColumns}
+              rowKey="id"
+              loading={loading}
+              pagination={{ pageSize: 8, showSizeChanger: true }}
+              className="rounded-xl overflow-hidden"
+            />
+          </div>
+        )}
+
+        {activeTab === 'POST_OFFICE_ASSETS' && (
+          <div className="space-y-4 pt-2">
+            <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-blue-950 text-base flex items-center gap-2">
+                  <ShieldCheck size={18} className="text-blue-700" />
+                  Quản Lý & Theo Dõi Danh Sách Vật Tư, Tài Sản Doanh Nghiệp Cấp Cho Kho
+                </h3>
+                <p className="text-xs text-blue-800 mt-1">
+                  Theo dõi tài sản, máy móc và công cụ được công ty bàn giao lưu giữ tại kho. Tự động cộng khi bấm nhận đủ phiếu xuất cấp và tự động trừ khi thu hồi đồ hỏng.
+                  <b className="ml-1 text-blue-900">(Chế độ chỉ xem kiểm soát, không thêm sửa xóa trực tiếp để tránh thất thoát)</b>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  placeholder="Tìm kiếm vật tư, mã VT..."
+                  prefix={<Search size={14} className="text-gray-400" />}
+                  value={assetKeyword}
+                  onChange={e => setAssetKeyword(e.target.value)}
+                  allowClear
+                  className="w-56"
+                />
+                {(isAdmin || isInventoryManager) && (
+                  <Select
+                    placeholder="Lọc theo Kho Hub / Bưu cục"
+                    allowClear
+                    value={selectedAssetPostOfficeFilter}
+                    onChange={setSelectedAssetPostOfficeFilter}
+                    className="w-64"
+                    options={postOffices.map(p => ({ label: `🏢 ${p.name} (${p.code})`, value: p.id }))}
                   />
+                )}
+              </div>
+            </div>
+
+            <Table
+              dataSource={postOfficeAssets.filter(a => {
+                if (!assetKeyword) return true;
+                const kw = assetKeyword.toLowerCase();
+                return (
+                  a.itemName?.toLowerCase().includes(kw) ||
+                  a.itemCode?.toLowerCase().includes(kw) ||
+                  a.postOfficeName?.toLowerCase().includes(kw)
+                );
+              })}
+              columns={postOfficeAssetColumns}
+              rowKey="id"
+              loading={loading}
+              pagination={{ pageSize: 8, showSizeChanger: true }}
+              className="rounded-xl overflow-hidden"
+            />
+          </div>
+        )}
+
+        {activeTab === 'DAMAGED_SUPPLIES' && (
+          <div className="space-y-4 pt-2">
+            <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-amber-950 text-base flex items-center gap-2">
+                  <Wrench size={18} className="text-amber-700" />
+                  Danh Sách Các Loại Vật Tư & Thiết Bị Đang Bị Hỏng Lưu Kho
+                </h3>
+                <p className="text-xs text-amber-800 mt-1">
+                  Khi phiếu thu hồi được bưu cục chuyển về và xác nhận <b>ĐÃ THU HỒI</b>, số lượng thiết bị hỏng sẽ tự động cộng dồn vào kho tại đây. Quản lý kho có thể lập phiếu xuất bán phế liệu để thanh lý thu hồi tiền về quỹ.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {isInventoryManager && (
+                  <Button
+                    type="primary"
+                    icon={<DollarSign size={16} />}
+                    onClick={handleOpenCreateScrapSale}
+                    className="bg-amber-600 hover:bg-amber-700 font-bold rounded-xl h-10 px-4 shadow-sm"
+                  >
+                    + Lập Phiếu Xuất Bán Phế Liệu
+                  </Button>
+                )}
+                <Button
+                  onClick={() => handleTabChange('SCRAP_SALES')}
+                  className="border-amber-300 text-amber-800 font-bold rounded-xl h-10 px-3 bg-amber-100/50 hover:bg-amber-100"
+                >
+                  👉 Sang Quản Lý Phiếu Bán ({scrapSales.length})
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
+              <div className="flex items-center gap-2">
+                <Select
+                  placeholder="Lọc theo Kho lưu trữ"
+                  allowClear
+                  value={selectedWarehouseFilter}
+                  onChange={setSelectedWarehouseFilter}
+                  className="w-64"
+                  options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
+                />
+              </div>
+              <div className="text-xs font-semibold text-gray-500">
+                Tổng cộng: <b className="text-amber-700">{damagedInventories.reduce((sum, d) => sum + (d.damagedQuantity || 0), 0)}</b> thiết bị hỏng đang lưu kho
+              </div>
+            </div>
+
+            <Table
+              dataSource={damagedInventories}
+              columns={damagedColumns}
+              rowKey="id"
+              loading={loading}
+              pagination={{ pageSize: 8 }}
+              className="rounded-xl overflow-hidden shadow-xs"
+            />
+          </div>
+        )}
+
+        {activeTab === 'SCRAP_SALES' && (
+          <div className="space-y-4 pt-2">
+            <div className="bg-emerald-50/80 p-4 rounded-2xl border border-emerald-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-emerald-950 text-base flex items-center gap-2">
+                  <DollarSign size={18} className="text-emerald-700" />
+                  Quản Lý Danh Sách Phiếu Xuất Bán Phế Liệu & Cập Nhật Trạng Thái
+                </h3>
+                <p className="text-xs text-emerald-800 mt-1">
+                  Theo dõi toàn bộ quy trình: <b>Kho lập phiếu</b> ➔ <b>Kế toán duyệt bán</b> ➔ <b>Kho bàn giao tiền</b> ➔ <b>Kế toán xác nhận nhận tiền & Hệ thống tự động tạo Phiếu Thu (+đ)</b>.
+                </p>
+              </div>
+              {isInventoryManager && (
+                <Button
+                  type="primary"
+                  icon={<Plus size={16} />}
+                  onClick={handleOpenCreateScrapSale}
+                  className="bg-emerald-600 hover:bg-emerald-700 font-bold rounded-xl h-10 px-4 shadow-sm"
+                >
+                  + Lập Phiếu Xuất Bán Phế Liệu Mới
+                </Button>
+              )}
+            </div>
+
+            <Row gutter={[12, 12]}>
+              <Col xs={12} sm={6} md={4}>
+                <Card className="rounded-xl border border-gray-200 shadow-2xs p-1 text-center bg-white">
+                  <div className="text-[11px] font-semibold text-gray-500 uppercase">Tổng số phiếu</div>
+                  <div className="text-xl font-black text-gray-800 mt-0.5">{scrapSales.length}</div>
+                </Card>
+              </Col>
+              <Col xs={12} sm={6} md={5}>
+                <Card className="rounded-xl border border-amber-200 shadow-2xs p-1 text-center bg-amber-50/60">
+                  <div className="text-[11px] font-semibold text-amber-800 uppercase">⏳ Chờ KT duyệt bán</div>
+                  <div className="text-xl font-black text-amber-700 mt-0.5">
+                    {scrapSales.filter(s => (s.status || 'CHO_DUYET') === 'CHO_DUYET').length}
+                  </div>
+                </Card>
+              </Col>
+              <Col xs={12} sm={6} md={5}>
+                <Card className="rounded-xl border border-blue-200 shadow-2xs p-1 text-center bg-blue-50/60">
+                  <div className="text-[11px] font-semibold text-blue-800 uppercase">✅ Đã duyệt bán</div>
+                  <div className="text-xl font-black text-blue-700 mt-0.5">
+                    {scrapSales.filter(s => s.status === 'DA_DUYET').length}
+                  </div>
+                </Card>
+              </Col>
+              <Col xs={12} sm={6} md={5}>
+                <Card className="rounded-xl border border-purple-200 shadow-2xs p-1 text-center bg-purple-50/60">
+                  <div className="text-[11px] font-semibold text-purple-800 uppercase">💵 Đã giao tiền (Chờ KT)</div>
+                  <div className="text-xl font-black text-purple-700 mt-0.5">
+                    {scrapSales.filter(s => s.status === 'CHO_XAC_NHAN_TIEN').length}
+                  </div>
+                </Card>
+              </Col>
+              <Col xs={12} sm={6} md={5}>
+                <Card className="rounded-xl border border-emerald-200 shadow-2xs p-1 text-center bg-emerald-50/60">
+                  <div className="text-[11px] font-semibold text-emerald-800 uppercase">🎉 Đã thu tiền (Khóa)</div>
+                  <div className="text-xl font-black text-emerald-700 mt-0.5">
+                    {scrapSales.filter(s => s.status === 'HOAN_THANH').length}
+                  </div>
+                </Card>
+              </Col>
+            </Row>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  placeholder="Lọc trạng thái phiếu"
+                  value={selectedScrapStatusFilter}
+                  onChange={setSelectedScrapStatusFilter}
+                  className="w-56"
+                  options={[
+                    { label: 'Tất cả trạng thái', value: 'ALL' },
+                    { label: '⏳ Chờ Kế Toán duyệt bán', value: 'CHO_DUYET' },
+                    { label: '✅ Kế Toán đã duyệt bán', value: 'DA_DUYET' },
+                    { label: '💵 Đã bàn giao tiền cho KT', value: 'CHO_XAC_NHAN_TIEN' },
+                    { label: '🎉 Đã thu tiền & Khóa hoàn tất', value: 'HOAN_THANH' },
+                    { label: '❌ Bị Kế Toán từ chối', value: 'TU_CHOI' }
+                  ]}
+                />
+                <Select
+                  placeholder="Lọc theo Kho xuất bán"
+                  allowClear
+                  value={selectedWarehouseFilter}
+                  onChange={setSelectedWarehouseFilter}
+                  className="w-60"
+                  options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
+                />
+              </div>
+              <div className="text-xs font-semibold text-emerald-800">
+                Tổng tiền thanh lý đã thu về quỹ:{' '}
+                <b className="text-sm font-black text-emerald-700">
+                  +{scrapSales
+                    .filter(s => s.status === 'HOAN_THANH')
+                    .reduce((sum, s) => sum + (Number(s.totalAmount) || 0), 0)
+                    .toLocaleString('vi-VN')} đ
+                </b>
+              </div>
+            </div>
+
+            <Table
+              dataSource={scrapSales.filter(s => {
+                if (selectedScrapStatusFilter !== 'ALL' && (s.status || 'CHO_DUYET') !== selectedScrapStatusFilter) {
+                  return false;
+                }
+                if (selectedWarehouseFilter && s.warehouseId !== selectedWarehouseFilter) {
+                  return false;
+                }
+                return true;
+              })}
+              columns={scrapSaleColumns}
+              rowKey="id"
+              loading={loading}
+              pagination={{ pageSize: 8, showSizeChanger: true }}
+              className="rounded-xl overflow-hidden shadow-xs"
+            />
+          </div>
+        )}
+
+        {activeTab === 'RECALL_TICKETS' && (
+          <div className="space-y-4 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={selectedRecallStatusFilter}
+                  onChange={setSelectedRecallStatusFilter}
+                  className="w-56"
+                  options={[
+                    { label: 'Tất cả trạng thái', value: 'ALL' },
+                    { label: '⏳ Chờ thu hồi (CHO_THU_HOI)', value: 'CHO_THU_HOI' },
+                    { label: '✅ Đã thu hồi (DA_THU_HOI)', value: 'DA_THU_HOI' }
+                  ]}
+                />
+              </div>
+              <Button
+                type="primary"
+                danger
+                icon={<Plus size={15} />}
+                onClick={handleOpenCreateRecall}
+                className="rounded-xl font-bold"
+              >
+                + Viết Phiếu Báo Hỏng Cần Thu Hồi
+              </Button>
+            </div>
+
+            <Table
+              dataSource={recalls}
+              columns={recallColumns}
+              rowKey="id"
+              loading={loading}
+              pagination={{ pageSize: 8, showSizeChanger: true }}
+              className="rounded-xl overflow-hidden"
+            />
+          </div>
+        )}
+
+        {activeTab === 'TICKETS' && (
+          <div className="space-y-4 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={selectedTicketTypeFilter}
+                  onChange={setSelectedTicketTypeFilter}
+                  className="w-48"
+                  options={[
+                    { label: 'Tất cả loại phiếu', value: 'ALL' },
+                    { label: '📥 Nhập kho NCC', value: 'IMPORT' },
+                    { label: '📤 Xuất cấp phát Bưu cục', value: 'EXPORT' }
+                  ]}
+                />
+                <Select
+                  placeholder="Lọc theo Kho"
+                  allowClear
+                  value={selectedWarehouseFilter}
+                  onChange={setSelectedWarehouseFilter}
+                  className="w-60"
+                  options={warehouses.map(w => ({ label: w.name, value: w.id }))}
+                />
+              </div>
+              {isInventoryManager && (
+                <Button
+                  type="primary"
+                  icon={<Plus size={15} />}
+                  onClick={handleOpenCreateTicket}
+                  className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl"
+                >
+                  + Tạo Phiếu Xuất/Nhập
+                </Button>
+              )}
+            </div>
+
+            <Table
+              dataSource={tickets}
+              columns={ticketColumns}
+              rowKey="id"
+              loading={loading}
+              pagination={{ pageSize: 8, showSizeChanger: true }}
+              className="rounded-xl overflow-hidden"
+            />
+          </div>
+        )}
+
+        {(activeTab === 'WAREHOUSES' || activeTab === 'ITEMS') && (
+          <div className="space-y-6 pt-2">
+            <div className="bg-white p-4 rounded-xl border border-gray-100">
+              <div className="flex justify-between items-center mb-3 pb-2 border-b border-gray-100">
+                <div>
+                  <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
+                    <Building2 size={18} className="text-purple-600" />
+                    Hệ Thống Kho Vật Tư Tổng & Trung Chuyển
+                  </h3>
+                  <div className="text-xs text-gray-500 mt-0.5">
+                    Mỗi kho vật tư gồm tên kho, địa chỉ, vị trí Google Maps và thông tin người phụ trách kho.
+                  </div>
                 </div>
-              )
-            },
-            {
-              key: 'POST_OFFICE_ASSETS',
-              label: (
-                <span className="font-bold flex items-center gap-1.5 text-blue-700">
-                  <ShieldCheck size={16} /> 📦 Tài Sản Cấp Cho Kho / Bưu Cục
-                </span>
-              ),
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div>
-                      <h3 className="font-bold text-blue-950 text-base flex items-center gap-2">
-                        <ShieldCheck size={18} className="text-blue-700" />
-                        Quản Lý & Theo Dõi Danh Sách Vật Tư, Tài Sản Doanh Nghiệp Cấp Cho Kho
-                      </h3>
-                      <p className="text-xs text-blue-800 mt-1">
-                        Theo dõi tài sản, máy móc và công cụ được công ty bàn giao lưu giữ tại kho. Tự động cộng khi bấm nhận đủ phiếu xuất cấp và tự động trừ khi thu hồi đồ hỏng.
-                        <b className="ml-1 text-blue-900">(Chế độ chỉ xem kiểm soát, không thêm sửa xóa trực tiếp để tránh thất thoát)</b>
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Input
-                        placeholder="Tìm kiếm vật tư, mã VT..."
-                        prefix={<Search size={14} className="text-gray-400" />}
-                        value={assetKeyword}
-                        onChange={e => setAssetKeyword(e.target.value)}
-                        allowClear
-                        className="w-56"
-                      />
-                      {(isAdmin || isInventoryManager) && (
-                        <Select
-                          placeholder="Lọc theo Kho Hub / Bưu cục"
-                          allowClear
-                          value={selectedAssetPostOfficeFilter}
-                          onChange={setSelectedAssetPostOfficeFilter}
-                          className="w-64"
-                          options={postOffices.map(p => ({ label: `🏢 ${p.name} (${p.code})`, value: p.id }))}
-                        />
-                      )}
-                    </div>
-                  </div>
+                {isAdmin && (
+                  <Button
+                    type="primary"
+                    icon={<Plus size={15} />}
+                    onClick={handleOpenCreateWarehouse}
+                    className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl"
+                  >
+                    + Thêm Kho Vật Tư Mới
+                  </Button>
+                )}
+              </div>
 
-                  <Table
-                    dataSource={postOfficeAssets.filter(a => {
-                      if (!assetKeyword) return true;
-                      const kw = assetKeyword.toLowerCase();
-                      return (
-                        a.itemName?.toLowerCase().includes(kw) ||
-                        a.itemCode?.toLowerCase().includes(kw) ||
-                        a.postOfficeName?.toLowerCase().includes(kw)
-                      );
-                    })}
-                    columns={postOfficeAssetColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8, showSizeChanger: true }}
-                    className="rounded-xl overflow-hidden"
-                  />
+              <Table
+                dataSource={warehouses}
+                columns={warehouseColumns}
+                rowKey="id"
+                loading={loading}
+                pagination={{ pageSize: 8 }}
+                className="rounded-xl overflow-hidden"
+              />
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-gray-100">
+              <div className="flex justify-between items-center mb-3 pb-2 border-b border-gray-100">
+                <div>
+                  <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
+                    <Package size={18} className="text-blue-600" />
+                    Danh Mục Vật Tư & Trang Thiết Bị Doanh Nghiệp Chuẩn
+                  </h3>
+                  <div className="text-xs text-gray-500 mt-0.5">
+                    Quy chuẩn danh mục thiết bị, máy in đơn, máy quét mã vạch, cân điện tử, bao tải, băng dính và đồng phục.
+                  </div>
                 </div>
-              )
-            },
-            {
-              key: 'DAMAGED_SUPPLIES',
-              label: (
-                <span className="font-bold flex items-center gap-1.5 text-amber-700">
-                  <Wrench size={16} /> 🛠️ Quản Lý Vật Tư Bị Hỏng
-                  {allDamagedInventories.filter(d => (d.damagedQuantity || 0) > 0).length > 0 && (
-                    <Badge count={allDamagedInventories.filter(d => (d.damagedQuantity || 0) > 0).length} className="ml-1" />
-                  )}
-                </span>
-              ),
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div>
-                      <h3 className="font-bold text-amber-950 text-base flex items-center gap-2">
-                        <Wrench size={18} className="text-amber-700" />
-                        Danh Sách Các Loại Vật Tư & Thiết Bị Đang Bị Hỏng Lưu Kho
-                      </h3>
-                      <p className="text-xs text-amber-800 mt-1">
-                        Khi phiếu thu hồi được bưu cục chuyển về và xác nhận <b>ĐÃ THU HỒI</b>, số lượng thiết bị hỏng sẽ tự động cộng dồn vào kho tại đây. Quản lý kho có thể lập phiếu xuất bán phế liệu để thanh lý thu hồi tiền về quỹ.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {isInventoryManager && (
-                        <Button
-                          type="primary"
-                          icon={<DollarSign size={16} />}
-                          onClick={handleOpenCreateScrapSale}
-                          className="bg-amber-600 hover:bg-amber-700 font-bold rounded-xl h-10 px-4 shadow-sm"
-                        >
-                          + Lập Phiếu Xuất Bán Phế Liệu
-                        </Button>
-                      )}
-                      <Button
-                        onClick={() => handleTabChange('SCRAP_SALES')}
-                        className="border-amber-300 text-amber-800 font-bold rounded-xl h-10 px-3 bg-amber-100/50 hover:bg-amber-100"
-                      >
-                        👉 Sang Quản Lý Phiếu Bán ({scrapSales.length})
-                      </Button>
-                    </div>
-                  </div>
+                {isInventoryManager && (
+                  <Button
+                    type="primary"
+                    icon={<Plus size={15} />}
+                    onClick={handleOpenCreateItem}
+                    className="bg-blue-600 hover:bg-blue-700 font-bold rounded-xl"
+                  >
+                    + Thêm Vật Tư Mới
+                  </Button>
+                )}
+              </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
-                    <div className="flex items-center gap-2">
-                      <Select
-                        placeholder="Lọc theo Kho lưu trữ"
-                        allowClear
-                        value={selectedWarehouseFilter}
-                        onChange={setSelectedWarehouseFilter}
-                        className="w-64"
-                        options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
-                      />
-                    </div>
-                    <div className="text-xs font-semibold text-gray-500">
-                      Tổng cộng: <b className="text-amber-700">{damagedInventories.reduce((sum, d) => sum + (d.damagedQuantity || 0), 0)}</b> thiết bị hỏng đang lưu kho
-                    </div>
-                  </div>
-
-                  <Table
-                    dataSource={damagedInventories}
-                    columns={damagedColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8 }}
-                    className="rounded-xl overflow-hidden shadow-xs"
-                  />
-                </div>
-              )
-            },
-            {
-              key: 'SCRAP_SALES',
-              label: (
-                <span className="font-bold flex items-center gap-1.5 text-emerald-700">
-                  <DollarSign size={16} /> 💰 Phiếu Xuất Bán Phế Liệu
-                  {scrapSales.filter(s => (s.status || 'CHO_DUYET') === 'CHO_DUYET' || s.status === 'CHO_XAC_NHAN_TIEN').length > 0 && (
-                    <Badge
-                      count={scrapSales.filter(s => (s.status || 'CHO_DUYET') === 'CHO_DUYET' || s.status === 'CHO_XAC_NHAN_TIEN').length}
-                      style={{ backgroundColor: '#f59e0b' }}
-                      className="ml-1"
-                    />
-                  )}
-                </span>
-              ),
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="bg-emerald-50/80 p-4 rounded-2xl border border-emerald-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div>
-                      <h3 className="font-bold text-emerald-950 text-base flex items-center gap-2">
-                        <DollarSign size={18} className="text-emerald-700" />
-                        Quản Lý Danh Sách Phiếu Xuất Bán Phế Liệu & Cập Nhật Trạng Thái
-                      </h3>
-                      <p className="text-xs text-emerald-800 mt-1">
-                        Theo dõi toàn bộ quy trình: <b>Kho lập phiếu</b> ➔ <b>Kế toán duyệt bán</b> ➔ <b>Kho bàn giao tiền</b> ➔ <b>Kế toán xác nhận nhận tiền & Hệ thống tự động tạo Phiếu Thu (+đ)</b>.
-                      </p>
-                    </div>
-                    {isInventoryManager && (
-                      <Button
-                        type="primary"
-                        icon={<Plus size={16} />}
-                        onClick={handleOpenCreateScrapSale}
-                        className="bg-emerald-600 hover:bg-emerald-700 font-bold rounded-xl h-10 px-4 shadow-sm"
-                      >
-                        + Lập Phiếu Xuất Bán Phế Liệu Mới
-                      </Button>
-                    )}
-                  </div>
-
-                  <Row gutter={[12, 12]}>
-                    <Col xs={12} sm={6} md={4}>
-                      <Card className="rounded-xl border border-gray-200 shadow-2xs p-1 text-center bg-white">
-                        <div className="text-[11px] font-semibold text-gray-500 uppercase">Tổng số phiếu</div>
-                        <div className="text-xl font-black text-gray-800 mt-0.5">{scrapSales.length}</div>
-                      </Card>
-                    </Col>
-                    <Col xs={12} sm={6} md={5}>
-                      <Card className="rounded-xl border border-amber-200 shadow-2xs p-1 text-center bg-amber-50/60">
-                        <div className="text-[11px] font-semibold text-amber-800 uppercase">⏳ Chờ KT duyệt bán</div>
-                        <div className="text-xl font-black text-amber-700 mt-0.5">
-                          {scrapSales.filter(s => (s.status || 'CHO_DUYET') === 'CHO_DUYET').length}
-                        </div>
-                      </Card>
-                    </Col>
-                    <Col xs={12} sm={6} md={5}>
-                      <Card className="rounded-xl border border-blue-200 shadow-2xs p-1 text-center bg-blue-50/60">
-                        <div className="text-[11px] font-semibold text-blue-800 uppercase">✅ Đã duyệt bán</div>
-                        <div className="text-xl font-black text-blue-700 mt-0.5">
-                          {scrapSales.filter(s => s.status === 'DA_DUYET').length}
-                        </div>
-                      </Card>
-                    </Col>
-                    <Col xs={12} sm={6} md={5}>
-                      <Card className="rounded-xl border border-purple-200 shadow-2xs p-1 text-center bg-purple-50/60">
-                        <div className="text-[11px] font-semibold text-purple-800 uppercase">💵 Đã giao tiền (Chờ KT)</div>
-                        <div className="text-xl font-black text-purple-700 mt-0.5">
-                          {scrapSales.filter(s => s.status === 'CHO_XAC_NHAN_TIEN').length}
-                        </div>
-                      </Card>
-                    </Col>
-                    <Col xs={12} sm={6} md={5}>
-                      <Card className="rounded-xl border border-emerald-200 shadow-2xs p-1 text-center bg-emerald-50/60">
-                        <div className="text-[11px] font-semibold text-emerald-800 uppercase">🎉 Đã thu tiền (Khóa)</div>
-                        <div className="text-xl font-black text-emerald-700 mt-0.5">
-                          {scrapSales.filter(s => s.status === 'HOAN_THANH').length}
-                        </div>
-                      </Card>
-                    </Col>
-                  </Row>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Select
-                        placeholder="Lọc trạng thái phiếu"
-                        value={selectedScrapStatusFilter}
-                        onChange={setSelectedScrapStatusFilter}
-                        className="w-56"
-                        options={[
-                          { label: 'Tất cả trạng thái', value: 'ALL' },
-                          { label: '⏳ Chờ Kế Toán duyệt bán', value: 'CHO_DUYET' },
-                          { label: '✅ Kế Toán đã duyệt bán', value: 'DA_DUYET' },
-                          { label: '💵 Đã bàn giao tiền cho KT', value: 'CHO_XAC_NHAN_TIEN' },
-                          { label: '🎉 Đã thu tiền & Khóa hoàn tất', value: 'HOAN_THANH' },
-                          { label: '❌ Bị Kế Toán từ chối', value: 'TU_CHOI' }
-                        ]}
-                      />
-                      <Select
-                        placeholder="Lọc theo Kho xuất bán"
-                        allowClear
-                        value={selectedWarehouseFilter}
-                        onChange={setSelectedWarehouseFilter}
-                        className="w-60"
-                        options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
-                      />
-                    </div>
-                    <div className="text-xs font-semibold text-emerald-800">
-                      Tổng tiền thanh lý đã thu về quỹ:{' '}
-                      <b className="text-sm font-black text-emerald-700">
-                        +{scrapSales
-                          .filter(s => s.status === 'HOAN_THANH')
-                          .reduce((sum, s) => sum + (Number(s.totalAmount) || 0), 0)
-                          .toLocaleString('vi-VN')} đ
-                      </b>
-                    </div>
-                  </div>
-
-                  <Table
-                    dataSource={scrapSales.filter(s => {
-                      if (selectedScrapStatusFilter !== 'ALL' && (s.status || 'CHO_DUYET') !== selectedScrapStatusFilter) {
-                        return false;
-                      }
-                      if (selectedWarehouseFilter && s.warehouseId !== selectedWarehouseFilter) {
-                        return false;
-                      }
-                      return true;
-                    })}
-                    columns={scrapSaleColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8, showSizeChanger: true }}
-                    className="rounded-xl overflow-hidden shadow-xs"
-                  />
-                </div>
-              )
-            },
-            {
-              key: 'RECALL_TICKETS',
-              label: (
-                <span className="font-bold flex items-center gap-1.5 text-amber-700">
-                  <Wrench size={16} /> 
-                  ⚠️ Phiếu Thu Hồi Đồ Hỏng
-                  {stats && stats.pendingRecallTickets > 0 && (
-                    <Badge count={stats.pendingRecallTickets} className="ml-1" />
-                  )}
-                </span>
-              ),
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Select
-                        value={selectedRecallStatusFilter}
-                        onChange={setSelectedRecallStatusFilter}
-                        className="w-56"
-                        options={[
-                          { label: 'Tất cả trạng thái', value: 'ALL' },
-                          { label: '⏳ Chờ thu hồi (CHO_THU_HOI)', value: 'CHO_THU_HOI' },
-                          { label: '✅ Đã thu hồi (DA_THU_HOI)', value: 'DA_THU_HOI' }
-                        ]}
-                      />
-                    </div>
-                    <Button
-                      type="primary"
-                      danger
-                      icon={<Plus size={15} />}
-                      onClick={handleOpenCreateRecall}
-                      className="rounded-xl font-bold"
-                    >
-                      + Viết Phiếu Báo Hỏng Cần Thu Hồi
-                    </Button>
-                  </div>
-
-                  <Table
-                    dataSource={recalls}
-                    columns={recallColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8, showSizeChanger: true }}
-                    className="rounded-xl overflow-hidden"
-                  />
-                </div>
-              )
-            },
-            {
-              key: 'TICKETS',
-              label: <span className="font-bold flex items-center gap-1.5"><FileText size={16} /> 📄 Phiếu Xuất - Nhập Kho</span>,
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Select
-                        value={selectedTicketTypeFilter}
-                        onChange={setSelectedTicketTypeFilter}
-                        className="w-48"
-                        options={[
-                          { label: 'Tất cả loại phiếu', value: 'ALL' },
-                          { label: '📥 Nhập kho NCC', value: 'IMPORT' },
-                          { label: '📤 Xuất cấp phát Bưu cục', value: 'EXPORT' }
-                        ]}
-                      />
-                      <Select
-                        placeholder="Lọc theo Kho"
-                        allowClear
-                        value={selectedWarehouseFilter}
-                        onChange={setSelectedWarehouseFilter}
-                        className="w-60"
-                        options={warehouses.map(w => ({ label: w.name, value: w.id }))}
-                      />
-                    </div>
-                    {isInventoryManager && (
-                      <Button
-                        type="primary"
-                        icon={<Plus size={15} />}
-                        onClick={handleOpenCreateTicket}
-                        className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl"
-                      >
-                        + Tạo Phiếu Xuất/Nhập
-                      </Button>
-                    )}
-                  </div>
-
-                  <Table
-                    dataSource={tickets}
-                    columns={ticketColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8, showSizeChanger: true }}
-                    className="rounded-xl overflow-hidden"
-                  />
-                </div>
-              )
-            },
-            {
-              key: 'WAREHOUSES',
-              label: <span className="font-bold flex items-center gap-1.5"><Building2 size={16} /> 🏢 Danh Sách Kho Vật Tư</span>,
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="flex justify-between items-center mb-2">
-                    <div className="text-sm text-gray-500">
-                      Mỗi kho vật tư gồm tên kho, địa chỉ, vị trí Google Maps và thông tin người phụ trách kho.
-                    </div>
-                    {isAdmin && (
-                      <Button
-                        type="primary"
-                        icon={<Plus size={15} />}
-                        onClick={handleOpenCreateWarehouse}
-                        className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl"
-                      >
-                        + Thêm Kho Vật Tư Mới
-                      </Button>
-                    )}
-                  </div>
-
-                  <Table
-                    dataSource={warehouses}
-                    columns={warehouseColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8 }}
-                    className="rounded-xl overflow-hidden"
-                  />
-                </div>
-              )
-            },
-            {
-              key: 'ITEMS',
-              label: <span className="font-bold flex items-center gap-1.5"><Package size={16} /> 📋 Danh Mục Vật Tư Chuẩn</span>,
-              children: (
-                <div className="space-y-4 pt-2">
-                  <div className="flex justify-between items-center mb-2">
-                    <div className="text-sm text-gray-500">
-                      Quy chuẩn danh mục thiết bị, máy in đơn, máy quét mã vạch, cân điện tử, bao tải, băng dính và đồng phục.
-                    </div>
-                    {isInventoryManager && (
-                      <Button
-                        type="primary"
-                        icon={<Plus size={15} />}
-                        onClick={handleOpenCreateItem}
-                        className="bg-blue-600 hover:bg-blue-700 font-bold rounded-xl"
-                      >
-                        + Thêm Vật Tư Mới
-                      </Button>
-                    )}
-                  </div>
-
-                  <Table
-                    dataSource={items}
-                    columns={itemColumns}
-                    rowKey="id"
-                    loading={loading}
-                    pagination={{ pageSize: 8 }}
-                    className="rounded-xl overflow-hidden"
-                  />
-                </div>
-              )
-            }
-          ]}
-        />
+              <Table
+                dataSource={items}
+                columns={itemColumns}
+                rowKey="id"
+                loading={loading}
+                pagination={{ pageSize: 8 }}
+                className="rounded-xl overflow-hidden"
+              />
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* ================= MODAL KHO VẬT TƯ ================= */}
