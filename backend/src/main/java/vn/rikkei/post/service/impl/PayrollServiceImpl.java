@@ -3,15 +3,18 @@ package vn.rikkei.post.service.impl;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.payroll.*;
 import vn.rikkei.post.entity.*;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.NotificationService;
 import vn.rikkei.post.service.PayrollService;
+import vn.rikkei.post.service.RedisService;
 import vn.rikkei.post.service.WebSocketNotificationService;
 
 import java.math.BigDecimal;
@@ -37,6 +40,7 @@ public class PayrollServiceImpl implements PayrollService {
     private final WebSocketNotificationService webSocketNotificationService;
     private final vn.rikkei.post.repository.MerchantWalletRepository merchantWalletRepository;
     private final vn.rikkei.post.repository.ReconciliationSheetRepository reconciliationSheetRepository;
+    private final RedisService redisService;
     private final Random random = new Random();
 
     @Override
@@ -293,6 +297,7 @@ public class PayrollServiceImpl implements PayrollService {
         record.setPaidAt(LocalDateTime.now());
 
         PayrollRecord saved = payrollRepository.save(record);
+        redisService.evictAccountantDashboardCache();
         log.info("Kế toán {} đã duyệt chi trả lương cho nhân viên {} [{}], số tiền: {}",
                 currentUser.getFullName(), saved.getEmployeeName(), saved.getPayrollCode(), saved.getNetSalary());
 
@@ -390,6 +395,7 @@ public class PayrollServiceImpl implements PayrollService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_PAYROLL_ACCOUNTANT_DASHBOARD, key = "(#startDate != null ? #startDate.toString() : 'curr_month') + ':' + (#endDate != null ? #endDate.toString() : 'today')")
     public AccountantDashboardResponse getAccountantDashboard(LocalDate startDate, LocalDate endDate, CustomUserDetails currentUser) {
         LocalDateTime startDateTime = startDate != null ? startDate.atStartOfDay() : LocalDate.now().withDayOfMonth(1).atStartOfDay();
         LocalDateTime endDateTime = endDate != null ? endDate.atTime(23, 59, 59) : LocalDateTime.now();

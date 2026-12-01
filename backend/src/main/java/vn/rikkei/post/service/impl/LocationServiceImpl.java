@@ -47,6 +47,7 @@ public class LocationServiceImpl implements LocationService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = "locations:wards:search", key = "(#provinceId != null ? #provinceId : 'all') + ':' + (#keyword != null ? #keyword.toLowerCase().trim() : '')")
     public List<Ward> searchWards(Integer provinceId, String keyword) {
         if (keyword == null || keyword.trim().isEmpty()) {
             return getWardsByProvinceId(provinceId);
@@ -69,6 +70,7 @@ public class LocationServiceImpl implements LocationService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = "locations:warehouses", key = "(#currentUser != null ? #currentUser.username : 'anon') + ':' + (#currentUser != null ? #currentUser.managedProvinceId : 'all')")
     public List<Warehouse> getAllWarehouses(CustomUserDetails currentUser) {
         if (currentUser == null) {
             return warehouseRepository.findByIsActiveTrue();

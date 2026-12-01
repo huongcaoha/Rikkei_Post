@@ -2,16 +2,19 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.post.PostDto;
 import vn.rikkei.post.entity.Post;
 import vn.rikkei.post.exception.ResourceNotFoundException;
 import vn.rikkei.post.repository.PostRepository;
 import vn.rikkei.post.service.PostService;
+import vn.rikkei.post.service.RedisService;
 
 import java.text.Normalizer;
 import java.time.LocalDateTime;
@@ -25,6 +28,7 @@ import java.util.regex.Pattern;
 public class PostServiceImpl implements PostService {
 
     private final PostRepository postRepository;
+    private final RedisService redisService;
 
     private static final Pattern NONLATIN = Pattern.compile("[^\\w-]");
     private static final Pattern WHITESPACE = Pattern.compile("[\\s]");
@@ -58,6 +62,7 @@ public class PostServiceImpl implements PostService {
                 .build();
 
         Post saved = postRepository.save(post);
+        redisService.evictPostsCache();
         log.info("✅ Admin ID {} tạo bài viết mới: ID={}, Slug={}", userId, saved.getId(), saved.getSlug());
         return mapToResponse(saved);
     }
@@ -95,6 +100,7 @@ public class PostServiceImpl implements PostService {
         }
 
         Post updated = postRepository.save(post);
+        redisService.evictPostsCache();
         log.info("✅ Admin ID {} cập nhật bài viết ID={}, Status={}", userId, updated.getId(), updated.getStatus());
         return mapToResponse(updated);
     }
@@ -105,6 +111,7 @@ public class PostServiceImpl implements PostService {
         Post post = postRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài viết ID: " + id));
         postRepository.delete(post);
+        redisService.evictPostsCache();
         log.info("🗑️ Đã xóa bài viết ID={}", id);
     }
 
@@ -141,6 +148,7 @@ public class PostServiceImpl implements PostService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_POSTS_PUBLIC, key = "(#category != null ? #category : 'all') + ':' + (#keyword != null ? #keyword.toLowerCase().trim() : '') + ':' + #page + ':' + #size")
     public PostDto.PostPageResponse getPublicPosts(String category, String keyword, int page, int size) {
         Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
         String cat = (category != null && !category.equalsIgnoreCase("ALL") && !category.isBlank()) ? category.trim().toUpperCase() : "";
@@ -176,6 +184,7 @@ public class PostServiceImpl implements PostService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_POSTS_FEATURED, key = "'top6'")
     public List<PostDto.PostSummaryResponse> getFeaturedPosts() {
         return postRepository.findTop6ByStatusAndIsFeaturedTrueOrderByPublishedAtDesc("PUBLISHED").stream()
                 .map(this::mapToSummaryResponse)
@@ -184,6 +193,7 @@ public class PostServiceImpl implements PostService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_POSTS_POLICY, key = "'all'")
     public List<PostDto.PostSummaryResponse> getPolicyPosts() {
         return postRepository.findTop4ByStatusAndCategoryOrderByPublishedAtDesc("PUBLISHED", "POLICY").stream()
                 .map(this::mapToSummaryResponse)
@@ -192,6 +202,7 @@ public class PostServiceImpl implements PostService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_POSTS_LATEST, key = "'top6'")
     public List<PostDto.PostSummaryResponse> getLatestNews() {
         return postRepository.findTop6ByStatusOrderByPublishedAtDesc("PUBLISHED").stream()
                 .map(this::mapToSummaryResponse)

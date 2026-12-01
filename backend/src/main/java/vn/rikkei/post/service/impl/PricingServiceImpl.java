@@ -2,10 +2,13 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.pricing.CalculatePriceRequest;
 import vn.rikkei.post.dto.pricing.PriceEstimateResponse;
 import vn.rikkei.post.dto.pricing.PricingMatrixRequest;
@@ -16,6 +19,7 @@ import vn.rikkei.post.repository.OrderRepository;
 import vn.rikkei.post.repository.PricingMatrixRepository;
 import vn.rikkei.post.repository.PricingPolicyRepository;
 import vn.rikkei.post.service.PricingService;
+import vn.rikkei.post.service.RedisService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -29,6 +33,19 @@ public class PricingServiceImpl implements PricingService {
     private final PricingMatrixRepository pricingMatrixRepository;
     private final PricingPolicyRepository pricingPolicyRepository;
     private final OrderRepository orderRepository;
+    private final RedisService redisService;
+
+    @Lazy
+    @Autowired
+    private PricingService self;
+
+    @Override
+    @Cacheable(value = RedisConfig.CACHE_PRICING_MATRIX, key = "#serviceType + ':' + #zoneType")
+    public PricingMatrix getPricingMatrix(String serviceType, String zoneType) {
+        return pricingMatrixRepository
+                .findByServiceTypeAndZoneTypeAndIsActiveTrue(serviceType, zoneType)
+                .orElseGet(() -> getDefaultPricing(serviceType, zoneType));
+    }
 
     @Override
     public PriceEstimateResponse calculatePrice(CalculatePriceRequest request) {
@@ -48,9 +65,7 @@ public class PricingServiceImpl implements PricingService {
                 ? request.getServiceType().toUpperCase()
                 : "STANDARD";
 
-        PricingMatrix matrix = pricingMatrixRepository
-                .findByServiceTypeAndZoneTypeAndIsActiveTrue(serviceType, zoneType)
-                .orElseGet(() -> getDefaultPricing(serviceType, zoneType));
+        PricingMatrix matrix = (self != null ? self.getPricingMatrix(serviceType, zoneType) : getPricingMatrix(serviceType, zoneType));
 
         BigDecimal shippingFee = matrix.getBasePrice();
         if (billableWeightGram > matrix.getBaseWeightGram()) {
@@ -60,8 +75,8 @@ public class PricingServiceImpl implements PricingService {
             shippingFee = shippingFee.add(extraFee);
         }
 
-        // Lấy chính sách phụ phí động từ Cơ sở dữ liệu (không hardcode vào code)
-        PricingPolicy policy = getPricingPolicy();
+        // Lấy chính sách phụ phí động từ Redis Cache (không query lại PostgreSQL)
+        PricingPolicy policy = (self != null ? self.getPricingPolicy() : getPricingPolicy());
 
         // 1. Tính cước bảo hiểm khai giá động theo cấu hình Admin
         BigDecimal insuranceFee = BigDecimal.ZERO;
@@ -255,12 +270,13 @@ public class PricingServiceImpl implements PricingService {
                 .isActive(request.getIsActive() != null ? request.getIsActive() : true)
                 .build();
 
-        return pricingMatrixRepository.save(matrix);
+        PricingMatrix saved = pricingMatrixRepository.save(matrix);
+        redisService.evictPricingCache();
+        return saved;
     }
 
     @Override
     @Transactional
-    @CacheEvict(value = "pricing:matrix", allEntries = true)
     public PricingMatrix updatePricingMatrix(Long id, PricingMatrixRequest request) {
         PricingMatrix matrix = pricingMatrixRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy cấu hình cước ID: " + id));
@@ -284,31 +300,34 @@ public class PricingServiceImpl implements PricingService {
             matrix.setIsActive(request.getIsActive());
         }
 
-        return pricingMatrixRepository.save(matrix);
+        PricingMatrix saved = pricingMatrixRepository.save(matrix);
+        redisService.evictPricingCache();
+        return saved;
     }
 
     @Override
     @Transactional
-    @CacheEvict(value = "pricing:matrix", allEntries = true)
     public void deletePricingMatrix(Long id) {
         if (!pricingMatrixRepository.existsById(id)) {
             throw new IllegalArgumentException("Không tìm thấy cấu hình cước ID: " + id);
         }
         pricingMatrixRepository.deleteById(id);
+        redisService.evictPricingCache();
     }
 
     @Override
     @Transactional
-    @CacheEvict(value = "pricing:matrix", allEntries = true)
     public PricingMatrix togglePricingMatrixActive(Long id) {
         PricingMatrix matrix = pricingMatrixRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy cấu hình cước ID: " + id));
         matrix.setIsActive(!Boolean.TRUE.equals(matrix.getIsActive()));
-        return pricingMatrixRepository.save(matrix);
+        PricingMatrix saved = pricingMatrixRepository.save(matrix);
+        redisService.evictPricingCache();
+        return saved;
     }
 
     @Override
-    @Cacheable(value = "pricing:policies", key = "'current'")
+    @Cacheable(value = RedisConfig.CACHE_PRICING_POLICIES, key = "'current'")
     public PricingPolicy getPricingPolicy() {
         return pricingPolicyRepository.findFirstByOrderByIdAsc()
                 .orElseGet(() -> pricingPolicyRepository.save(PricingPolicy.builder().build()));
@@ -316,7 +335,6 @@ public class PricingServiceImpl implements PricingService {
 
     @Override
     @Transactional
-    @CacheEvict(value = "pricing:policies", allEntries = true)
     public PricingPolicy updatePricingPolicy(PricingPolicyRequest request) {
         PricingPolicy policy = getPricingPolicy();
         policy.setDoorPickupBaseFee(request.getDoorPickupBaseFee());
@@ -328,6 +346,8 @@ public class PricingServiceImpl implements PricingService {
         policy.setOversizeDimensionFee(request.getOversizeDimensionFee());
         policy.setInsuranceValueThreshold(request.getInsuranceValueThreshold());
         policy.setInsurancePercentRate(request.getInsurancePercentRate());
-        return pricingPolicyRepository.save(policy);
+        PricingPolicy saved = pricingPolicyRepository.save(policy);
+        redisService.evictPricingCache();
+        return saved;
     }
 }

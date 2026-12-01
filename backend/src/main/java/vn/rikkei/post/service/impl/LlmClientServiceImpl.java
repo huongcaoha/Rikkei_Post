@@ -4,20 +4,24 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
+import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.llm.LlmDto;
 import vn.rikkei.post.entity.LlmConfiguration;
 import vn.rikkei.post.exception.ResourceNotFoundException;
 import vn.rikkei.post.repository.LlmConfigurationRepository;
 import vn.rikkei.post.service.LlmClientService;
+import vn.rikkei.post.service.RedisService;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 @Service
 @RequiredArgsConstructor
@@ -25,6 +29,7 @@ import java.util.*;
 public class LlmClientServiceImpl implements LlmClientService {
 
     private final LlmConfigurationRepository configRepository;
+    private final RedisService redisService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RestTemplate restTemplate = new RestTemplate();
 
@@ -56,6 +61,7 @@ public class LlmClientServiceImpl implements LlmClientService {
                 .build();
 
         LlmConfiguration saved = configRepository.save(config);
+        redisService.evictLlmConfigCache();
         log.info("✅ Admin đã thêm cấu hình LLM mới: Provider={}, Model={}", saved.getProvider(), saved.getModelName());
         return mapToResponse(saved);
     }
@@ -86,6 +92,7 @@ public class LlmClientServiceImpl implements LlmClientService {
         if (request.getNotes() != null) config.setNotes(request.getNotes());
 
         LlmConfiguration saved = configRepository.save(config);
+        redisService.evictLlmConfigCache();
         log.info("✅ Admin đã cập nhật cấu hình LLM ID: {}", saved.getId());
         return mapToResponse(saved);
     }
@@ -96,6 +103,7 @@ public class LlmClientServiceImpl implements LlmClientService {
         LlmConfiguration config = configRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy cấu hình LLM ID: " + id));
         configRepository.delete(config);
+        redisService.evictLlmConfigCache();
         log.info("✅ Đã xóa cấu hình LLM ID: {}", id);
     }
 
@@ -108,6 +116,7 @@ public class LlmClientServiceImpl implements LlmClientService {
         config.setIsDefault(true);
         config.setIsActive(true);
         configRepository.save(config);
+        redisService.evictLlmConfigCache();
         log.info("✅ Đã đặt cấu hình LLM ID {} làm mặc định", id);
     }
 
@@ -154,6 +163,7 @@ public class LlmClientServiceImpl implements LlmClientService {
     }
 
     @Override
+    @Cacheable(value = RedisConfig.CACHE_LLM_CONFIG, key = "'active'")
     public LlmConfiguration getActiveConfiguration() {
         return configRepository.findFirstByIsActiveTrueAndIsDefaultTrueOrderByUpdatedAtDesc()
                 .or(configRepository::findFirstByIsActiveTrueOrderByUpdatedAtDesc)
@@ -169,8 +179,14 @@ public class LlmClientServiceImpl implements LlmClientService {
         }
 
         try {
-            config.setLastUsedAt(LocalDateTime.now());
-            configRepository.save(config);
+            CompletableFuture.runAsync(() -> {
+                try {
+                    config.setLastUsedAt(LocalDateTime.now());
+                    configRepository.save(config);
+                } catch (Exception ex) {
+                    // Ignore background async timestamp update failure
+                }
+            });
 
             return callLlmApi(
                     config.getProvider(),

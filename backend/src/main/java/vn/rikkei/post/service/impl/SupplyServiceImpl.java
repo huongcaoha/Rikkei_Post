@@ -2,11 +2,14 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.supply.SupplyDto;
 import vn.rikkei.post.entity.*;
 import vn.rikkei.post.repository.*;
+import vn.rikkei.post.service.RedisService;
 import vn.rikkei.post.service.SupplyService;
 
 import java.math.BigDecimal;
@@ -41,11 +44,13 @@ public class SupplyServiceImpl implements SupplyService {
     private final PostOfficeSupplyInventoryRepository postOfficeAssetRepository;
     private final PaymentVoucherRepository paymentVoucherRepository;
     private final vn.rikkei.post.service.WebSocketNotificationService webSocketNotificationService;
+    private final RedisService redisService;
 
     // ================= KHO VẬT TƯ =================
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_SUPPLIES_WAREHOUSES, key = "'all'")
     public List<SupplyWarehouse> getAllWarehouses() {
         return warehouseRepository.findAllByOrderByCreatedAtDesc();
     }
@@ -80,6 +85,7 @@ public class SupplyServiceImpl implements SupplyService {
                 .build();
 
         SupplyWarehouse saved = warehouseRepository.save(wh);
+        redisService.evictSupplyCache();
         log.info("Đã tạo mới kho vật tư: {} ({})", saved.getName(), saved.getCode());
         return saved;
     }
@@ -108,7 +114,9 @@ public class SupplyServiceImpl implements SupplyService {
         if (req.getStatus() != null && !req.getStatus().isBlank()) wh.setStatus(req.getStatus().trim().toUpperCase());
         if (req.getNotes() != null) wh.setNotes(req.getNotes());
 
-        return warehouseRepository.save(wh);
+        SupplyWarehouse saved = warehouseRepository.save(wh);
+        redisService.evictSupplyCache();
+        return saved;
     }
 
     @Override
@@ -121,12 +129,14 @@ public class SupplyServiceImpl implements SupplyService {
             throw new IllegalStateException("Kho vật tư [" + wh.getName() + "] hiện còn tồn kho " + totalStock + " vật tư, không thể xóa!");
         }
         warehouseRepository.delete(wh);
+        redisService.evictSupplyCache();
     }
 
     // ================= DANH MỤC VẬT TƯ =================
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_SUPPLIES_ITEMS, key = "#category != null ? #category : 'all'")
     public List<SupplyItem> getAllItems(String category) {
         if (category != null && !category.isBlank() && !"ALL".equalsIgnoreCase(category)) {
             return itemRepository.findByCategoryOrderByItemNameAsc(category.trim().toUpperCase());
@@ -160,7 +170,9 @@ public class SupplyServiceImpl implements SupplyService {
                 .isActive(req.getIsActive() != null ? req.getIsActive() : true)
                 .build();
 
-        return itemRepository.save(item);
+        SupplyItem saved = itemRepository.save(item);
+        redisService.evictSupplyCache();
+        return saved;
     }
 
     @Override
@@ -184,7 +196,9 @@ public class SupplyServiceImpl implements SupplyService {
         if (req.getMinStockAlert() != null) item.setMinStockAlert(req.getMinStockAlert());
         if (req.getIsActive() != null) item.setIsActive(req.getIsActive());
 
-        return itemRepository.save(item);
+        SupplyItem saved = itemRepository.save(item);
+        redisService.evictSupplyCache();
+        return saved;
     }
 
     // ================= TỒN KHO =================
@@ -340,6 +354,7 @@ public class SupplyServiceImpl implements SupplyService {
         ticket.setTotalQuantity(totalQty);
         ticket.setItems(ticketItems);
         SupplyTicket saved = ticketRepository.save(ticket);
+        redisService.evictSupplyCache();
         log.info("Đã tạo phiếu {} mã: {} tổng số lượng: {}", type, saved.getTicketCode(), totalQty);
 
         // Nếu là phiếu xuất cấp phát cho bưu cục, gửi thông báo đến quản lý bưu cục đích
@@ -427,6 +442,7 @@ public class SupplyServiceImpl implements SupplyService {
         }
 
         SupplyTicket saved = ticketRepository.save(ticket);
+        redisService.evictSupplyCache();
         log.info("Quản lý kho đã sửa phiếu xuất kho: {}", saved.getTicketCode());
         return mapToTicketResponse(saved);
     }
@@ -446,6 +462,7 @@ public class SupplyServiceImpl implements SupplyService {
         ticket.setNotes(ticket.getNotes() != null ? ticket.getNotes() + "\n" + cancelNote : cancelNote);
 
         SupplyTicket saved = ticketRepository.save(ticket);
+        redisService.evictSupplyCache();
         log.info("Quản lý kho đã hủy phiếu xuất kho: {}", saved.getTicketCode());
         return mapToTicketResponse(saved);
     }
@@ -526,6 +543,7 @@ public class SupplyServiceImpl implements SupplyService {
         }
 
         SupplyTicket saved = ticketRepository.save(ticket);
+        redisService.evictSupplyCache();
         log.info("Phiếu {} đã được xác nhận nhận đủ đồ bởi {}, tồn kho đã được trừ tương ứng", saved.getTicketCode(), receiverName);
 
         // Gửi thông báo đến người tạo phiếu xuất hoặc Quản lý kho vật tư
@@ -716,6 +734,7 @@ public class SupplyServiceImpl implements SupplyService {
         ticket.setItems(recallItems);
 
         EquipmentRecallTicket saved = recallRepository.save(ticket);
+        redisService.evictSupplyCache();
         log.info("Bưu cục {} đã tạo phiếu thu hồi đồ hỏng mã: {} - {} (Trạng thái: CHO_THU_HOI)", 
                 poName, saved.getTicketCode(), saved.getEquipmentName());
         return mapToRecallResponse(saved);
@@ -814,6 +833,7 @@ public class SupplyServiceImpl implements SupplyService {
         }
 
         EquipmentRecallTicket saved = recallRepository.save(ticket);
+        redisService.evictSupplyCache();
         log.info("Quản lý kho đã thu hồi thành công tài sản hỏng phiếu: {} (Trạng thái: DA_THU_HOI)", saved.getTicketCode());
         return mapToRecallResponse(saved);
     }
@@ -1004,6 +1024,7 @@ public class SupplyServiceImpl implements SupplyService {
         sale.setItems(saleItems);
 
         ScrapSale saved = scrapSaleRepository.save(sale);
+        redisService.evictSupplyCache();
         log.info("Quản lý kho đã tạo phiếu xuất bán phế liệu mã: {} tổng tiền dự kiến: {} đ (Trạng thái: CHO_DUYET)", 
                 saved.getSaleCode(), totalAmount);
 
@@ -1213,6 +1234,8 @@ public class SupplyServiceImpl implements SupplyService {
         sale.setReceiptVoucherCode(savedPv.getVoucherCode());
 
         ScrapSale saved = scrapSaleRepository.save(sale);
+        redisService.evictSupplyCache();
+        redisService.evictAccountantDashboardCache();
         log.info("Kế toán {} đã xác nhận nhận đủ {} đ từ phiếu bán phế liệu {}. Đã tự động tạo Phiếu Thu mã: {}", 
                 accountantName, saved.getTotalAmount(), saved.getSaleCode(), savedPv.getVoucherCode());
 
@@ -1300,6 +1323,7 @@ public class SupplyServiceImpl implements SupplyService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_SUPPLIES_STATS, key = "'overview'")
     public SupplyDto.DashboardStats getDashboardStats() {
         long totalWarehouses = warehouseRepository.count();
         long totalItems = itemRepository.count();

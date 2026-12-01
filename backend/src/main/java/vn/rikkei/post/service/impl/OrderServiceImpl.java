@@ -2,7 +2,9 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -60,6 +62,10 @@ public class OrderServiceImpl implements OrderService {
     private final RedisService redisService;
     private final Random random = new Random();
     private final Map<Long, String> warehouseNameCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Lazy
+    @Autowired
+    private OrderService self;
 
     private String getWarehouseName(Long warehouseId) {
         if (warehouseId == null) return null;
@@ -642,8 +648,8 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional(readOnly = true)
     public Map<String, Object> getPublicTrackingData(String trackingCode) {
-        OrderResponse order = getOrderByTrackingCode(trackingCode);
-        List<OrderTrackingLog> timeline = getOrderTimeline(trackingCode);
+        OrderResponse order = (self != null ? self.getOrderByTrackingCode(trackingCode) : getOrderByTrackingCode(trackingCode));
+        List<OrderTrackingLog> timeline = (self != null ? self.getOrderTimeline(trackingCode) : getOrderTimeline(trackingCode));
 
         // Bảo mật thông tin cá nhân & mã OTP khi tra cứu công khai
         if (order != null) {

@@ -9,11 +9,15 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.tika.Tika;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.metadata.TikaCoreProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.rag.RagDto;
 import vn.rikkei.post.entity.KnowledgeChunk;
 import vn.rikkei.post.entity.KnowledgeDocument;
@@ -22,6 +26,7 @@ import vn.rikkei.post.repository.KnowledgeChunkRepository;
 import vn.rikkei.post.repository.KnowledgeDocumentRepository;
 import vn.rikkei.post.service.KnowledgeBaseService;
 import vn.rikkei.post.service.LlmClientService;
+import vn.rikkei.post.service.RedisService;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -35,10 +40,21 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final KnowledgeDocumentRepository documentRepository;
     private final KnowledgeChunkRepository chunkRepository;
     private final LlmClientService llmClientService;
+    private final RedisService redisService;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Lazy
+    @Autowired
+    private KnowledgeBaseServiceImpl self;
+
+    @Cacheable(value = RedisConfig.CACHE_RAG_CHUNKS, key = "'all'")
+    public List<KnowledgeChunk> getAllChunksCached() {
+        return chunkRepository.findAllChunks();
+    }
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = RedisConfig.CACHE_RAG_DOCUMENTS, key = "'all'")
     public List<RagDto.DocumentResponse> getAllDocuments() {
         return documentRepository.findAllByOrderByCreatedAtDesc().stream()
                 .map(this::mapDocToResponse)
@@ -141,6 +157,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         savedDoc.setChunkCount(chunksToSave.size());
         savedDoc.setStatus("INDEXED");
         documentRepository.save(savedDoc);
+        redisService.evictRagCache();
 
         log.info("✅ Hoàn tất index tài liệu '{}' ({}): Đã tạo {} vector chunks.", savedDoc.getTitle(), derivedType, chunksToSave.size());
         return mapDocToResponse(savedDoc);
@@ -154,6 +171,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
         chunkRepository.deleteByDocumentId(documentId);
         documentRepository.delete(doc);
+        redisService.evictRagCache();
         log.info("✅ Đã xóa toàn bộ tài liệu RAG ID: {} và tất cả các vector chunks liên quan.", documentId);
     }
 
@@ -182,6 +200,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             }
             documentRepository.save(d);
         });
+        redisService.evictRagCache();
         log.info("✅ Đã xóa đoạn trích Vector ID: {} (Document ID: {})", chunkId, docId);
     }
 
@@ -194,6 +213,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             d.setStatus("CHUNKS_PURGED");
             documentRepository.save(d);
         });
+        redisService.evictRagCache();
         log.info("✅ Đã xóa toàn bộ các đoạn trích Vector của Document ID: {}", documentId);
     }
 
@@ -218,6 +238,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 documentRepository.save(d);
             });
         }
+        redisService.evictRagCache();
         log.info("✅ Đã xóa hàng loạt {} đoạn trích Vector.", chunks.size());
     }
 
@@ -227,7 +248,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (query == null || query.isBlank()) return Collections.emptyList();
 
         float[] queryEmbedding = llmClientService.generateEmbedding(query);
-        List<KnowledgeChunk> allChunks = chunkRepository.findAllChunks();
+        List<KnowledgeChunk> allChunks = (self != null ? self.getAllChunksCached() : chunkRepository.findAllChunks());
 
         List<ScoredChunk> scoredList = new ArrayList<>();
         for (KnowledgeChunk c : allChunks) {
@@ -369,6 +390,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         );
 
         log.info("✅ Đã khởi tạo thành công 3 tài liệu RAG đa định dạng (DOCX, PDF, XLSX) vào cơ sở dữ liệu Vector!");
+        redisService.evictRagCache();
     }
 
     private void indexTextAsDocument(String fileName, String title, String documentType, String content) {

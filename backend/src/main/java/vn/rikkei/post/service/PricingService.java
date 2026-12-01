@@ -12,6 +12,7 @@ import java.util.List;
 public interface PricingService {
     PriceEstimateResponse calculatePrice(CalculatePriceRequest request);
     String determineZone(Integer senderProvinceId, Integer receiverProvinceId);
+    PricingMatrix getPricingMatrix(String serviceType, String zoneType);
     List<PricingMatrix> getAllActivePricing();
     List<PricingMatrix> getAllPricingMatrices();
 

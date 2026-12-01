@@ -183,7 +183,40 @@ public class RedisService {
      */
     public void evictOrderCache(String trackingCode) {
         if (trackingCode == null || trackingCode.isBlank()) return;
-        evictCache("order:tracking", trackingCode);
-        evictCache("order:timeline", trackingCode);
+        evictCache(vn.rikkei.post.config.RedisConfig.CACHE_ORDER_TRACKING, trackingCode);
+        evictCache(vn.rikkei.post.config.RedisConfig.CACHE_ORDER_TIMELINE, trackingCode);
+    }
+
+    public void evictPostsCache() {
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_POSTS_PUBLIC);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_POSTS_FEATURED);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_POSTS_POLICY);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_POSTS_LATEST);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_POSTS_DETAIL);
+    }
+
+    public void evictPricingCache() {
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_PRICING_MATRIX);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_PRICING_POLICIES);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_PRICING_CALCULATE);
+    }
+
+    public void evictRagCache() {
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_RAG_DOCUMENTS);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_RAG_CHUNKS);
+    }
+
+    public void evictLlmConfigCache() {
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_LLM_CONFIG);
+    }
+
+    public void evictSupplyCache() {
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_SUPPLIES_WAREHOUSES);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_SUPPLIES_ITEMS);
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_SUPPLIES_STATS);
+    }
+
+    public void evictAccountantDashboardCache() {
+        clearCache(vn.rikkei.post.config.RedisConfig.CACHE_PAYROLL_ACCOUNTANT_DASHBOARD);
     }
 }

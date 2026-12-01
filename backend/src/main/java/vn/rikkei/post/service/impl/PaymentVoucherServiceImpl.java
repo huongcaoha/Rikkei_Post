@@ -37,6 +37,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private final vn.rikkei.post.repository.MerchantWalletRepository walletRepository;
     private final vn.rikkei.post.repository.WalletTransactionRepository walletTransactionRepository;
     private final vn.rikkei.post.service.WebSocketNotificationService webSocketNotificationService;
+    private final vn.rikkei.post.service.RedisService redisService;
     private final Random random = new Random();
 
     @Override
@@ -82,6 +83,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .build();
 
         PaymentVoucher saved = voucherRepository.save(voucher);
+        redisService.evictAccountantDashboardCache();
         log.info("Người dùng {} đã tạo phiếu {} [{}] số tiền: {}, chờ Kế toán duyệt.",
                 user.getFullName(), type, code, request.getAmount());
 
@@ -187,6 +189,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         }
 
         PaymentVoucher saved = voucherRepository.save(voucher);
+        redisService.evictAccountantDashboardCache();
         log.info("Kế toán {} đã duyệt & giải ngân phiếu {} [{}] số tiền: {}",
                 currentUser.getFullName(), saved.getVoucherType(), saved.getVoucherCode(), saved.getAmount());
 
@@ -267,6 +270,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         voucher.setRejectionReason(request.getRejectionReason().trim());
 
         PaymentVoucher saved = voucherRepository.save(voucher);
+        redisService.evictAccountantDashboardCache();
         log.info("Kế toán {} đã từ chối phiếu {} [{}] do: {}",
                 currentUser.getFullName(), saved.getVoucherType(), saved.getVoucherCode(), request.getRejectionReason());
 

@@ -11,6 +11,7 @@ import vn.rikkei.post.repository.AiAutoBlogLogRepository;
 import vn.rikkei.post.repository.PostRepository;
 import vn.rikkei.post.service.AiAutoBloggingService;
 import vn.rikkei.post.service.LlmClientService;
+import vn.rikkei.post.service.RedisService;
 
 import java.text.Normalizer;
 import java.time.LocalDate;
@@ -26,6 +27,7 @@ public class AiAutoBloggingServiceImpl implements AiAutoBloggingService {
     private final PostRepository postRepository;
     private final AiAutoBlogLogRepository logRepository;
     private final LlmClientService llmClientService;
+    private final RedisService redisService;
 
     private static final Pattern NONLATIN = Pattern.compile("[^\\w-]");
     private static final Pattern WHITESPACE = Pattern.compile("[\\s]");
@@ -109,6 +111,7 @@ public class AiAutoBloggingServiceImpl implements AiAutoBloggingService {
                 .build();
 
         AiAutoBlogLog savedLog = logRepository.save(blogLog);
+        redisService.evictPostsCache();
         log.info("🎉 [AI Auto-Blogging] Đã tự động xuất bản bài viết lên Trang Chủ: ID={}, Tiêu đề='{}'", savedPost.getId(), savedPost.getTitle());
         return savedLog;
     }
