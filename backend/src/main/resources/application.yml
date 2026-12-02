@@ -83,11 +83,11 @@ app:
 # Cloudflare R2 / S3 Configuration for POD Image Storage (Zero Egress Fees)
 cloudflare:
   r2:
-    account-id: ${R2_ACCOUNT_ID:your_cloudflare_account_id}
-    access-key-id: ${R2_ACCESS_KEY_ID:your_r2_access_key}
-    secret-access-key: ${R2_SECRET_ACCESS_KEY:your_r2_secret_key}
-    bucket-name: ${R2_BUCKET_NAME:rikkei-post-pod}
-    public-url-prefix: ${R2_PUBLIC_URL_PREFIX:https://pub-your-id.r2.dev}
+    account-id: ${R2_ACCOUNT_ID:79d9f5cfacc618a753464d2b14ca3cca}
+    access-key-id: ${R2_ACCESS_KEY_ID:bb7f672ae021e0d28e6ff9c8b1dff823}
+    secret-access-key: ${R2_SECRET_ACCESS_KEY:0a517d15b56aad157b975f6abad6a320184069affcccc87186777cb9dcf5a733}
+    bucket-name: ${R2_BUCKET_NAME:rikkei-post}
+    public-url-prefix: ${R2_PUBLIC_URL_PREFIX:https://79d9f5cfacc618a753464d2b14ca3cca.r2.cloudflarestorage.com}
 
 # OAuth2 Third-Party Providers Configuration (Google, Facebook, GitHub)
 oauth2:

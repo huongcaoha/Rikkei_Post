@@ -37,6 +37,7 @@ import {
   FileText,
   Newspaper,
   Globe,
+  Database,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from './ContinuousScannerModal';
@@ -433,6 +434,12 @@ export const AppLayout: React.FC = () => {
         },
       ],
     });
+
+    menuItems.push({
+      key: '/admin/backups',
+      icon: <Database size={18} />,
+      label: 'Sao lưu CSDL (Cloudflare R2)',
+    });
   }
 
   // 7. Hồ sơ cá nhân & Đổi mật khẩu (Mục đơn ở cuối)
@@ -476,6 +483,7 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/admin/network-map')) return '/admin/network-map';
     if (path.startsWith('/admin/pricing')) return '/admin/pricing';
     if (path.startsWith('/admin/posts')) return '/admin/posts';
+    if (path.startsWith('/admin/backups')) return '/admin/backups';
     if (path.startsWith('/admin/llm-configs')) return '/admin/llm-configs';
     if (path.startsWith('/admin/knowledge-base')) return '/admin/knowledge-base';
     if (path.startsWith('/admin/ai-marketing')) return '/admin/ai-marketing';
@@ -491,6 +499,7 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/wms/trucks') || path.startsWith('/driver') || path.startsWith('/tms')) return 'sub-tms';
     if (path.startsWith('/accountant') || path.startsWith('/vouchers') || path.startsWith('/payroll') || path.startsWith('/billing')) return 'sub-finance';
     if (path.startsWith('/admin/llm-configs') || path.startsWith('/admin/knowledge-base') || path.startsWith('/admin/ai-marketing')) return 'sub-ai';
+    if (path.startsWith('/admin/backups')) return null;
     if (path.startsWith('/admin') || path.startsWith('/ecommerce')) return 'sub-admin';
     return null;
   };

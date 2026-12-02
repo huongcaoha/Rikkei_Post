@@ -38,28 +38,30 @@ public class AdminAiMarketingController {
         return ResponseEntity.ok(ApiResponse.ok("Kích hoạt AI tạo bài viết tự động thành công", logEntry));
     }
 
-    // --- AI SOCIAL OUTREACH (Quét & Bình luận tìm khách hàng) ---
+    // --- AI SOCIAL DISCOVERY (Quét bài đăng thực tế trong ngày trên đa nền tảng) ---
     @GetMapping("/social-leads")
     public ResponseEntity<ApiResponse<List<AiSocialLead>>> getSocialLeads() {
-        return ResponseEntity.ok(ApiResponse.ok("Lấy danh sách tương tác mạng xã hội thành công", aiSocialOutreachService.getAllLeads()));
+        return ResponseEntity.ok(ApiResponse.ok("Lấy danh sách bài đăng tìm kiếm hôm nay thành công", aiSocialOutreachService.getAllLeads()));
     }
 
     @PostMapping("/social-leads/scan")
-    public ResponseEntity<ApiResponse<List<AiSocialLead>>> scanSocialLeads() {
-        List<AiSocialLead> newLeads = aiSocialOutreachService.scanAndEngageSocialLeads();
-        return ResponseEntity.ok(ApiResponse.ok("AI đã quét và bình luận tư vấn khách hàng mới", newLeads));
+    public ResponseEntity<ApiResponse<List<AiSocialLead>>> scanSocialLeads(
+            @RequestBody(required = false) ScanLeadRequest request
+    ) {
+        String topic = request != null ? request.getTopic() : null;
+        List<AiSocialLead> newLeads = aiSocialOutreachService.scanAndEngageSocialLeads(topic);
+        return ResponseEntity.ok(ApiResponse.ok("Đã quét dữ liệu thực tế trong ngày: tìm thấy " + newLeads.size() + " bài đăng mới", newLeads));
     }
 
-    @PostMapping("/social-leads/simulate")
-    public ResponseEntity<ApiResponse<AiSocialLead>> simulateLead(
-            @RequestBody SimulateLeadRequest request
-    ) {
-        AiSocialLead lead = aiSocialOutreachService.manualSimulateLeadEngage(
-                request.getPlatform(),
-                request.getAuthor(),
-                request.getInquiryText()
-        );
-        return ResponseEntity.ok(ApiResponse.ok("Mô phỏng tương tác khách hàng tiềm năng thành công", lead));
+    @PatchMapping("/social-leads/{id}/mark-replied")
+    public ResponseEntity<ApiResponse<AiSocialLead>> markSocialLeadAsReplied(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok("Đã cập nhật trạng thái đã bình luận", aiSocialOutreachService.markAsReplied(id)));
+    }
+
+    @DeleteMapping("/social-leads/{id}")
+    public ResponseEntity<ApiResponse<Void>> deleteSocialLead(@PathVariable Long id) {
+        aiSocialOutreachService.deleteLead(id);
+        return ResponseEntity.ok(ApiResponse.ok("Đã xóa bài đăng khỏi danh sách theo dõi", null));
     }
 
     @Getter
@@ -74,9 +76,7 @@ public class AdminAiMarketingController {
     @Setter
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class SimulateLeadRequest {
-        private String platform;
-        private String author;
-        private String inquiryText;
+    public static class ScanLeadRequest {
+        private String topic;
     }
 }

@@ -15,6 +15,7 @@ import {
   Row,
   Col,
   Alert,
+  Popconfirm,
   Tooltip,
 } from 'antd';
 import {
@@ -24,15 +25,12 @@ import {
   RefreshCw,
   ExternalLink,
   Eye,
-  Send,
-  MessageSquare,
-  TrendingUp,
-  Globe,
-  Bot,
   Zap,
-  CheckCircle2,
   Clock,
-  PlusCircle,
+  Copy,
+  Check,
+  Trash2,
+  Search,
 } from 'lucide-react';
 import {
   adminAiApi,
@@ -50,12 +48,10 @@ export const AdminAiMarketingPage: React.FC = () => {
   const [triggeringBlog, setTriggeringBlog] = useState<boolean>(false);
   const [blogForm] = Form.useForm();
 
-  // Social Outreach state
+  // Social Discovery state (dữ liệu thực tế trong ngày, không mô phỏng)
   const [socialLeads, setSocialLeads] = useState<SocialLeadItem[]>([]);
   const [scanningSocial, setScanningSocial] = useState<boolean>(false);
-  const [isSimulateModalOpen, setIsSimulateModalOpen] = useState<boolean>(false);
-  const [simulating, setSimulating] = useState<boolean>(false);
-  const [simulateForm] = Form.useForm();
+  const [searchTopic, setSearchTopic] = useState<string>('tìm đơn vị giao hàng uy tín');
 
   const fetchData = async () => {
     setLoading(true);
@@ -93,44 +89,70 @@ export const AdminAiMarketingPage: React.FC = () => {
     }
   };
 
-  // --- Handlers Social Outreach ---
+  // --- Handlers Real Today Social Discovery ---
   const handleScanSocialLeads = async () => {
     setScanningSocial(true);
     try {
-      const res = await adminAiApi.scanSocialLeads();
-      message.success(`AI đã phát hiện và tự động đăng bình luận tư vấn cho ${res.length} khách hàng tiềm năng!`);
+      const res: SocialLeadItem[] = await adminAiApi.scanSocialLeads(searchTopic.trim() || undefined);
+      if (res && res.length > 0) {
+        const withAi = res.filter((r) => Boolean(r.aiComment)).length;
+        message.success(
+          withAi > 0
+            ? `Đã quét thực tế hôm nay: tìm thấy ${res.length} bài đăng mới (${withAi} bài đã có bình luận AI gợi ý).`
+            : `Đã quét thực tế hôm nay: tìm thấy ${res.length} bài đăng mới (chưa tạo bình luận AI do hết quota hoặc chưa có LLM Key hoạt động).`
+        );
+      } else {
+        message.info('Đã quét các nguồn thực tế hôm nay nhưng chưa có bài đăng mới nào khác các bài đã lưu.');
+      }
       fetchData();
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Lỗi khi quét mạng xã hội');
+      message.error(err.response?.data?.message || 'Lỗi khi quét bài đăng thực tế hôm nay');
     } finally {
       setScanningSocial(false);
     }
   };
 
-  const handleSimulateLead = async () => {
+  const handleMarkReplied = async (id: number) => {
     try {
-      const values = await simulateForm.validateFields();
-      setSimulating(true);
-      const res = await adminAiApi.simulateSocialLead(values);
-      message.success(`AI đã tương tác và phản hồi bình luận cho ${res.authorName}!`);
-      setIsSimulateModalOpen(false);
+      await adminAiApi.markSocialLeadAsReplied(id);
+      message.success('Đã đánh dấu đã bình luận cho bài đăng này');
       fetchData();
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Lỗi khi tương tác thử nghiệm');
-    } finally {
-      setSimulating(false);
+      message.error(err.response?.data?.message || 'Cập nhật trạng thái thất bại');
+    }
+  };
+
+  const handleDeleteLead = async (id: number) => {
+    try {
+      await adminAiApi.deleteSocialLead(id);
+      message.success('Đã xóa bài đăng khỏi danh sách');
+      fetchData();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Xóa bài đăng thất bại');
+    }
+  };
+
+  const handleCopyComment = async (text?: string | null) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      message.success('Đã sao chép bình luận AI vào clipboard!');
+    } catch {
+      message.warning('Trình duyệt không cho phép sao chép tự động');
     }
   };
 
   const platformBadge = (platform: string) => {
     const map: Record<string, { label: string; color: string }> = {
-      FACEBOOK: { label: 'Facebook Group', color: 'blue' },
-      GOOGLE: { label: 'Google Search / Maps', color: 'red' },
-      TIKTOK: { label: 'TikTok Shop / Video', color: 'purple' },
-      INSTAGRAM: { label: 'Instagram Direct', color: 'magenta' },
+      FACEBOOK: { label: 'Facebook', color: 'blue' },
+      TIKTOK: { label: 'TikTok', color: 'purple' },
+      THREADS: { label: 'Threads', color: 'geekblue' },
+      INSTAGRAM: { label: 'Instagram', color: 'magenta' },
+      GOOGLE: { label: 'Google / Tin tức', color: 'red' },
+      WEB: { label: 'Diễn đàn / Web', color: 'cyan' },
     };
-    const p = map[platform] || { label: platform, color: 'default' };
-    return <Tag color={p.color}>{p.label}</Tag>;
+    const p = map[(platform || '').toUpperCase()] || { label: platform || 'WEB', color: 'default' };
+    return <Tag color={p.color} className="font-semibold">{p.label}</Tag>;
   };
 
   const blogColumns = [
@@ -159,17 +181,10 @@ export const AdminAiMarketingPage: React.FC = () => {
           <Tag color="cyan" className="font-medium text-xs">
             {record.occasion}
           </Tag>
-          <span className="text-[11px] text-gray-400 font-mono">{record.category}</span>
+          <span className="text-[11px] text-gray-400">
+            {record.generationType === 'SCHEDULED' ? 'Cron tự động 06:00 AM' : 'Admin kích hoạt'}
+          </span>
         </Space>
-      ),
-    },
-    {
-      title: 'Hình Thức Tạo',
-      key: 'type',
-      render: (_: any, record: AutoBlogLogItem) => (
-        <Tag color={record.generationType === 'SCHEDULED' ? 'geekblue' : 'gold'}>
-          {record.generationType === 'SCHEDULED' ? '⏰ Chạy Định Kỳ (06:00)' : '⚡ Kích Hoạt Nhanh'}
-        </Tag>
       ),
     },
     {
@@ -177,22 +192,23 @@ export const AdminAiMarketingPage: React.FC = () => {
       dataIndex: 'viewCount',
       key: 'viewCount',
       render: (v: number) => (
-        <span className="inline-flex items-center gap-1 text-xs text-gray-600 font-medium">
+        <span className="text-xs font-semibold text-gray-700 flex items-center gap-1">
           <Eye className="w-3.5 h-3.5 text-gray-400" /> {v || 0}
         </span>
       ),
     },
     {
-      title: 'Thời Gian Đăng',
+      title: 'Thời Gian Tạo',
+      dataIndex: 'createdAt',
       key: 'createdAt',
-      render: (_: any, record: AutoBlogLogItem) => (
-        <span className="text-xs text-gray-500">
-          {record.createdAt ? new Date(record.createdAt).toLocaleString('vi-VN') : '—'}
+      render: (val: string) => (
+        <span className="text-xs text-gray-500 font-mono">
+          {val ? new Date(val).toLocaleString('vi-VN') : '—'}
         </span>
       ),
     },
     {
-      title: 'Trang Home',
+      title: 'Xem Trên Web',
       key: 'action',
       render: (_: any, record: AutoBlogLogItem) => (
         <a
@@ -211,55 +227,143 @@ export const AdminAiMarketingPage: React.FC = () => {
     {
       title: 'Nền Tảng',
       key: 'platform',
+      width: 135,
       render: (_: any, record: SocialLeadItem) => platformBadge(record.platform),
     },
     {
-      title: 'Khách Hàng & Thảo Luận Trên Mạng Xã Hội',
+      title: 'Thông Tin Bài Đăng',
       key: 'inquiry',
+      width: 310,
       render: (_: any, record: SocialLeadItem) => (
         <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
-            <span className="text-blue-700">@{record.authorName}</span>
-            {record.sourceContext && (
-              <span className="text-gray-400 font-normal">trong nhóm {record.sourceContext}</span>
-            )}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-gray-800">
+            <span className="text-blue-700">{record.sourceContext || record.authorName || record.platform}</span>
           </div>
-          <p className="text-xs text-gray-600 italic bg-gray-50 p-2 rounded-lg border border-gray-100">
-            "{record.inquiryContent}"
+          {record.postTitle && (
+            <div className="text-xs font-semibold text-gray-900 line-clamp-2">{record.postTitle}</div>
+          )}
+          <p className="text-xs text-gray-600 bg-gray-50 p-2 rounded-lg border border-gray-100 line-clamp-3">
+            {record.inquiryContent}
           </p>
         </div>
       ),
     },
     {
-      title: 'Bình Luận Tư Vấn Của Rikkei Post',
+      title: 'Link Bài Đăng',
+      key: 'postUrl',
+      width: 170,
+      render: (_: any, record: SocialLeadItem) =>
+        record.postUrl ? (
+          <a
+            href={record.postUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 underline break-all"
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            Mở bài gốc
+          </a>
+        ) : (
+          <span className="text-xs text-gray-400">Không có link</span>
+        ),
+    },
+    {
+      title: 'Bình Luận Tự Động Của AI (Nếu Có)',
       key: 'comment',
-      render: (_: any, record: SocialLeadItem) => (
-        <div className="bg-red-50/50 border border-red-100 p-2.5 rounded-lg text-xs text-gray-800 leading-relaxed max-w-xl whitespace-pre-line font-normal">
-          {record.aiComment || record.aiGeneratedComment}
-        </div>
-      ),
+      width: 320,
+      render: (_: any, record: SocialLeadItem) =>
+        record.aiComment ? (
+          <div className="space-y-1.5">
+            <div className="bg-red-50/50 border border-red-100 p-2.5 rounded-lg text-xs text-gray-800 leading-relaxed whitespace-pre-line font-normal line-clamp-4">
+              {record.aiComment}
+            </div>
+            <Button
+              size="small"
+              icon={<Copy className="w-3 h-3" />}
+              onClick={() => handleCopyComment(record.aiComment)}
+              className="text-[11px]"
+            >
+              Sao chép bình luận AI
+            </Button>
+          </div>
+        ) : (
+          <span className="text-xs italic text-gray-400">
+            Chưa tạo bình luận AI (cần LLM API Key còn quota)
+          </span>
+        ),
     },
     {
       title: 'Trạng Thái',
       key: 'status',
-      render: (_: any, record: SocialLeadItem) => (
-        <Badge
-          status={record.status === 'REPLIED' || record.status === 'COMMENTED' ? 'success' : 'processing'}
-          text={
-            <span className="text-xs font-medium text-emerald-700">
-              {record.status === 'REPLIED' || record.status === 'COMMENTED' ? 'Đã bình luận' : record.status}
-            </span>
-          }
-        />
-      ),
+      width: 155,
+      render: (_: any, record: SocialLeadItem) => {
+        if (record.status === 'REPLIED') {
+          return (
+            <Badge
+              status="success"
+              text={<span className="text-xs font-semibold text-emerald-700">Đã bình luận</span>}
+            />
+          );
+        }
+        if (record.status === 'AI_DRAFTED') {
+          return (
+            <Badge
+              status="processing"
+              text={<span className="text-xs font-semibold text-blue-700">AI đã soạn bình luận</span>}
+            />
+          );
+        }
+        return (
+          <Badge
+            status="warning"
+            text={<span className="text-xs font-semibold text-amber-700">Mới phát hiện hôm nay</span>}
+          />
+        );
+      },
     },
     {
       title: 'Thời Gian',
       key: 'time',
+      width: 150,
+      render: (_: any, record: SocialLeadItem) => {
+        const dt = record.publishedAt || record.createdAt;
+        return (
+          <span className="text-xs text-gray-600 font-mono">
+            {dt ? new Date(dt).toLocaleString('vi-VN') : '—'}
+          </span>
+        );
+      },
+    },
+    {
+      title: 'Thao Tác',
+      key: 'actions',
+      fixed: 'right' as const,
+      width: 145,
       render: (_: any, record: SocialLeadItem) => (
-        <span className="text-xs text-gray-400 font-mono">
-          {record.createdAt ? new Date(record.createdAt).toLocaleTimeString('vi-VN') : '—'}
-        </span>
+        <Space size={4} wrap={false}>
+          {record.status !== 'REPLIED' && (
+            <Tooltip title="Đánh dấu đã bình luận">
+              <Button
+                size="small"
+                type="primary"
+                ghost
+                icon={<Check className="w-3.5 h-3.5" />}
+                onClick={() => handleMarkReplied(record.id)}
+              >
+                Đã TL
+              </Button>
+            </Tooltip>
+          )}
+          <Popconfirm
+            title="Xóa bài đăng này?"
+            onConfirm={() => handleDeleteLead(record.id)}
+            okText="Xóa"
+            cancelText="Hủy"
+            okButtonProps={{ danger: true }}
+          >
+            <Button size="small" danger icon={<Trash2 className="w-3.5 h-3.5" />} />
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -276,7 +380,7 @@ export const AdminAiMarketingPage: React.FC = () => {
             <div>
               <h1 className="text-xl font-bold text-gray-900">AI Marketing & Tự Động Hóa Tiếp Thị</h1>
               <p className="text-xs text-gray-500">
-                Tự động viết bài ngày lễ & tin tức chính phủ lên Trang chủ; Quét và bình luận tìm khách hàng trên Mạng xã hội
+                Tự động viết bài ngày lễ & tin tức chính phủ lên Trang chủ; Quét bài đăng thực tế trong ngày tìm đơn vị giao hàng uy tín
               </p>
             </div>
           </div>
@@ -291,7 +395,7 @@ export const AdminAiMarketingPage: React.FC = () => {
       {/* KPI Cards */}
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={8}>
-          <Card className="shadow-sm border-gray-100" bodyStyle={{ padding: '16px 20px' }}>
+          <Card className="shadow-sm border-gray-100" styles={{ body: { padding: '16px 20px' } }}>
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-gray-500 font-medium">Bài Viết AI Đã Xuất Bản</p>
@@ -306,12 +410,12 @@ export const AdminAiMarketingPage: React.FC = () => {
         </Col>
 
         <Col xs={24} sm={8}>
-          <Card className="shadow-sm border-gray-100" bodyStyle={{ padding: '16px 20px' }}>
+          <Card className="shadow-sm border-gray-100" styles={{ body: { padding: '16px 20px' } }}>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-gray-500 font-medium">Khách Hàng Mạng Xã Hội Tiếp Cận</p>
-                <h3 className="text-xl font-bold text-blue-700 mt-1">{socialLeads.length} leads</h3>
-                <span className="text-xs text-blue-500 font-medium">Facebook, TikTok, Google, IG</span>
+                <p className="text-xs text-gray-500 font-medium">Bài Đăng Facebook Đã Quét</p>
+                <h3 className="text-xl font-bold text-blue-700 mt-1">{socialLeads.length} bài</h3>
+                <span className="text-xs text-blue-500 font-medium">Chỉ lọc bài nguồn Facebook trong ngày</span>
               </div>
               <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
                 <Share2 className="w-5 h-5" />
@@ -321,12 +425,12 @@ export const AdminAiMarketingPage: React.FC = () => {
         </Col>
 
         <Col xs={24} sm={8}>
-          <Card className="shadow-sm border-gray-100" bodyStyle={{ padding: '16px 20px' }}>
+          <Card className="shadow-sm border-gray-100" styles={{ body: { padding: '16px 20px' } }}>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-gray-500 font-medium">Lịch Trình Tự Động Hóa</p>
-                <h3 className="text-xl font-bold text-purple-700 mt-1">@Scheduled 06:00</h3>
-                <span className="text-xs text-purple-600">Kiểm tra sự kiện lễ & tin tức hàng ngày</span>
+                <p className="text-xs text-gray-500 font-medium">Lịch Trình Quét Tự Động</p>
+                <h3 className="text-xl font-bold text-purple-700 mt-1">@Scheduled 4h/lần</h3>
+                <span className="text-xs text-purple-600">Quét bài đăng thực tế trong ngày hiện tại</span>
               </div>
               <div className="w-10 h-10 rounded-full bg-purple-50 flex items-center justify-center text-purple-600">
                 <Clock className="w-5 h-5" />
@@ -337,7 +441,7 @@ export const AdminAiMarketingPage: React.FC = () => {
       </Row>
 
       {/* Tabs Chức Năng */}
-      <Card className="shadow-sm border-gray-100 rounded-xl" bodyStyle={{ padding: '16px' }}>
+      <Card className="shadow-sm border-gray-100 rounded-xl" styles={{ body: { padding: '16px' } }}>
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
@@ -354,7 +458,7 @@ export const AdminAiMarketingPage: React.FC = () => {
                 <div className="space-y-4 pt-2">
                   <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <p className="text-xs text-gray-500">
-                      AI tự động phân tích các ngày kỷ niệm lớn của đất nước (Quốc khánh 2/9, Tết, Trung thu, 20/10) hoặc các chính sách mở rộng logistics chính phủ để tạo bài viết thu hút tương tác.
+                      AI tự động phân tích các ngày kỷ niệm lớn của đất nước hoặc các chính sách mở rộng logistics để tạo bài viết thu hút tương tác.
                     </p>
                     <Button
                       type="primary"
@@ -390,30 +494,32 @@ export const AdminAiMarketingPage: React.FC = () => {
               ),
               children: (
                 <div className="space-y-4 pt-2">
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                    <p className="text-xs text-gray-500">
-                      Tự động quét các hội nhóm bán hàng online, diễn đàn hỏi đáp (FB, Google Maps, TikTok, IG). Khi phát hiện người hỏi tìm bên giao hàng uy tín, AI tự động để lại bình luận giải pháp, cam kết đền bù 100% và hotline.
-                    </p>
-                    <Space>
-                      <Button
-                        icon={<PlusCircle className="w-4 h-4" />}
-                        onClick={() => {
-                          simulateForm.resetFields();
-                          setIsSimulateModalOpen(true);
-                        }}
-                      >
-                        Mô Phỏng Thảo Luận Mới
-                      </Button>
-                      <Button
-                        type="primary"
-                        icon={<Zap className="w-4 h-4 text-amber-300" />}
-                        className="bg-blue-600 hover:bg-blue-700 font-medium"
-                        loading={scanningSocial}
-                        onClick={handleScanSocialLeads}
-                      >
-                        Quét & Đăng Bình Luận Ngay
-                      </Button>
-                    </Space>
+                  <Alert
+                    type="info"
+                    showIcon
+                    className="text-xs"
+                    message="Quét bài đăng thực tế trên Facebook trong ngày hôm nay (không mô phỏng)"
+                    description="Hệ thống chỉ tìm các bài đăng công khai từ nguồn Facebook (site:facebook.com) phát sinh trong ngày hôm nay về chủ đề tìm đơn vị giao hàng/vận chuyển uy tín, kèm đường link bài gốc và tự động soạn bình luận AI nếu LLM API Key đang khả dụng."
+                  />
+
+                  <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+                    <Input
+                      prefix={<Search className="w-4 h-4 text-gray-400" />}
+                      value={searchTopic}
+                      onChange={(e) => setSearchTopic(e.target.value)}
+                      onPressEnter={handleScanSocialLeads}
+                      placeholder="Nhập chủ đề quét hôm nay (VD: tìm đơn vị giao hàng uy tín)..."
+                      className="sm:max-w-md"
+                    />
+                    <Button
+                      type="primary"
+                      icon={<Zap className="w-4 h-4 text-amber-300" />}
+                      className="bg-blue-600 hover:bg-blue-700 font-medium shrink-0"
+                      loading={scanningSocial}
+                      onClick={handleScanSocialLeads}
+                    >
+                      Quét Bài Đăng Thực Tế Hôm Nay
+                    </Button>
                   </div>
 
                   <Table
@@ -421,8 +527,9 @@ export const AdminAiMarketingPage: React.FC = () => {
                     columns={socialColumns}
                     rowKey="id"
                     loading={loading}
-                    pagination={{ pageSize: 5 }}
-                    locale={{ emptyText: 'Chưa có thảo luận nào. Bấm Quét hoặc Mô Phỏng để xem AI tương tác.' }}
+                    scroll={{ x: 1380 }}
+                    pagination={{ pageSize: 8 }}
+                    locale={{ emptyText: 'Chưa có bài đăng nào được quét. Bấm "Quét Bài Đăng Thực Tế Hôm Nay" để tìm bài mới.' }}
                   />
                 </div>
               ),
@@ -480,73 +587,6 @@ export const AdminAiMarketingPage: React.FC = () => {
               className="bg-red-600 hover:bg-red-700 font-medium"
             >
               Bắt Đầu Tạo Bài Viết
-            </Button>
-          </div>
-        </Form>
-      </Modal>
-
-      {/* Modal Mô Phỏng Lead Mạng Xã Hội */}
-      <Modal
-        title={
-          <div className="flex items-center gap-2 text-base font-bold text-gray-800">
-            <Share2 className="w-5 h-5 text-blue-600" />
-            Mô Phỏng Thảo Luận Mạng Xã Hội Cần Giao Hàng
-          </div>
-        }
-        open={isSimulateModalOpen}
-        onCancel={() => setIsSimulateModalOpen(false)}
-        footer={null}
-        width={560}
-      >
-        <Form form={simulateForm} layout="vertical" onFinish={handleSimulateLead} className="mt-4">
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item
-                name="platform"
-                label={<span className="font-semibold text-xs">Mạng Xã Hội</span>}
-                initialValue="FACEBOOK"
-                rules={[{ required: true }]}
-              >
-                <Select
-                  options={[
-                    { label: 'Facebook Group', value: 'FACEBOOK' },
-                    { label: 'TikTok Shop / Video', value: 'TIKTOK' },
-                    { label: 'Google Search / Maps', value: 'GOOGLE' },
-                    { label: 'Instagram', value: 'INSTAGRAM' },
-                  ]}
-                />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item
-                name="author"
-                label={<span className="font-semibold text-xs">Tên khách hàng / Shop</span>}
-                initialValue="Shop Mẹ & Bé Sài Gòn"
-                rules={[{ required: true }]}
-              >
-                <Input placeholder="e.g. Shop Thời Trang Minh Anh" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item
-            name="inquiryText"
-            label={<span className="font-semibold text-xs">Câu hỏi tìm bên vận chuyển</span>}
-            initialValue="Có bên ship nào ở HCM lấy hàng tận nơi miễn phí, đền bù 100% nếu bể vỡ không ạ? Bên cũ giao làm vỡ đồ mà không chịu đền chán quá..."
-            rules={[{ required: true, message: 'Vui lòng nhập nội dung câu hỏi' }]}
-          >
-            <Input.TextArea rows={3} placeholder="Nội dung thảo luận của người dùng trên MXH..." />
-          </Form.Item>
-
-          <div className="flex justify-end gap-2 pt-3 border-t">
-            <Button onClick={() => setIsSimulateModalOpen(false)}>Hủy</Button>
-            <Button
-              type="primary"
-              htmlType="submit"
-              loading={simulating}
-              className="bg-blue-600 hover:bg-blue-700 font-medium"
-            >
-              AI Đăng Bình Luận Phản Hồi
             </Button>
           </div>
         </Form>

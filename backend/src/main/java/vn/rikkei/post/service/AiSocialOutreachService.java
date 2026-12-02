@@ -8,9 +8,13 @@ public interface AiSocialOutreachService {
 
     List<AiSocialLead> scanAndEngageSocialLeads();
 
-    AiSocialLead manualSimulateLeadEngage(String platform, String author, String inquiryText);
+    List<AiSocialLead> scanAndEngageSocialLeads(String customTopic);
 
     List<AiSocialLead> getAllLeads();
 
-    void seedSampleSocialLeadsIfEmpty();
+    AiSocialLead markAsReplied(Long leadId);
+
+    void deleteLead(Long leadId);
+
+    void cleanupSimulatedLeads();
 }

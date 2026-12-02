@@ -3,7 +3,6 @@ package vn.rikkei.post.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.tika.Tika;
@@ -31,6 +30,7 @@ import vn.rikkei.post.service.RedisService;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -49,7 +49,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Cacheable(value = RedisConfig.CACHE_RAG_CHUNKS, key = "'all'")
     public List<KnowledgeChunk> getAllChunksCached() {
-        return chunkRepository.findAllChunks();
+        return new ArrayList<>(chunkRepository.findAllChunks());
     }
 
     @Override
@@ -58,7 +58,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     public List<RagDto.DocumentResponse> getAllDocuments() {
         return documentRepository.findAllByOrderByCreatedAtDesc().stream()
                 .map(this::mapDocToResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     @Override
@@ -84,13 +84,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             try (InputStream is = file.getInputStream()) {
                 extractedText = tika.parseToString(is, metadata);
             }
-        } catch (Exception ex) {
+        } catch (Exception | LinkageError ex) {
             log.warn("⚠️ Tika parse gặp cảnh báo với file '{}': {}", originalFilename, ex.getMessage());
         }
 
-        // Dự phòng (Fallback) chuyên sâu cho PDF
+        // Dự phòng (Fallback) chuyên sâu cho PDF (PDFBox 2.0.x tương thích đồng bộ với Tika 2.9.2)
         if ((extractedText == null || extractedText.isBlank()) && lowerFilename.endsWith(".pdf")) {
-            try (PDDocument document = Loader.loadPDF(file.getBytes())) {
+            try (PDDocument document = PDDocument.load(file.getBytes())) {
                 PDFTextStripper stripper = new PDFTextStripper();
                 extractedText = stripper.getText(document);
             } catch (Exception e) {
@@ -180,7 +180,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     public List<RagDto.ChunkResponse> getChunksByDocumentId(Long documentId) {
         return chunkRepository.findByDocumentIdOrderByChunkIndexAsc(documentId).stream()
                 .map(this::mapChunkToResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     @Override
@@ -290,7 +290,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                         .createdAt(sc.chunk.getCreatedAt())
                         .similarityScore(Math.round(sc.score * 1000.0) / 1000.0)
                         .build())
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     @Override

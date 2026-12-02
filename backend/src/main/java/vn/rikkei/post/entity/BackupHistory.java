@@ -40,6 +40,18 @@ public class BackupHistory {
     @Column(length = 100)
     private String sha256Checksum;
 
+    @Column(name = "r2_object_key", length = 500)
+    private String r2ObjectKey;
+
+    @Column(name = "r2_url", length = 1000)
+    private String r2Url;
+
+    @Column(name = "storage_location", length = 50)
+    private String storageLocation; // LOCAL_AND_R2, LOCAL_ONLY, R2_ONLY
+
+    @Column(name = "r2_error_message", columnDefinition = "TEXT")
+    private String r2ErrorMessage;
+
     @Column(nullable = false)
     private LocalDateTime createdAt;
 }

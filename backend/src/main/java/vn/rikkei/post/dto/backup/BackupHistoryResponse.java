@@ -19,5 +19,9 @@ public class BackupHistoryResponse {
     private String errorMessage;
     private Long durationMs;
     private String sha256Checksum;
+    private String r2ObjectKey;
+    private String r2Url;
+    private String storageLocation;
+    private String r2ErrorMessage;
     private LocalDateTime createdAt;
 }

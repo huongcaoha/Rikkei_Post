@@ -42,6 +42,7 @@ const AdminPostManagementPage = lazy(() => import('./pages/admin/AdminPostManage
 const AdminLlmConfigPage = lazy(() => import('./pages/admin/AdminLlmConfigPage').then(m => ({ default: m.AdminLlmConfigPage })));
 const AdminKnowledgeBasePage = lazy(() => import('./pages/admin/AdminKnowledgeBasePage').then(m => ({ default: m.AdminKnowledgeBasePage })));
 const AdminAiMarketingPage = lazy(() => import('./pages/admin/AdminAiMarketingPage').then(m => ({ default: m.AdminAiMarketingPage })));
+const AdminBackupManagementPage = lazy(() => import('./pages/admin/AdminBackupManagementPage').then(m => ({ default: m.AdminBackupManagementPage })));
 
 const PageLoadingFallback: React.FC = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center space-y-3 py-12">
@@ -142,6 +143,7 @@ export const App: React.FC = () => {
                   <Route path="/admin/llm-configs" element={<AdminLlmConfigPage />} />
                   <Route path="/admin/knowledge-base" element={<AdminKnowledgeBasePage />} />
                   <Route path="/admin/ai-marketing" element={<AdminAiMarketingPage />} />
+                  <Route path="/admin/backups" element={<AdminBackupManagementPage />} />
                 </Route>
 
                 <Route path="/admin/staff" element={<StaffManagementPage />} />

@@ -236,6 +236,7 @@ export const AdminLlmConfigPage: React.FC = () => {
     OPENAI: { model: 'gpt-4o-mini', desc: 'OpenAI GPT-4o Mini (Thông minh, hỗ trợ function call nhanh)' },
     ANTHROPIC: { model: 'claude-3-5-sonnet-20241022', desc: 'Claude 3.5 Sonnet (Tư duy xuất sắc, an toàn cao)' },
     DEEPSEEK: { model: 'deepseek-chat', desc: 'DeepSeek V3 (Chi phí siêu rẻ, lập luận mạnh mẽ)' },
+    SERPER: { model: 'google-search-24h', desc: 'Serper.dev Google Search API (Quét bài đăng thực tế FB/TikTok/Threads/Web trong 24h)' },
   };
 
   const columns = [
@@ -248,6 +249,7 @@ export const AdminLlmConfigPage: React.FC = () => {
           OPENAI: 'green',
           ANTHROPIC: 'purple',
           DEEPSEEK: 'orange',
+          SERPER: 'cyan',
         };
         return (
           <Space direction="vertical" size={2}>
@@ -628,6 +630,7 @@ export const AdminLlmConfigPage: React.FC = () => {
                     { label: 'OpenAI (GPT-4o / GPT-4o-mini)', value: 'OPENAI' },
                     { label: 'Anthropic Claude (Claude 3.5)', value: 'ANTHROPIC' },
                     { label: 'DeepSeek (V3 / R1)', value: 'DEEPSEEK' },
+                    { label: 'Serper.dev (Google Search 24h MXH)', value: 'SERPER' },
                   ]}
                 />
               </Form.Item>

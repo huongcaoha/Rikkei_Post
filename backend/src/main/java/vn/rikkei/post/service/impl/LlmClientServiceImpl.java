@@ -187,30 +187,28 @@ public class LlmClientServiceImpl implements LlmClientService {
     @Override
     @Cacheable(value = RedisConfig.CACHE_LLM_CONFIG, key = "'active'")
     public LlmConfiguration getActiveConfiguration() {
-        return configRepository.findFirstByIsActiveTrueAndIsDefaultTrueOrderByUpdatedAtDesc()
-                .or(configRepository::findFirstByIsActiveTrueOrderByUpdatedAtDesc)
+        return configRepository.findAllByOrderByCreatedAtDesc().stream()
+                .filter(c -> Boolean.TRUE.equals(c.getIsActive()) && !"SERPER".equalsIgnoreCase(c.getProvider()))
+                .sorted(Comparator.comparing((LlmConfiguration c) -> Boolean.TRUE.equals(c.getIsDefault())).reversed())
+                .findFirst()
                 .orElse(null);
     }
 
     @Override
-    public String generateCompletion(String systemPrompt, String userMessage) {
+    public Optional<String> generateLiveCompletion(String systemPrompt, String userMessage) {
         LlmConfiguration config = getActiveConfiguration();
         if (config == null || config.getApiKey() == null || config.getApiKey().isBlank()) {
-            log.info("ℹ️ Không tìm thấy LLM API Key khả dụng trong DB, sử dụng chế độ trợ lý AI thông minh offline.");
-            return generateLocalFallbackCompletion(systemPrompt, userMessage);
+            return Optional.empty();
         }
-
         try {
             CompletableFuture.runAsync(() -> {
                 try {
                     config.setLastUsedAt(LocalDateTime.now());
                     configRepository.save(config);
-                } catch (Exception ex) {
-                    // Ignore background async timestamp update failure
+                } catch (Exception ignored) {
                 }
             });
-
-            return callLlmApi(
+            String result = callLlmApi(
                     config.getProvider(),
                     config.getModelName(),
                     config.getApiKey(),
@@ -218,10 +216,130 @@ public class LlmClientServiceImpl implements LlmClientService {
                     systemPrompt,
                     userMessage
             );
+            if (result == null || result.isBlank() || result.startsWith("Phản hồi rỗng")) {
+                return Optional.empty();
+            }
+            return Optional.of(result.trim());
         } catch (Exception e) {
-            log.warn("⚠️ Gọi LLM thất bại ({}), chuyển sang chế độ dự phòng thông minh: {}", config.getProvider(), e.getMessage());
-            return generateLocalFallbackCompletion(systemPrompt, userMessage);
+            log.warn("⚠️ Gọi LLM thực tế thất bại ({}): {}", config.getProvider(), e.getMessage());
+            return Optional.empty();
         }
+    }
+
+    @Override
+    public String generateCompletion(String systemPrompt, String userMessage) {
+        return generateLiveCompletion(systemPrompt, userMessage)
+                .orElseGet(() -> {
+                    log.info("ℹ️ Chuyển sang chế độ trợ lý AI cục bộ do chưa có LLM API Key hoạt động hoặc hết quota.");
+                    return generateLocalFallbackCompletion(systemPrompt, userMessage);
+                });
+    }
+
+    @Override
+    public GroundedSearchResult searchWebWithGemini(String prompt) {
+        LlmConfiguration gemini = configRepository
+                .findFirstByProviderAndIsActiveTrueOrderByUpdatedAtDesc("GEMINI")
+                .orElse(null);
+        if (gemini == null || gemini.getApiKey() == null || gemini.getApiKey().isBlank()) {
+            return new GroundedSearchResult("", List.of());
+        }
+        try {
+            String model = (gemini.getModelName() != null && !gemini.getModelName().isBlank())
+                    ? gemini.getModelName().trim()
+                    : "gemini-1.5-flash";
+            String url = (gemini.getApiEndpoint() != null && !gemini.getApiEndpoint().isBlank())
+                    ? gemini.getApiEndpoint() + "?key=" + gemini.getApiKey().trim()
+                    : "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + gemini.getApiKey().trim();
+
+            Map<String, Object> body = Map.of(
+                    "contents", List.of(
+                            Map.of("role", "user", "parts", List.of(Map.of("text", prompt)))
+                    ),
+                    "tools", List.of(Map.of("google_search", Map.of()))
+            );
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+
+            ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
+            JsonNode root = objectMapper.readTree(response.getBody());
+            JsonNode firstCandidate = root.path("candidates").path(0);
+
+            StringBuilder rawText = new StringBuilder();
+            JsonNode parts = firstCandidate.path("content").path("parts");
+            if (parts.isArray()) {
+                for (JsonNode p : parts) {
+                    if (p.has("text")) {
+                        rawText.append(p.path("text").asText()).append("\n");
+                    }
+                }
+            }
+
+            List<WebSearchHit> hits = new ArrayList<>();
+            JsonNode chunks = firstCandidate.path("groundingMetadata").path("groundingChunks");
+            if (chunks.isArray()) {
+                for (JsonNode chunk : chunks) {
+                    JsonNode web = chunk.path("web");
+                    String uri = web.path("uri").asText("").trim();
+                    String title = web.path("title").asText("").trim();
+                    if (!uri.isBlank()) {
+                        hits.add(new WebSearchHit(title, uri, "", "", "GEMINI_SEARCH"));
+                    }
+                }
+            }
+            return new GroundedSearchResult(rawText.toString().trim(), hits);
+        } catch (Exception e) {
+            log.warn("⚠️ Gemini Google Search Grounding không khả dụng lúc này: {}", e.getMessage());
+            return new GroundedSearchResult("", List.of());
+        }
+    }
+
+    @Override
+    public List<WebSearchHit> searchWithSerper(String query, int numResults) {
+        LlmConfiguration serper = configRepository
+                .findFirstByProviderAndIsActiveTrueOrderByUpdatedAtDesc("SERPER")
+                .orElse(null);
+        if (serper == null || serper.getApiKey() == null || serper.getApiKey().isBlank()) {
+            return List.of();
+        }
+        try {
+            return executeSerperSearch(serper.getApiKey().trim(), serper.getApiEndpoint(), query, numResults);
+        } catch (Exception e) {
+            log.warn("⚠️ Serper Google Search thất bại với truy vấn '{}': {}", query, e.getMessage());
+            return List.of();
+        }
+    }
+
+    private List<WebSearchHit> executeSerperSearch(String apiKey, String endpoint, String query, int numResults) throws Exception {
+        String url = (endpoint != null && !endpoint.isBlank()) ? endpoint.trim() : "https://google.serper.dev/search";
+        Map<String, Object> body = Map.of(
+                "q", query,
+                "gl", "vn",
+                "hl", "vi",
+                "tbs", "qdr:d",
+                "num", Math.max(1, Math.min(20, numResults))
+        );
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("X-API-KEY", apiKey);
+
+        ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+        JsonNode root = objectMapper.readTree(response.getBody());
+        List<WebSearchHit> hits = new ArrayList<>();
+        JsonNode organic = root.path("organic");
+        if (organic.isArray()) {
+            for (JsonNode item : organic) {
+                String link = item.path("link").asText("").trim();
+                String title = item.path("title").asText("").trim();
+                String snippet = item.path("snippet").asText("").trim();
+                String date = item.path("date").asText("").trim();
+                if (!link.isBlank()) {
+                    hits.add(new WebSearchHit(title, link, snippet, date, "SERPER"));
+                }
+            }
+        }
+        return hits;
     }
 
     private String callLlmApi(String provider, String model, String apiKey, String endpoint, String systemPrompt, String userMessage) throws Exception {
@@ -302,6 +420,9 @@ public class LlmClientServiceImpl implements LlmClientService {
                 return content.get(0).path("text").asText();
             }
             return "Phản hồi rỗng từ Anthropic API";
+        } else if ("SERPER".equalsIgnoreCase(provider)) {
+            List<WebSearchHit> hits = executeSerperSearch(apiKey, endpoint, "tìm đơn vị giao hàng uy tín", 1);
+            return "Serper Google Search OK (" + hits.size() + " kết quả trong 24h qua)";
         }
 
         throw new IllegalArgumentException("Nhà cung cấp chưa được hỗ trợ: " + provider);

@@ -305,10 +305,10 @@ export const AdminPostManagementPage: React.FC = () => {
 
   const columns = [
     {
-      title: 'Ảnh đại diện',
+      title: 'Ảnh',
       dataIndex: 'thumbnailUrl',
       key: 'thumbnail',
-      width: 100,
+      width: 90,
       render: (url: string) => (
         <div className="w-16 h-12 rounded-lg overflow-hidden bg-gray-100 border border-gray-200 flex items-center justify-center">
           {url ? (
@@ -322,8 +322,9 @@ export const AdminPostManagementPage: React.FC = () => {
     {
       title: 'Tiêu đề & Slug',
       key: 'title',
+      width: 280,
       render: (_: any, r: PostSummary) => (
-        <div className="max-w-md">
+        <div className="w-[260px] overflow-hidden">
           <div className="font-bold text-gray-900 text-sm hover:text-purple-600 transition-colors line-clamp-2">
             {r.title}
           </div>
@@ -342,12 +343,14 @@ export const AdminPostManagementPage: React.FC = () => {
       title: 'Danh mục',
       dataIndex: 'category',
       key: 'category',
+      width: 170,
       render: (cat: string) => renderCategoryBadge(cat),
     },
     {
       title: 'Trạng thái',
       dataIndex: 'status',
       key: 'status',
+      width: 135,
       render: (st: string, r: PostSummary) => (
         <div className="space-y-1">
           {st === 'PUBLISHED' ? (
@@ -371,6 +374,7 @@ export const AdminPostManagementPage: React.FC = () => {
       title: 'Lượt xem',
       dataIndex: 'viewCount',
       key: 'viewCount',
+      width: 90,
       render: (vc: number) => (
         <span className="font-bold text-gray-700 flex items-center gap-1 text-xs">
           <Eye size={13} className="text-gray-400" /> {Number(vc || 0).toLocaleString('vi-VN')}
@@ -380,6 +384,7 @@ export const AdminPostManagementPage: React.FC = () => {
     {
       title: 'Ngày đăng / Tác giả',
       key: 'author',
+      width: 150,
       render: (_: any, r: PostSummary) => (
         <div className="text-xs space-y-0.5">
           <div className="font-semibold text-gray-800">{r.authorName || 'Ban Quản Trị'}</div>
@@ -393,24 +398,27 @@ export const AdminPostManagementPage: React.FC = () => {
     {
       title: 'Thao tác',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 195,
       render: (_: any, r: PostSummary) => (
-        <Space>
+        <Space size={4} wrap={false}>
           <Tooltip title="Xem trên Trang Chủ">
             <Button
               type="text"
               size="small"
-              icon={<ExternalLink size={15} />}
+              icon={<ExternalLink size={14} />}
               onClick={() => window.open(`/posts/${r.slug}`, '_blank')}
             />
           </Tooltip>
-          <Tooltip title="Chỉnh sửa bài viết">
-            <Button
-              type="text"
-              size="small"
-              icon={<Edit2 size={15} className="text-blue-600" />}
-              onClick={() => handleOpenEdit(r)}
-            />
-          </Tooltip>
+          <Button
+            type="default"
+            size="small"
+            icon={<Edit2 size={13} className="text-blue-600" />}
+            onClick={() => handleOpenEdit(r)}
+            className="text-blue-600 border-blue-200 hover:border-blue-400 font-medium text-xs px-2"
+          >
+            Sửa
+          </Button>
           <Popconfirm
             title="Xác nhận xóa bài viết này?"
             description="Thao tác này không thể khôi phục!"
@@ -419,14 +427,15 @@ export const AdminPostManagementPage: React.FC = () => {
             cancelText="Hủy"
             okButtonProps={{ danger: true }}
           >
-            <Tooltip title="Xóa bài viết">
-              <Button
-                type="text"
-                size="small"
-                danger
-                icon={<Trash2 size={15} />}
-              />
-            </Tooltip>
+            <Button
+              type="default"
+              size="small"
+              danger
+              icon={<Trash2 size={13} />}
+              className="font-medium text-xs px-2"
+            >
+              Xóa
+            </Button>
           </Popconfirm>
         </Space>
       ),
@@ -546,6 +555,7 @@ export const AdminPostManagementPage: React.FC = () => {
           columns={columns}
           rowKey="id"
           loading={loading}
+          scroll={{ x: 1110 }}
           pagination={{
             current: appliedQuery.page,
             pageSize: appliedQuery.pageSize,
@@ -554,7 +564,7 @@ export const AdminPostManagementPage: React.FC = () => {
               setAppliedQuery((prev) => ({ ...prev, page: p, pageSize: ps })),
             showSizeChanger: true,
           }}
-          className="rounded-xl overflow-hidden"
+          className="rounded-xl"
         />
       </Card>
 

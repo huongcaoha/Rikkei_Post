@@ -16,23 +16,29 @@ import vn.rikkei.post.entity.BackupHistory;
 import vn.rikkei.post.repository.BackupHistoryRepository;
 import vn.rikkei.post.service.BackupService;
 import vn.rikkei.post.service.RedisService;
+import vn.rikkei.post.service.backup.CloudflareR2Service;
 import vn.rikkei.post.service.backup.DatabaseDumpService;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class BackupServiceImpl implements BackupService {
 
+    private static final String R2_BACKUP_PREFIX = "backups/postgres/";
+
     private final BackupHistoryRepository backupHistoryRepository;
     private final DatabaseDumpService databaseDumpService;
+
+    @Autowired(required = false)
+    private CloudflareR2Service cloudflareR2Service;
 
     @Autowired(required = false)
     private RedisService redisService;
@@ -65,7 +71,7 @@ public class BackupServiceImpl implements BackupService {
         boolean hasLock = false;
 
         if (redisService != null) {
-            hasLock = redisService.acquireLock(lockKey, lockValue, 1800); // Khóa phân tán 30 phút
+            hasLock = redisService.acquireLock(lockKey, lockValue, 1800);
             if (!hasLock) {
                 throw new IllegalStateException("Hệ thống đang có một tiến trình sao lưu database khác đang chạy. Vui lòng chờ hoàn tất!");
             }
@@ -91,14 +97,15 @@ public class BackupServiceImpl implements BackupService {
             history.setStatus("SUCCESS");
             history.setDurationMs(duration);
             history.setSha256Checksum(sha256);
+            history.setStorageLocation("LOCAL_ONLY");
+
+            uploadToR2IfConfigured(history, backupFile);
             history = backupHistoryRepository.save(history);
 
-            log.info("✅ Sao lưu thành công file {} ({} bytes, {} ms)", backupFile.getName(), backupFile.length(), duration);
+            log.info("✅ Sao lưu thành công file {} ({} bytes, {} ms, storage={})",
+                    backupFile.getName(), backupFile.length(), duration, history.getStorageLocation());
 
-            // Gửi email đính kèm bản backup tới quản trị viên (miễn phí lưu trữ 15GB an toàn trên Gmail)
             sendBackupEmailIfConfigured(backupFile, history);
-
-            // Dọn dẹp bản backup cũ quá hạn
             rotateOldBackups();
 
             return mapToResponse(history);
@@ -115,6 +122,24 @@ public class BackupServiceImpl implements BackupService {
                 redisService.releaseLock(lockKey, lockValue);
             }
         }
+    }
+
+    @Override
+    @Transactional
+    public BackupHistoryResponse syncBackupToR2(Long id) {
+        BackupHistory history = backupHistoryRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+        if (cloudflareR2Service == null || !cloudflareR2Service.isConfigured()) {
+            throw new IllegalStateException("Chưa cấu hình Cloudflare R2 / S3 trong application.yml");
+        }
+        File file = new File(history.getFilePath() != null ? history.getFilePath() : "");
+        if (!file.exists()) {
+            throw new IllegalArgumentException("Tệp sao lưu cục bộ không còn tồn tại để đồng bộ lên R2: " + history.getFileName());
+        }
+
+        uploadToR2Strict(history, file);
+        history = backupHistoryRepository.save(history);
+        return mapToResponse(history);
     }
 
     @Override
@@ -136,6 +161,26 @@ public class BackupServiceImpl implements BackupService {
                 .mapToLong(BackupHistory::getFileSize)
                 .sum();
 
+        boolean r2Configured = cloudflareR2Service != null && cloudflareR2Service.isConfigured();
+        boolean r2Connected = false;
+        String r2Bucket = cloudflareR2Service != null ? cloudflareR2Service.getBucketName() : "";
+        String r2Endpoint = "";
+        String r2Message = "Chưa cấu hình Cloudflare R2";
+        long r2TotalObjects = 0L;
+        long r2TotalBytes = 0L;
+
+        if (r2Configured) {
+            CloudflareR2Service.R2ConnectionStatus conn = cloudflareR2Service.checkConnection();
+            r2Connected = conn.connected();
+            r2Endpoint = conn.endpoint();
+            r2Message = conn.message();
+            if (r2Connected) {
+                List<CloudflareR2Service.R2ObjectInfo> objects = cloudflareR2Service.listObjects(R2_BACKUP_PREFIX);
+                r2TotalObjects = objects.size();
+                r2TotalBytes = objects.stream().mapToLong(CloudflareR2Service.R2ObjectInfo::sizeBytes).sum();
+            }
+        }
+
         return BackupStatusResponse.builder()
                 .enabled(backupEnabled)
                 .cronExpression(backupCron)
@@ -144,6 +189,14 @@ public class BackupServiceImpl implements BackupService {
                 .totalBackups((long) all.size())
                 .totalStorageBytes(totalBytes)
                 .totalStorageFormatted(formatBytes(totalBytes))
+                .r2Configured(r2Configured)
+                .r2Connected(r2Connected)
+                .r2BucketName(r2Bucket)
+                .r2Endpoint(r2Endpoint)
+                .r2Message(r2Message)
+                .r2TotalObjects(r2TotalObjects)
+                .r2TotalStorageBytes(r2TotalBytes)
+                .r2TotalStorageFormatted(formatBytes(r2TotalBytes))
                 .build();
     }
 
@@ -153,24 +206,59 @@ public class BackupServiceImpl implements BackupService {
         BackupHistory history = backupHistoryRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
 
-        File file = new File(history.getFilePath());
-        if (!file.exists()) {
+        File file = history.getFilePath() != null ? new File(history.getFilePath()) : null;
+        if (file == null || !file.exists()) {
             throw new IllegalArgumentException("Tệp sao lưu vật lý không còn tồn tại trên máy chủ: " + history.getFileName());
         }
         return file;
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public byte[] downloadBackupBytesById(Long id) {
+        BackupHistory history = backupHistoryRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+        try {
+            if (history.getFilePath() != null) {
+                File local = new File(history.getFilePath());
+                if (local.exists()) {
+                    return Files.readAllBytes(local.toPath());
+                }
+            }
+            if (history.getR2ObjectKey() != null && !history.getR2ObjectKey().isBlank() && cloudflareR2Service != null) {
+                return cloudflareR2Service.downloadObject(history.getR2ObjectKey());
+            }
+            throw new IllegalArgumentException("Tệp sao lưu không còn tồn tại cả trên máy chủ lẫn Cloudflare R2: " + history.getFileName());
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Không thể tải tệp sao lưu: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     @Transactional
     public void restoreFromHistory(Long id) {
-        File file = getBackupFileById(id);
-        log.warn("🚨 Bắt đầu khôi phục CSDL từ bản sao lưu lịch sử #{} ({})", id, file.getName());
-        try {
-            databaseDumpService.restoreDatabase(file);
-        } catch (Exception e) {
-            log.error("❌ Lỗi khôi phục CSDL từ backup #{}: {}", id, e.getMessage(), e);
-            throw new RuntimeException("Khôi phục CSDL thất bại: " + e.getMessage(), e);
+        BackupHistory history = backupHistoryRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+
+        File localFile = history.getFilePath() != null ? new File(history.getFilePath()) : null;
+        if (localFile != null && localFile.exists()) {
+            log.warn("🚨 Bắt đầu khôi phục CSDL từ bản sao lưu cục bộ #{} ({})", id, localFile.getName());
+            try {
+                databaseDumpService.restoreDatabase(localFile);
+                return;
+            } catch (Exception e) {
+                log.error("❌ Lỗi khôi phục CSDL từ backup #{}: {}", id, e.getMessage(), e);
+                throw new RuntimeException("Khôi phục CSDL thất bại: " + e.getMessage(), e);
+            }
         }
+
+        if (history.getR2ObjectKey() != null && !history.getR2ObjectKey().isBlank()) {
+            restoreFromR2Key(history.getR2ObjectKey());
+            return;
+        }
+        throw new IllegalArgumentException("Không tìm thấy file sao lưu cả ở local và Cloudflare R2.");
     }
 
     @Override
@@ -202,16 +290,106 @@ public class BackupServiceImpl implements BackupService {
         }
     }
 
+    @Override
+    public List<CloudflareR2Service.R2ObjectInfo> listR2Backups() {
+        if (cloudflareR2Service == null || !cloudflareR2Service.isConfigured()) {
+            return List.of();
+        }
+        return cloudflareR2Service.listObjects(R2_BACKUP_PREFIX);
+    }
+
+    @Override
+    public byte[] downloadR2Backup(String objectKey) {
+        validateR2BackupKey(objectKey);
+        try {
+            return cloudflareR2Service.downloadObject(objectKey);
+        } catch (Exception e) {
+            throw new RuntimeException("Tải bản backup từ Cloudflare R2 thất bại: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void restoreFromR2Key(String objectKey) {
+        validateR2BackupKey(objectKey);
+        log.warn("🚨 Bắt đầu khôi phục CSDL từ Cloudflare R2 object: {}", objectKey);
+        File tempFile = null;
+        try {
+            byte[] bytes = cloudflareR2Service.downloadObject(objectKey);
+            tempFile = File.createTempFile("restore_r2_", objectKey.endsWith(".gz") ? ".sql.gz" : ".sql");
+            Files.write(tempFile.toPath(), bytes);
+            databaseDumpService.restoreDatabase(tempFile);
+            log.info("✅ Khôi phục CSDL thành công từ Cloudflare R2: {}", objectKey);
+        } catch (Exception e) {
+            log.error("❌ Khôi phục CSDL từ Cloudflare R2 thất bại: {}", e.getMessage(), e);
+            throw new RuntimeException("Khôi phục từ Cloudflare R2 thất bại: " + e.getMessage(), e);
+        } finally {
+            if (tempFile != null && tempFile.exists()) {
+                tempFile.delete();
+            }
+        }
+    }
+
+    @Override
+    @Transactional
+    public void deleteR2Backup(String objectKey) {
+        validateR2BackupKey(objectKey);
+        try {
+            cloudflareR2Service.deleteObject(objectKey);
+            List<BackupHistory> matching = backupHistoryRepository.findAllByOrderByCreatedAtDesc().stream()
+                    .filter(b -> objectKey.equals(b.getR2ObjectKey()))
+                    .toList();
+            for (BackupHistory h : matching) {
+                h.setR2ObjectKey(null);
+                h.setR2Url(null);
+                h.setStorageLocation("LOCAL_ONLY");
+                backupHistoryRepository.save(h);
+            }
+        } catch (Exception e) {
+            throw new RuntimeException("Xóa bản sao lưu trên Cloudflare R2 thất bại: " + e.getMessage(), e);
+        }
+    }
+
+    private void validateR2BackupKey(String objectKey) {
+        if (cloudflareR2Service == null || !cloudflareR2Service.isConfigured()) {
+            throw new IllegalStateException("Chưa cấu hình Cloudflare R2 / S3");
+        }
+        if (objectKey == null || !objectKey.startsWith(R2_BACKUP_PREFIX) || objectKey.contains("..")) {
+            throw new IllegalArgumentException("Đường dẫn object backup R2 không hợp lệ.");
+        }
+    }
+
+    private void uploadToR2IfConfigured(BackupHistory history, File backupFile) {
+        if (cloudflareR2Service == null || !cloudflareR2Service.isConfigured()) {
+            return;
+        }
+        try {
+            uploadToR2Strict(history, backupFile);
+        } catch (Exception e) {
+            log.warn("⚠️ Không thể tải backup '{}' lên Cloudflare R2 (bản cục bộ vẫn an toàn): {}",
+                    backupFile.getName(), e.getMessage());
+            history.setStorageLocation("LOCAL_ONLY");
+            history.setR2ErrorMessage(e.getMessage());
+        }
+    }
+
+    private void uploadToR2Strict(BackupHistory history, File backupFile) {
+        try {
+            String key = R2_BACKUP_PREFIX + backupFile.getName();
+            CloudflareR2Service.R2UploadResult uploaded = cloudflareR2Service.uploadFile(key, backupFile, "application/gzip");
+            history.setR2ObjectKey(uploaded.objectKey());
+            history.setR2Url(uploaded.url());
+            history.setStorageLocation("LOCAL_AND_R2");
+            history.setR2ErrorMessage(null);
+        } catch (Exception e) {
+            throw new RuntimeException("Đồng bộ lên Cloudflare R2 thất bại: " + e.getMessage(), e);
+        }
+    }
+
     private void sendBackupEmailIfConfigured(File backupFile, BackupHistory history) {
         if (!emailBackupEnabled || mailSender == null || emailRecipient == null || emailRecipient.isBlank()) {
             return;
         }
-
-        // Nếu file nhỏ hơn 24MB thì đính kèm trực tiếp (giới hạn của Gmail)
-        if (backupFile.length() > 24 * 1024 * 1024) {
-            log.info("Bản sao lưu lớn hơn 24MB, chỉ gửi thông báo trạng thái qua email.");
-        }
-
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -225,17 +403,14 @@ public class BackupServiceImpl implements BackupService {
                     + "<ul>"
                     + "<li>Tên tệp: <code>" + history.getFileName() + "</code></li>"
                     + "<li>Dung lượng: <b>" + formatBytes(history.getFileSize()) + "</b></li>"
-                    + "<li>Thời gian thực thi: " + history.getDurationMs() + " ms</li>"
+                    + "<li>Lưu trữ Cloud R2: <b>" + (history.getR2ObjectKey() != null ? history.getR2ObjectKey() : "Chưa đẩy R2") + "</b></li>"
                     + "<li>Mã băm toàn vẹn SHA-256: <code>" + history.getSha256Checksum() + "</code></li>"
-                    + "</ul>"
-                    + "<p><i>Tệp đính kèm nén .sql.gz có thể dùng để khôi phục trực tiếp qua trang quản trị hoặc lệnh restore-db.sh.</i></p>";
+                    + "</ul>";
 
             helper.setText(text, true);
-
             if (backupFile.length() <= 24 * 1024 * 1024) {
                 helper.addAttachment(backupFile.getName(), backupFile);
             }
-
             mailSender.send(message);
             log.info("✅ Đã gửi bản sao lưu CSDL thành công đến email: {}", emailRecipient);
         } catch (Exception e) {
@@ -255,7 +430,7 @@ public class BackupServiceImpl implements BackupService {
                     File f = new File(old.getFilePath());
                     if (f.exists()) {
                         f.delete();
-                        log.info("Đã xóa file backup cũ quá hạn: {}", old.getFileName());
+                        log.info("Đã xóa file backup cục bộ cũ quá hạn: {}", old.getFileName());
                     }
                 }
             }
@@ -275,6 +450,10 @@ public class BackupServiceImpl implements BackupService {
                 .errorMessage(b.getErrorMessage())
                 .durationMs(b.getDurationMs())
                 .sha256Checksum(b.getSha256Checksum())
+                .r2ObjectKey(b.getR2ObjectKey())
+                .r2Url(b.getR2Url())
+                .storageLocation(b.getStorageLocation())
+                .r2ErrorMessage(b.getR2ErrorMessage())
                 .createdAt(b.getCreatedAt())
                 .build();
     }
@@ -283,7 +462,7 @@ public class BackupServiceImpl implements BackupService {
         if (bytes == null || bytes == 0) return "0 B";
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1024 * 1024) return String.format("%.2f KB", bytes / 1024.0);
-        if (bytes < 1024 * 1024 * 1024) return String.format("%.2f MB", bytes / (1024.0 * 1024.0));
+        if (bytes < 1024L * 1024 * 1024) return String.format("%.2f MB", bytes / (1024.0 * 1024.0));
         return String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 }

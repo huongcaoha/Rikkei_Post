@@ -2,7 +2,7 @@ import apiClient from './client';
 
 export interface LlmConfigItem {
   id: number;
-  provider: 'GEMINI' | 'OPENAI' | 'ANTHROPIC' | 'DEEPSEEK';
+  provider: 'GEMINI' | 'OPENAI' | 'ANTHROPIC' | 'DEEPSEEK' | 'SERPER';
   modelName: string;
   maskedApiKey: string;
   apiEndpoint?: string;
@@ -117,17 +117,16 @@ export interface AutoBlogLogItem {
 
 export interface SocialLeadItem {
   id: number;
-  platform: 'FACEBOOK' | 'GOOGLE' | 'TIKTOK' | 'INSTAGRAM';
+  platform: 'FACEBOOK' | 'GOOGLE' | 'TIKTOK' | 'INSTAGRAM' | 'THREADS' | 'WEB' | string;
   authorName: string;
   postTitle?: string;
   postUrl?: string;
   inquiryContent: string;
-  aiComment?: string;
-  aiGeneratedComment?: string;
+  aiComment?: string | null;
   status: string;
   potentialScore?: number;
-  sentiment?: string;
   sourceContext?: string;
+  publishedAt?: string;
   createdAt: string;
 }
 
@@ -174,7 +173,10 @@ export const adminAiApi = {
   triggerAutoBlog: (customOccasion?: string) =>
     apiClient.post('/admin/ai-marketing/auto-blog/trigger', { customOccasion }).then((r) => r.data.data),
   getSocialLeads: () => apiClient.get('/admin/ai-marketing/social-leads').then((r) => r.data.data),
-  scanSocialLeads: () => apiClient.post('/admin/ai-marketing/social-leads/scan').then((r) => r.data.data),
-  simulateSocialLead: (data: { platform: string; author: string; inquiryText: string }) =>
-    apiClient.post('/admin/ai-marketing/social-leads/simulate', data).then((r) => r.data.data),
+  scanSocialLeads: (topic?: string) =>
+    apiClient.post('/admin/ai-marketing/social-leads/scan', topic ? { topic } : {}).then((r) => r.data.data),
+  markSocialLeadAsReplied: (id: number) =>
+    apiClient.patch(`/admin/ai-marketing/social-leads/${id}/mark-replied`).then((r) => r.data.data),
+  deleteSocialLead: (id: number) =>
+    apiClient.delete(`/admin/ai-marketing/social-leads/${id}`).then((r) => r.data.data),
 };
