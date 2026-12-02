@@ -1,11 +1,14 @@
 package vn.rikkei.post.service.impl;
 
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.config.RedisConfig;
@@ -17,10 +20,14 @@ import vn.rikkei.post.service.PostService;
 import vn.rikkei.post.service.RedisService;
 
 import java.text.Normalizer;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -126,16 +133,61 @@ public class PostServiceImpl implements PostService {
     @Override
     @Transactional(readOnly = true)
     public PostDto.PostPageResponse getAdminPosts(String status, String category, String keyword, int page, int size) {
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
-        String st = (status != null && !status.equalsIgnoreCase("ALL") && !status.isBlank()) ? status.trim().toUpperCase() : "";
-        String cat = (category != null && !category.equalsIgnoreCase("ALL") && !category.isBlank()) ? category.trim().toUpperCase() : "";
-        String kw = (keyword != null && !keyword.isBlank()) ? "%" + keyword.trim().toLowerCase() + "%" : "";
+        return getAdminPosts(status, category, keyword, null, null, page, size);
+    }
 
-        Page<Post> postPage = postRepository.searchPostsForAdmin(st, cat, kw, pageable);
+    @Override
+    @Transactional(readOnly = true)
+    public PostDto.PostPageResponse getAdminPosts(
+            String status,
+            String category,
+            String keyword,
+            LocalDate startDate,
+            LocalDate endDate,
+            int page,
+            int size
+    ) {
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new IllegalArgumentException("Ngày bắt đầu lọc bài viết không được lớn hơn ngày kết thúc.");
+        }
+
+        Pageable pageable = PageRequest.of(
+                Math.max(0, page),
+                Math.max(1, size),
+                Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+        String st = (status != null && !status.equalsIgnoreCase("ALL") && !status.isBlank()) ? status.trim().toUpperCase() : null;
+        String cat = (category != null && !category.equalsIgnoreCase("ALL") && !category.isBlank()) ? category.trim().toUpperCase() : null;
+        String kw = (keyword != null && !keyword.isBlank()) ? "%" + keyword.trim().toLowerCase() + "%" : null;
+
+        Specification<Post> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (st != null) {
+                predicates.add(cb.equal(root.get("status"), st));
+            }
+            if (cat != null) {
+                predicates.add(cb.equal(root.get("category"), cat));
+            }
+            if (kw != null) {
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("title")), kw),
+                        cb.like(cb.lower(root.get("summary")), kw)
+                ));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(LocalTime.MAX)));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        Page<Post> postPage = postRepository.findAll(spec, pageable);
 
         List<PostDto.PostSummaryResponse> items = postPage.getContent().stream()
                 .map(this::mapToSummaryResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
 
         return PostDto.PostPageResponse.builder()
                 .items(items)
@@ -158,7 +210,7 @@ public class PostServiceImpl implements PostService {
 
         List<PostDto.PostSummaryResponse> items = postPage.getContent().stream()
                 .map(this::mapToSummaryResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
 
         return PostDto.PostPageResponse.builder()
                 .items(items)
@@ -188,7 +240,7 @@ public class PostServiceImpl implements PostService {
     public List<PostDto.PostSummaryResponse> getFeaturedPosts() {
         return postRepository.findTop6ByStatusAndIsFeaturedTrueOrderByPublishedAtDesc("PUBLISHED").stream()
                 .map(this::mapToSummaryResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     @Override
@@ -197,7 +249,7 @@ public class PostServiceImpl implements PostService {
     public List<PostDto.PostSummaryResponse> getPolicyPosts() {
         return postRepository.findTop4ByStatusAndCategoryOrderByPublishedAtDesc("PUBLISHED", "POLICY").stream()
                 .map(this::mapToSummaryResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     @Override
@@ -206,7 +258,7 @@ public class PostServiceImpl implements PostService {
     public List<PostDto.PostSummaryResponse> getLatestNews() {
         return postRepository.findTop6ByStatusOrderByPublishedAtDesc("PUBLISHED").stream()
                 .map(this::mapToSummaryResponse)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     // ================= HELPERS =================

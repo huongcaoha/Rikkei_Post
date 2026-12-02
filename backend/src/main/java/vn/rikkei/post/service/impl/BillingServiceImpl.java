@@ -12,6 +12,7 @@ import vn.rikkei.post.entity.*;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.BillingService;
 import vn.rikkei.post.service.EmailService;
+import vn.rikkei.post.service.WebSocketNotificationService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -32,6 +33,7 @@ public class BillingServiceImpl implements BillingService {
     private final OrderRepository orderRepository;
     private final UserRepository userRepository;
     private final EmailService emailService;
+    private final WebSocketNotificationService webSocketNotificationService;
 
     @Override
     @Transactional
@@ -350,16 +352,75 @@ public class BillingServiceImpl implements BillingService {
         return sb.toString();
     }
 
+    @Override
+    @Transactional
+    public WalletTransactionResponse creditWallet(
+            Long userId,
+            BigDecimal amount,
+            String transactionType,
+            String referenceCode,
+            String description
+    ) {
+        if (userId == null) {
+            throw new IllegalArgumentException("Không xác định được người nhận tiền vào ví!");
+        }
+
+        MerchantWallet wallet = getOrCreateWallet(userId);
+        BigDecimal safeAmount = amount != null && amount.compareTo(BigDecimal.ZERO) > 0
+                ? amount
+                : BigDecimal.ZERO;
+
+        if (referenceCode != null && !referenceCode.isBlank()
+                && transactionRepository.existsByReferenceCodeAndTransactionType(referenceCode, transactionType)) {
+            log.info("Giao dịch {} tham chiếu {} đã được ghi nhận trước đó, bỏ qua cộng trùng.", transactionType, referenceCode);
+            return null;
+        }
+
+        if (safeAmount.compareTo(BigDecimal.ZERO) > 0) {
+            wallet.setAvailableBalance(wallet.getAvailableBalance().add(safeAmount));
+            wallet = walletRepository.save(wallet);
+        }
+
+        String prefix = "SALARY_PAYOUT".equalsIgnoreCase(transactionType) ? "TX-SAL-" : "TX-CRD-";
+        String txCode = prefix + System.currentTimeMillis() + "-" + (100 + new Random().nextInt(900));
+        WalletTransaction tx = WalletTransaction.builder()
+                .merchantId(userId)
+                .walletId(wallet.getId())
+                .transactionCode(txCode)
+                .transactionType(transactionType)
+                .amount(safeAmount)
+                .balanceAfter(wallet.getAvailableBalance())
+                .status("COMPLETED")
+                .referenceCode(referenceCode)
+                .description(description)
+                .build();
+        WalletTransaction savedTx = transactionRepository.save(tx);
+
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/wallet/" + userId, mapToWalletResponse(
+                    wallet,
+                    userRepository.findById(userId).map(User::getFullName).orElse("")
+            ));
+        } catch (Exception e) {
+            log.warn("Không thể gửi WebSocket cập nhật ví user #{}: {}", userId, e.getMessage());
+        }
+
+        log.info("Đã cộng {} đ ({}) vào ví user #{}, số dư mới: {} đ",
+                safeAmount, transactionType, userId, wallet.getAvailableBalance());
+        return mapToTransactionResponse(savedTx);
+    }
+
     private MerchantWallet getOrCreateWallet(Long merchantId) {
         return walletRepository.findByMerchantId(merchantId).orElseGet(() -> {
+            User owner = userRepository.findById(merchantId).orElse(null);
             MerchantWallet newWallet = MerchantWallet.builder()
                     .merchantId(merchantId)
                     .availableBalance(BigDecimal.ZERO)
                     .holdingCodBalance(BigDecimal.ZERO)
                     .totalWithdrawn(BigDecimal.ZERO)
-                    .bankName("MB Bank")
-                    .bankAccountNumber("999988887777")
-                    .bankAccountHolder("CHỦ SHOP")
+                    .bankName("Ví nội bộ Rikkei Post")
+                    .bankAccountNumber(owner != null && owner.getPhoneNumber() != null ? owner.getPhoneNumber() : "RKP" + merchantId)
+                    .bankAccountHolder(owner != null && owner.getFullName() != null ? owner.getFullName() : "NGƯỜI DÙNG #" + merchantId)
                     .build();
             return walletRepository.save(newWallet);
         });

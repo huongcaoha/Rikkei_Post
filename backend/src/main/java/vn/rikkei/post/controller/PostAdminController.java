@@ -2,14 +2,21 @@ package vn.rikkei.post.controller;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import vn.rikkei.post.dto.common.ApiResponse;
 import vn.rikkei.post.dto.post.PostDto;
 import vn.rikkei.post.security.CustomUserDetails;
+import vn.rikkei.post.service.CloudinaryUploadService;
 import vn.rikkei.post.service.PostService;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/admin/posts")
@@ -18,6 +25,15 @@ import vn.rikkei.post.service.PostService;
 public class PostAdminController {
 
     private final PostService postService;
+    private final CloudinaryUploadService cloudinaryUploadService;
+
+    @PostMapping("/upload-image")
+    public ResponseEntity<ApiResponse<Map<String, String>>> uploadPostImage(
+            @RequestParam("file") MultipartFile file
+    ) throws IOException {
+        String imageUrl = cloudinaryUploadService.uploadImage(file, "rikkei-post/posts");
+        return ResponseEntity.ok(ApiResponse.success(Map.of("url", imageUrl), "Tải ảnh lên Cloudinary thành công"));
+    }
 
     @PostMapping
     public ResponseEntity<ApiResponse<PostDto.PostResponse>> createPost(
@@ -58,10 +74,12 @@ public class PostAdminController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        PostDto.PostPageResponse response = postService.getAdminPosts(status, category, keyword, page, size);
+        PostDto.PostPageResponse response = postService.getAdminPosts(status, category, keyword, startDate, endDate, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 }

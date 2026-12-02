@@ -4,6 +4,7 @@ import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Getter
 @Setter
@@ -40,6 +41,9 @@ public class PayrollRecordResponse {
     private BigDecimal otherAllowances;
     private BigDecimal violationDeductions;
     private BigDecimal codPendingHolding;
+    private BigDecimal extraAdditions;
+    private BigDecimal extraDeductions;
+    private List<PayrollAdjustmentItemDto> adjustmentItems;
     private BigDecimal totalGrossSalary;
     private BigDecimal netSalary;
 

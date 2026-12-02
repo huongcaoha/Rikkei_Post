@@ -2,6 +2,7 @@ package vn.rikkei.post.service;
 
 import vn.rikkei.post.dto.post.PostDto;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public interface PostService {
@@ -15,6 +16,8 @@ public interface PostService {
     PostDto.PostResponse getPostById(Long id);
 
     PostDto.PostPageResponse getAdminPosts(String status, String category, String keyword, int page, int size);
+
+    PostDto.PostPageResponse getAdminPosts(String status, String category, String keyword, LocalDate startDate, LocalDate endDate, int page, int size);
 
     PostDto.PostPageResponse getPublicPosts(String category, String keyword, int page, int size);
 

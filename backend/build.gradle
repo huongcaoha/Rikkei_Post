@@ -40,6 +40,10 @@ dependencies {
     // PayOS SDK for VietQR Online Top-up & Shipper Cash Settlement
     implementation 'vn.payos:payos-java:2.0.1'
 
+    // Cloudinary SDK for Image Upload & CDN Storage
+    implementation 'com.cloudinary:cloudinary-http44:1.32.2'
+    implementation 'com.cloudinary:cloudinary-core:1.38.0'
+
     // Apache PDFBox & Apache Tika (Spring AI Tika Document Reader core) for multi-format RAG (PDF, DOCX, XLSX, TXT, MD...)
     implementation 'org.apache.pdfbox:pdfbox:3.0.3'
     implementation 'org.apache.tika:tika-core:2.9.2'

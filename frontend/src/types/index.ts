@@ -942,6 +942,9 @@ export interface PayrollRecord {
   otherAllowances: number;
   violationDeductions: number;
   codPendingHolding: number;
+  extraAdditions?: number;
+  extraDeductions?: number;
+  adjustmentItems?: PayrollAdjustmentItem[];
   totalGrossSalary: number;
   netSalary: number;
 
@@ -959,6 +962,35 @@ export interface PayrollRecord {
   paidAt?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface PayrollAdjustmentItem {
+  id?: number;
+  itemType: string;
+  direction: 'ADDITION' | 'DEDUCTION';
+  title: string;
+  amount: number;
+  notes?: string;
+}
+
+export interface UpdatePayrollRequest {
+  standardWorkDays?: number;
+  actualWorkDays?: number;
+  totalWorkHours?: number;
+  overtimeHours?: number;
+  deliveredOrdersCount?: number;
+  pickedOrdersCount?: number;
+  totalTripKm?: number;
+  sortedPackagesCount?: number;
+  baseSalaryP1?: number;
+  productionSalaryP2?: number;
+  bonusKpiP3?: number;
+  fuelAllowance?: number;
+  phoneAllowance?: number;
+  otherAllowances?: number;
+  violationDeductions?: number;
+  codPendingHolding?: number;
+  adjustmentItems?: PayrollAdjustmentItem[];
 }
 
 export interface GeneratePayrollRequest {

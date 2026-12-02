@@ -15,4 +15,9 @@ public interface MerchantWalletRepository extends JpaRepository<MerchantWallet, 
 
     @org.springframework.data.jpa.repository.Query("SELECT COALESCE(SUM(w.availableBalance), 0) FROM MerchantWallet w")
     java.math.BigDecimal sumAllAvailableBalance();
+
+    @org.springframework.data.jpa.repository.Query("SELECT COALESCE(SUM(w.availableBalance), 0) FROM MerchantWallet w " +
+            "WHERE EXISTS (SELECT 1 FROM User u JOIN u.roles r WHERE u.id = w.merchantId AND r.roleName = 'ROLE_MERCHANT') " +
+            "AND NOT EXISTS (SELECT 1 FROM User u2 JOIN u2.roles r2 WHERE u2.id = w.merchantId AND r2.roleName <> 'ROLE_MERCHANT')")
+    java.math.BigDecimal sumMerchantCodAvailableBalance();
 }

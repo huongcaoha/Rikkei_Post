@@ -44,6 +44,7 @@ import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
 import { AiChatWidget } from './ai/AiChatWidget';
 import { NotificationBell } from './NotificationBell';
 import { AttendanceModal } from './AttendanceModal';
+import logoRikkeiPost from '../assets/logo_rikkei_post.png';
 
 const { Header, Sider, Content } = Layout;
 
@@ -320,11 +321,11 @@ export const AppLayout: React.FC = () => {
       label: 'Duyệt bán & Thu tiền phế liệu',
     });
   }
-  if (isAdmin || isBranchManager || isPostOfficeManager) {
+  if (isAccountant) {
     financeChildren.push({
       key: '/payroll/hub-approval',
       icon: <Coins size={16} />,
-      label: 'Bảng kê Lương 3P & Duyệt (Hub)',
+      label: 'Bảng kê Lương 3P (Kế toán)',
     });
   }
   if (user && isStaffOrAdmin) {
@@ -338,7 +339,7 @@ export const AppLayout: React.FC = () => {
     financeChildren.push({
       key: '/billing/reconciliation',
       icon: <Wallet size={16} />,
-      label: 'Đối soát COD & Ví Shop',
+      label: isStaffOrAdmin ? 'Ví Cá Nhân & Đối Soát COD' : 'Đối soát COD & Ví Shop',
     });
   }
   if (financeChildren.length > 0) {
@@ -408,6 +409,32 @@ export const AppLayout: React.FC = () => {
     });
   }
 
+  // 6b. Nhóm Trí Tuệ Nhân Tạo & Quản Lý API Key (Chỉ dành cho Admin)
+  if (isAdmin) {
+    menuItems.push({
+      key: 'sub-ai',
+      icon: <ShieldCheck size={18} />,
+      label: 'Quản Trị AI & API Keys',
+      children: [
+        {
+          key: '/admin/llm-configs',
+          icon: <ScrollText size={16} />,
+          label: 'Quản lý API Key (AI & Hệ thống)',
+        },
+        {
+          key: '/admin/knowledge-base',
+          icon: <FileText size={16} />,
+          label: 'Kho Tri Thức AI (RAG Vector)',
+        },
+        {
+          key: '/admin/ai-marketing',
+          icon: <Globe size={16} />,
+          label: 'AI Marketing & Tự Động Đăng Bài',
+        },
+      ],
+    });
+  }
+
   // 7. Hồ sơ cá nhân & Đổi mật khẩu (Mục đơn ở cuối)
   if (user) {
     menuItems.push({
@@ -449,6 +476,9 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/admin/network-map')) return '/admin/network-map';
     if (path.startsWith('/admin/pricing')) return '/admin/pricing';
     if (path.startsWith('/admin/posts')) return '/admin/posts';
+    if (path.startsWith('/admin/llm-configs')) return '/admin/llm-configs';
+    if (path.startsWith('/admin/knowledge-base')) return '/admin/knowledge-base';
+    if (path.startsWith('/admin/ai-marketing')) return '/admin/ai-marketing';
     if (path.startsWith('/profile')) return '/profile';
     if (path.startsWith('/dashboard')) return '/dashboard';
     return path;
@@ -460,6 +490,7 @@ export const AppLayout: React.FC = () => {
     if (path.startsWith('/shipper') || path.startsWith('/wms/bags') || path.startsWith('/wms/dispatch') || path.startsWith('/wms/sorting-scanner')) return 'sub-wms';
     if (path.startsWith('/wms/trucks') || path.startsWith('/driver') || path.startsWith('/tms')) return 'sub-tms';
     if (path.startsWith('/accountant') || path.startsWith('/vouchers') || path.startsWith('/payroll') || path.startsWith('/billing')) return 'sub-finance';
+    if (path.startsWith('/admin/llm-configs') || path.startsWith('/admin/knowledge-base') || path.startsWith('/admin/ai-marketing')) return 'sub-ai';
     if (path.startsWith('/admin') || path.startsWith('/ecommerce')) return 'sub-admin';
     return null;
   };
@@ -526,18 +557,16 @@ export const AppLayout: React.FC = () => {
   ];
 
   return (
-    <Layout className="min-h-screen overflow-x-hidden max-w-full">
+    <Layout className="min-h-screen overflow-x-clip max-w-full">
       {/* Drawer menu cho màn hình Mobile */}
       <Drawer
         title={
-          <div className="flex items-center space-x-2">
-            <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center text-white shadow-md">
-              <Truck size={18} />
-            </div>
-            <div>
-              <div className="font-extrabold text-base tracking-wider text-red-600">RIKKEI_POST</div>
-              <div className="text-[10px] text-gray-400 font-medium">Smart Express Logistics</div>
-            </div>
+          <div className="flex items-center">
+            <img
+              src={logoRikkeiPost}
+              alt="Rikkei Post"
+              className="h-11 w-auto object-contain"
+            />
           </div>
         }
         placement="left"
@@ -641,23 +670,21 @@ export const AppLayout: React.FC = () => {
         )}
       </Drawer>
 
-      {/* Sider cố định cho màn hình Desktop (>= md) */}
+      {/* Sider cố định & nổi bật cho màn hình Desktop (>= md) */}
       <Sider
         theme="light"
         width={260}
-        className="hidden md:flex flex-col h-screen sticky top-0 border-r border-gray-200 shadow-sm z-30"
+        className="hidden md:flex flex-col md:!fixed md:top-0 md:left-0 md:bottom-0 md:h-screen border-r border-gray-200/80 shadow-[4px_0_24px_-4px_rgba(0,0,0,0.08)] z-40 !bg-white [&>.ant-layout-sider-children]:flex [&>.ant-layout-sider-children]:flex-col [&>.ant-layout-sider-children]:h-full"
       >
         <div
-          className="p-4 flex items-center space-x-3 border-b border-gray-100 cursor-pointer flex-shrink-0"
+          className="h-16 px-4 py-1 flex items-center justify-center border-b border-gray-100 cursor-pointer flex-shrink-0 hover:opacity-90 transition-opacity"
           onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : (isInventoryManager && !isAdmin ? '/inventory/dashboard' : '/dashboard')) : '/track')}
         >
-          <div className="w-10 h-10 rounded-lg bg-red-600 flex items-center justify-center text-white shadow-md">
-            <Truck size={22} />
-          </div>
-          <div>
-            <div className="font-extrabold text-lg tracking-wider text-red-600">RIKKEI_POST</div>
-            <div className="text-xs text-gray-400 font-medium">Smart Express Logistics</div>
-          </div>
+          <img
+            src={logoRikkeiPost}
+            alt="Rikkei Post - Kết nối mọi hành trình"
+            className="h-14 w-auto max-w-[210px] object-contain"
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto py-2">
@@ -681,17 +708,18 @@ export const AppLayout: React.FC = () => {
         </div>
       </Sider>
 
-      <Layout className="overflow-x-hidden max-w-full flex-1 min-w-0">
-        {/* Mobile Header (< md): Tối ưu gọn gàng: Logo bên trái, Chuông + Dropdown Tên người dùng + Nút Menu bên phải */}
-        <div className="bg-white px-3 flex md:hidden items-center justify-between border-b border-gray-200 h-14 shadow-xs sticky top-0 z-40">
+      <Layout className="overflow-x-clip max-w-full flex-1 min-w-0 md:ml-[260px]">
+        {/* Mobile Header (< md): Fixed nổi trên cùng khi cuộn */}
+        <div className="bg-white/95 backdrop-blur-md px-3 flex md:hidden items-center justify-between border-b border-gray-200/80 h-14 shadow-md fixed top-0 left-0 right-0 z-40">
           <div
-            className="flex items-center space-x-1.5 cursor-pointer select-none active:opacity-80 transition-opacity"
+            className="flex items-center cursor-pointer select-none active:opacity-80 transition-opacity"
             onClick={() => navigate(user ? (isAccountant && !isAdmin ? '/accountant/dashboard' : (isInventoryManager && !isAdmin ? '/inventory/dashboard' : '/dashboard')) : '/track')}
           >
-            <div className="w-7 h-7 rounded-lg bg-red-600 flex items-center justify-center text-white font-bold text-xs shadow-xs">
-              <Truck size={15} />
-            </div>
-            <span className="font-black text-sm tracking-wider text-red-600">RIKKEI_POST</span>
+            <img
+              src={logoRikkeiPost}
+              alt="Rikkei Post"
+              className="h-10 w-auto object-contain"
+            />
           </div>
 
           <div className="flex items-center space-x-2">
@@ -736,9 +764,10 @@ export const AppLayout: React.FC = () => {
             )}
           </div>
         </div>
+        <div className="block md:hidden h-14 flex-shrink-0" aria-hidden="true" />
 
-        {/* Desktop Header (>= md): Phần Xin chào + Tên người dùng di chuyển về phía bên phải sát với hình cái chuông thông báo */}
-        <Header className="bg-white px-6 hidden md:flex items-center justify-between border-b border-gray-200 h-16 shadow-xs">
+        {/* Desktop Header (>= md): Fixed nổi bật cố định trên cùng khi cuộn xem nội dung */}
+        <Header className="!bg-white/95 backdrop-blur-md !px-6 hidden md:flex items-center justify-between border-b border-gray-200/80 !h-16 !leading-normal shadow-[0_4px_20px_-4px_rgba(0,0,0,0.08)] md:!fixed md:top-0 md:right-0 md:left-[260px] z-30">
           {user ? (
             <>
               {/* Bên trái: Giữ khoảng trống hoặc nhãn hệ thống nhẹ & Link trang chủ */}
@@ -808,10 +837,11 @@ export const AppLayout: React.FC = () => {
             </>
           )}
         </Header>
+        <div className="hidden md:block h-16 flex-shrink-0" aria-hidden="true" />
 
         {/* Nội dung trang (có padding-bottom để tránh bị che bởi thanh Mobile Bottom Bar) */}
-        <Content className="p-2 sm:p-3 md:p-6 bg-gray-50 overflow-y-auto overflow-x-hidden max-w-full pb-24 md:pb-6">
-          <div className="max-w-7xl mx-auto w-full overflow-x-hidden">
+        <Content className="p-2 sm:p-3 md:p-6 bg-gray-50 overflow-x-clip max-w-full pb-24 md:pb-6">
+          <div className="max-w-7xl mx-auto w-full overflow-x-clip">
             <Outlet />
           </div>
         </Content>

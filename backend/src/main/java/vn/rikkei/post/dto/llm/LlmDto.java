@@ -45,7 +45,6 @@ public class LlmDto {
     @AllArgsConstructor
     @Builder
     public static class UpdateLlmConfigRequest {
-        @NotBlank(message = "Nhà cung cấp không được để trống")
         private String provider;
 
         @NotBlank(message = "Tên model không được để trống")
@@ -88,10 +87,11 @@ public class LlmDto {
     @AllArgsConstructor
     @Builder
     public static class TestKeyRequest {
+        private Long configId;
+
         @NotBlank(message = "Provider không được để trống")
         private String provider;
 
-        @NotBlank(message = "API Key không được để trống")
         private String apiKey;
 
         private String modelName;

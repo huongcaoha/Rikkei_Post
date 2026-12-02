@@ -47,6 +47,7 @@ export const BillingReconciliationPage: React.FC = () => {
   );
 
   const [activeTab, setActiveTab] = useState<'SHEETS' | 'TRANSACTIONS'>('SHEETS');
+  const [onlyMyTransactions, setOnlyMyTransactions] = useState<boolean>(true);
   const [wallet, setWallet] = useState<MerchantWallet | null>(null);
   const [loadingWallet, setLoadingWallet] = useState(false);
 
@@ -125,10 +126,11 @@ export const BillingReconciliationPage: React.FC = () => {
   };
 
   // Fetch Transactions
-  const fetchTransactions = async (page: number = 1) => {
+  const fetchTransactions = async (page: number = 1, onlyMine: boolean = onlyMyTransactions) => {
     try {
       setLoadingTx(true);
       const res = await billingApi.getWalletTransactions({
+        merchantId: isAdminOrStaff && onlyMine && user?.id ? user.id : undefined,
         page: page - 1,
         size: 10,
       });
@@ -146,7 +148,7 @@ export const BillingReconciliationPage: React.FC = () => {
   useEffect(() => {
     fetchWallet();
     fetchSheets(1);
-    fetchTransactions(1);
+    fetchTransactions(1, onlyMyTransactions);
   }, []);
 
   // Mở chi tiết bảng kê
@@ -550,7 +552,35 @@ export const BillingReconciliationPage: React.FC = () => {
                 </span>
               ),
               children: (
-                <div className="pt-2">
+                <div className="pt-2 space-y-3">
+                  {isAdminOrStaff && (
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        size="small"
+                        type={onlyMyTransactions ? 'primary' : 'default'}
+                        className={onlyMyTransactions ? 'bg-red-600 hover:bg-red-700' : ''}
+                        onClick={() => {
+                          setOnlyMyTransactions(true);
+                          setTxPage(1);
+                          fetchTransactions(1, true);
+                        }}
+                      >
+                        Ví cá nhân của tôi
+                      </Button>
+                      <Button
+                        size="small"
+                        type={!onlyMyTransactions ? 'primary' : 'default'}
+                        className={!onlyMyTransactions ? 'bg-red-600 hover:bg-red-700' : ''}
+                        onClick={() => {
+                          setOnlyMyTransactions(false);
+                          setTxPage(1);
+                          fetchTransactions(1, false);
+                        }}
+                      >
+                        Tất cả ví hệ thống
+                      </Button>
+                    </div>
+                  )}
                   <Table
                     dataSource={transactions}
                     rowKey="id"
@@ -576,6 +606,8 @@ export const BillingReconciliationPage: React.FC = () => {
                         dataIndex: 'transactionType',
                         key: 'transactionType',
                         render: (type) => {
+                          if (type === 'SALARY_PAYOUT') return <Tag color="green">💰 Nhận lương 3P</Tag>;
+                          if (type === 'EXPENSE_REIMBURSEMENT') return <Tag color="cyan">🧾 Giải ngân đề xuất chi</Tag>;
                           if (type === 'COD_PAYOUT') return <Tag color="green">Cộng tiền COD</Tag>;
                           if (type === 'WITHDRAWAL') return <Tag color="volcano">Rút tiền về NH</Tag>;
                           if (type === 'FEE_DEDUCTION') return <Tag color="orange">Trừ phí</Tag>;
@@ -587,7 +619,9 @@ export const BillingReconciliationPage: React.FC = () => {
                         key: 'amount',
                         align: 'right',
                         render: (_, r) => {
-                          const isPlus = r.transactionType === 'COD_PAYOUT' || r.transactionType === 'DEPOSIT';
+                          const isPlus = ['COD_PAYOUT', 'DEPOSIT', 'SALARY_PAYOUT', 'EXPENSE_REIMBURSEMENT'].includes(
+                            r.transactionType
+                          );
                           return (
                             <span className={`font-bold ${isPlus ? 'text-green-600' : 'text-red-600'}`}>
                               {isPlus ? '+' : '-'}{Number(r.amount).toLocaleString('vi-VN')} đ

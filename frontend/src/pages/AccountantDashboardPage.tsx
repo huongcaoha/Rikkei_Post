@@ -33,17 +33,27 @@ import {
   Wallet,
   PackageCheck,
   RotateCcw,
+  RefreshCw,
+  Edit,
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { payrollApi } from '../api/payroll';
 import { paymentVoucherApi } from '../api/voucher';
 import { AccountantDashboard, PayrollRecord, PaymentVoucher } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { AiExplanationPreview } from '../components/AiExplanationPreview';
+import { PayrollEditModal } from '../components/PayrollEditModal';
 
 const { RangePicker } = DatePicker;
 const { TextArea } = Input;
 
 export const AccountantDashboardPage: React.FC = () => {
+  const { user } = useAuth();
+  const userRoles: string[] = Array.isArray(user?.roles)
+    ? user.roles.map((r: any) => (typeof r === 'string' ? r : r.roleName))
+    : [];
+  const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
+
   const [loading, setLoading] = useState<boolean>(false);
   const [dashboardData, setDashboardData] = useState<AccountantDashboard | null>(null);
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([
@@ -64,8 +74,12 @@ export const AccountantDashboardPage: React.FC = () => {
   const [payrollYear, setPayrollYear] = useState<number>(dayjs().year());
   const [payrolls, setPayrolls] = useState<PayrollRecord[]>([]);
   const [payrollLoading, setPayrollLoading] = useState<boolean>(false);
+  const [payrollGenerating, setPayrollGenerating] = useState<boolean>(false);
+  const [recalculatingId, setRecalculatingId] = useState<number | null>(null);
   const [selectedPayroll, setSelectedPayroll] = useState<PayrollRecord | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState<boolean>(false);
+  const [editingPayroll, setEditingPayroll] = useState<PayrollRecord | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState<boolean>(false);
 
   // Load dashboard
   const loadDashboard = async () => {
@@ -160,6 +174,39 @@ export const AccountantDashboardPage: React.FC = () => {
       loadDashboard();
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Duyệt lương thất bại!');
+    }
+  };
+
+  // AI Generate Monthly Payroll (Accountant only)
+  const handleGeneratePayroll = async () => {
+    if (!isAccountant) return;
+    setPayrollGenerating(true);
+    try {
+      const list = await payrollApi.generateMonthlyPayroll({
+        month: payrollMonth,
+        year: payrollYear,
+      });
+      message.success(`AI đã tính toán bảng lương 3P tháng ${payrollMonth}/${payrollYear} cho ${list.length} nhân viên!`);
+      loadPayrolls();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Tính lương tự động thất bại!');
+    } finally {
+      setPayrollGenerating(false);
+    }
+  };
+
+  // Recalculate single employee payroll (Accountant only)
+  const handleRecalculateSinglePayroll = async (record: PayrollRecord) => {
+    if (!isAccountant) return;
+    setRecalculatingId(record.id);
+    try {
+      const updated = await payrollApi.recalculateSinglePayroll(record.id);
+      message.success(`Đã chấm lại lương cho ${record.employeeName} (${updated.netSalary?.toLocaleString()} đ)!`);
+      loadPayrolls();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Chấm lại lương thất bại!');
+    } finally {
+      setRecalculatingId(null);
     }
   };
 
@@ -686,18 +733,29 @@ export const AccountantDashboardPage: React.FC = () => {
                       >
                         Tải danh sách
                       </Button>
+                      {isAccountant && (
+                        <Button
+                          type="primary"
+                          icon={<Sparkles size={14} />}
+                          onClick={handleGeneratePayroll}
+                          loading={payrollGenerating}
+                          className="bg-purple-600 hover:bg-purple-700 font-semibold rounded-lg text-xs flex items-center"
+                        >
+                          Sử Dụng AI Tính Lương Tháng
+                        </Button>
+                      )}
                     </div>
 
                     <div className="text-xs text-gray-500 flex items-center gap-2">
                       <BrainCircuit size={16} className="text-purple-600" />
-                      <span>Công thức 3P: P1 (Vị trí) + P2 (Sản lượng) + P3 (Hiệu suất KPI) + Phụ cấp - Khấu trừ</span>
+                      <span>Công thức 3P: P1 (Vị trí) + P2 (Sản lượng) + P3 (Hiệu suất KPI) + Phụ cấp/Thưởng - Khấu trừ/Phạt</span>
                     </div>
                   </div>
 
                   <Table
                     dataSource={Array.isArray(payrolls) ? payrolls : []}
                     rowKey="id"
-                    loading={payrollLoading}
+                    loading={payrollLoading || payrollGenerating}
                     pagination={{ pageSize: 8 }}
                     columns={[
                       {
@@ -740,13 +798,15 @@ export const AccountantDashboardPage: React.FC = () => {
                         key: 'breakdown',
                         render: (_: any, r: PayrollRecord) => {
                           const totalAllowances = (r.fuelAllowance || 0) + (r.phoneAllowance || 0) + (r.otherAllowances || 0);
-                          const totalDeductions = (r.violationDeductions || 0) + (r.codPendingHolding || 0);
+                          const extraAdd = r.extraAdditions || 0;
+                          const totalDeductions = (r.violationDeductions || 0) + (r.codPendingHolding || 0) + (r.extraDeductions || 0);
                           return (
                             <div className="text-xs space-y-0.5">
                               <div>P1 (Vị trí): {r.baseSalaryP1?.toLocaleString()} đ</div>
                               <div>P2 (Sản lượng): <span className="font-semibold text-purple-700">{r.productionSalaryP2?.toLocaleString()} đ</span></div>
-                              <div>Phụ cấp: +{totalAllowances.toLocaleString()} đ</div>
-                              {totalDeductions > 0 && <div className="text-rose-600">Khấu trừ: -{totalDeductions.toLocaleString()} đ</div>}
+                              <div>P3 + Phụ cấp: +{(totalAllowances + (r.bonusKpiP3 || 0)).toLocaleString()} đ</div>
+                              {extraAdd > 0 && <div className="text-emerald-700 font-semibold">Thưởng/Tăng ca: +{extraAdd.toLocaleString()} đ</div>}
+                              {totalDeductions > 0 && <div className="text-rose-600 font-semibold">Khấu trừ/Phạt: -{totalDeductions.toLocaleString()} đ</div>}
                             </div>
                           );
                         },
@@ -771,7 +831,7 @@ export const AccountantDashboardPage: React.FC = () => {
                         title: 'Thao Tác',
                         key: 'action',
                         render: (_: any, r: PayrollRecord) => (
-                          <Space size="small">
+                          <Space size="small" wrap>
                             <Button
                               size="small"
                               icon={<Eye size={14} />}
@@ -783,16 +843,38 @@ export const AccountantDashboardPage: React.FC = () => {
                             >
                               Xem AI giải trình
                             </Button>
-                            {r.status === 'PENDING_ACCOUNTANT_APPROVAL' && (
-                              <Button
-                                size="small"
-                                type="primary"
-                                icon={<Send size={14} />}
-                                onClick={() => handleApprovePayroll(r)}
-                                className="bg-emerald-600 hover:bg-emerald-700 text-xs rounded-lg font-semibold"
-                              >
-                                Duyệt chi trả
-                              </Button>
+                            {isAccountant && r.status !== 'PAID' && (
+                              <>
+                                <Button
+                                  size="small"
+                                  icon={<RefreshCw size={14} />}
+                                  loading={recalculatingId === r.id}
+                                  onClick={() => handleRecalculateSinglePayroll(r)}
+                                  className="text-xs rounded-lg text-blue-700 border-blue-200"
+                                >
+                                  Chấm lại lương
+                                </Button>
+                                <Button
+                                  size="small"
+                                  icon={<Edit size={14} />}
+                                  onClick={() => {
+                                    setEditingPayroll(r);
+                                    setEditModalOpen(true);
+                                  }}
+                                  className="text-xs rounded-lg text-amber-700 border-amber-200"
+                                >
+                                  Sửa
+                                </Button>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  icon={<Send size={14} />}
+                                  onClick={() => handleApprovePayroll(r)}
+                                  className="bg-emerald-600 hover:bg-emerald-700 text-xs rounded-lg font-semibold"
+                                >
+                                  Duyệt chi trả
+                                </Button>
+                              </>
                             )}
                           </Space>
                         ),
@@ -847,7 +929,23 @@ export const AccountantDashboardPage: React.FC = () => {
           <Button key="close" onClick={() => setDetailModalOpen(false)} className="rounded-lg">
             Đóng
           </Button>,
-          selectedPayroll?.status === 'PENDING_ACCOUNTANT_APPROVAL' && (
+          isAccountant && selectedPayroll?.status !== 'PAID' && (
+            <Button
+              key="edit"
+              icon={<Edit size={15} />}
+              onClick={() => {
+                if (selectedPayroll) {
+                  setDetailModalOpen(false);
+                  setEditingPayroll(selectedPayroll);
+                  setEditModalOpen(true);
+                }
+              }}
+              className="rounded-lg font-semibold"
+            >
+              Sửa / Thêm khoản lương
+            </Button>
+          ),
+          isAccountant && selectedPayroll?.status !== 'PAID' && (
             <Button
               key="approve"
               type="primary"
@@ -922,6 +1020,21 @@ export const AccountantDashboardPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Modal Chỉnh Sửa Toàn Bộ Bảng Lương & Các Khoản Thưởng / Phạt */}
+      <PayrollEditModal
+        open={editModalOpen}
+        payroll={editingPayroll}
+        onCancel={() => {
+          setEditModalOpen(false);
+          setEditingPayroll(null);
+        }}
+        onSaved={() => {
+          setEditModalOpen(false);
+          setEditingPayroll(null);
+          loadPayrolls();
+        }}
+      />
     </div>
   );
 };

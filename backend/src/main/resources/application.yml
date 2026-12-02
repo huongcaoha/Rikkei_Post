@@ -6,6 +6,12 @@ spring:
   application:
     name: rikkei-post-backend
 
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 15MB
+      max-request-size: 20MB
+
   # Database Configuration (PostgreSQL 15+)
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/rkp_logistics}
@@ -98,6 +104,12 @@ payos:
   client-id: ${PAYOS_CLIENT_ID:e5c0e0cc-0052-48c5-812f-b7af34f6e754}
   api-key: ${PAYOS_API_KEY:99d78ade-4004-4f9a-bf98-9b6779465c16}
   checksum-key: ${PAYOS_CHECKSUM_KEY:51535e322adeb6f11211e3221246aa90b42862e014417132a29940b0246d6200}
+
+# Cloudinary Configuration for Post & Media Image Hosting
+cloudinary:
+  cloud-name: ${CLOUDINARY_CLOUD_NAME:dowtvwrtk}
+  api-key: ${CLOUDINARY_API_KEY:261763939812843}
+  api-secret: ${CLOUDINARY_API_SECRET:YgnscM2HQTVUkJZcSgeWV7UgBSw}
 
 # Automated Database Backup Configuration (Phương án 1 - Logical Dump & GZIP)
 backup:

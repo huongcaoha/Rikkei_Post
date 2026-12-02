@@ -16,4 +16,6 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
     Page<WalletTransaction> findByMerchantIdOrderByCreatedAtDesc(Long merchantId, Pageable pageable);
 
     List<WalletTransaction> findTop20ByMerchantIdOrderByCreatedAtDesc(Long merchantId);
+
+    boolean existsByReferenceCodeAndTransactionType(String referenceCode, String transactionType);
 }

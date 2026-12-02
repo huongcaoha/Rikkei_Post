@@ -23,7 +23,7 @@ public class PayrollController {
     private final PayrollService payrollService;
 
     @PostMapping("/generate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ResponseEntity<ApiResponse<List<PayrollRecordResponse>>> generateMonthlyPayroll(
             @Valid @RequestBody GeneratePayrollRequest request,
             @AuthenticationPrincipal CustomUserDetails currentUser
@@ -32,8 +32,36 @@ public class PayrollController {
         return ResponseEntity.ok(ApiResponse.success(list, "AI và Hệ thống đã tính toán bảng lương 3P tháng " + request.getMonth() + "/" + request.getYear() + " thành công!"));
     }
 
+    @PostMapping("/{id}/recalculate")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<PayrollRecordResponse>> recalculateSinglePayroll(
+            @PathVariable Long id,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        PayrollRecordResponse response = payrollService.recalculateSinglePayroll(id, currentUser);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã chấm lại bảng lương cho nhân viên " + response.getEmployeeName() + " từ dữ liệu chấm công & sản lượng thực tế!"));
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<PayrollRecordResponse>> getPayrollById(@PathVariable Long id) {
+        PayrollRecordResponse response = payrollService.getPayrollById(id);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<PayrollRecordResponse>> updatePayrollRecord(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdatePayrollRequest request,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        PayrollRecordResponse response = payrollService.updatePayrollRecord(id, request, currentUser);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã cập nhật bảng lương & các khoản thưởng/phạt cho " + response.getEmployeeName() + "!"));
+    }
+
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ResponseEntity<ApiResponse<List<PayrollRecordResponse>>> getPayrollList(
             @RequestParam(required = false) Integer month,
             @RequestParam(required = false) Integer year,
@@ -55,18 +83,28 @@ public class PayrollController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @GetMapping("/my/history")
+    public ResponseEntity<ApiResponse<List<PayrollRecordResponse>>> getMyPayrollHistory(
+            @RequestParam(required = false) Integer month,
+            @RequestParam(required = false) Integer year,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        List<PayrollRecordResponse> list = payrollService.getMyPayrollList(month, year, currentUser.getId());
+        return ResponseEntity.ok(ApiResponse.success(list));
+    }
+
     @PutMapping("/{id}/manager-approve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ResponseEntity<ApiResponse<PayrollRecordResponse>> managerApprovePayroll(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails currentUser
     ) {
         PayrollRecordResponse response = payrollService.managerApprovePayroll(id, currentUser);
-        return ResponseEntity.ok(ApiResponse.success(response, "Quản lý đã duyệt bảng lương và chuyển sang Kế toán xét duyệt chi trả!"));
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã duyệt bảng lương và chuyển sang bước xác nhận chi trả!"));
     }
 
     @PutMapping("/{id}/accountant-approve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ResponseEntity<ApiResponse<PayrollRecordResponse>> accountantApproveAndDisburse(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails currentUser
@@ -76,7 +114,7 @@ public class PayrollController {
     }
 
     @PostMapping("/batch-approve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ResponseEntity<ApiResponse<List<PayrollRecordResponse>>> batchAccountantApprove(
             @RequestBody List<Long> payrollIds,
             @AuthenticationPrincipal CustomUserDetails currentUser

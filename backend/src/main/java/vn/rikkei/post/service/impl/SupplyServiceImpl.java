@@ -1,8 +1,10 @@
 package vn.rikkei.post.service.impl;
 
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.config.RedisConfig;
@@ -15,6 +17,7 @@ import vn.rikkei.post.service.SupplyService;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -253,15 +256,35 @@ public class SupplyServiceImpl implements SupplyService {
     @Override
     @Transactional(readOnly = true)
     public List<SupplyDto.SupplyTicketResponse> getTickets(String ticketType, Long warehouseId) {
-        List<SupplyTicket> list;
-        if (warehouseId != null) {
-            list = ticketRepository.findByWarehouseIdOrderByCreatedAtDesc(warehouseId);
-        } else if (ticketType != null && !ticketType.isBlank() && !"ALL".equalsIgnoreCase(ticketType)) {
-            list = ticketRepository.findByTicketTypeOrderByCreatedAtDesc(ticketType.trim().toUpperCase());
-        } else {
-            list = ticketRepository.findAllByOrderByCreatedAtDesc();
+        return getTickets(ticketType, warehouseId, null, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SupplyDto.SupplyTicketResponse> getTickets(String ticketType, Long warehouseId, LocalDate startDate, LocalDate endDate) {
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new IllegalArgumentException("Từ ngày không được lớn hơn Đến ngày!");
         }
-        return list.stream().map(this::mapToTicketResponse).toList();
+
+        Specification<SupplyTicket> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (warehouseId != null) {
+                predicates.add(cb.equal(root.get("warehouse").get("id"), warehouseId));
+            }
+            if (ticketType != null && !ticketType.isBlank() && !"ALL".equalsIgnoreCase(ticketType)) {
+                predicates.add(cb.equal(root.get("ticketType"), ticketType.trim().toUpperCase()));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(LocalTime.MAX)));
+            }
+            query.orderBy(cb.desc(root.get("createdAt")));
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return ticketRepository.findAll(spec).stream().map(this::mapToTicketResponse).toList();
     }
 
     @Override
@@ -290,12 +313,17 @@ public class SupplyServiceImpl implements SupplyService {
 
         String initialStatus = "EXPORT".equalsIgnoreCase(type) ? "CHO_XAC_NHAN" : "COMPLETED";
 
+        Warehouse targetPo = req.getTargetPostOfficeId() != null
+                ? postOfficeRepository.findById(req.getTargetPostOfficeId()).orElse(null)
+                : null;
+        String resolvedPoName = targetPo != null ? targetPo.getName() : req.getTargetPostOfficeName();
+
         SupplyTicket ticket = SupplyTicket.builder()
                 .ticketCode(ticketCode)
                 .ticketType(type)
                 .warehouse(warehouse)
-                .targetPostOfficeId(req.getTargetPostOfficeId())
-                .targetPostOfficeName(req.getTargetPostOfficeName())
+                .targetPostOfficeId(targetPo != null ? targetPo.getId() : req.getTargetPostOfficeId())
+                .targetPostOfficeName(resolvedPoName)
                 .partnerOrSupplier(req.getPartnerOrSupplier())
                 .reason(req.getReason())
                 .status(initialStatus)
@@ -393,8 +421,9 @@ public class SupplyServiceImpl implements SupplyService {
         }
 
         if (req.getTargetPostOfficeId() != null) {
-            ticket.setTargetPostOfficeId(req.getTargetPostOfficeId());
-            ticket.setTargetPostOfficeName(req.getTargetPostOfficeName());
+            Warehouse targetPo = postOfficeRepository.findById(req.getTargetPostOfficeId()).orElse(null);
+            ticket.setTargetPostOfficeId(targetPo != null ? targetPo.getId() : req.getTargetPostOfficeId());
+            ticket.setTargetPostOfficeName(targetPo != null ? targetPo.getName() : req.getTargetPostOfficeName());
         }
         if (req.getPartnerOrSupplier() != null) {
             ticket.setPartnerOrSupplier(req.getPartnerOrSupplier());
@@ -486,8 +515,11 @@ public class SupplyServiceImpl implements SupplyService {
             if (ticket.getTargetPostOfficeId() != null) {
                 po = postOfficeRepository.findById(ticket.getTargetPostOfficeId()).orElse(null);
             }
-            String poName = ticket.getTargetPostOfficeName();
-            if (poName == null && po != null) poName = po.getName();
+            // Luôn ưu tiên lấy tên chuẩn theo Warehouse ID trong DB để tránh lệch ID và Tên
+            String poName = po != null ? po.getName() : ticket.getTargetPostOfficeName();
+            if (po != null) {
+                ticket.setTargetPostOfficeName(po.getName());
+            }
             String poCode = po != null ? po.getCode() : null;
             String poType = po != null ? po.getType() : null;
 
@@ -632,12 +664,18 @@ public class SupplyServiceImpl implements SupplyService {
     public SupplyDto.RecallTicketResponse createRecallTicket(SupplyDto.CreateRecallRequest req, Long userId) {
         User requester = userId != null ? userRepository.findById(userId).orElse(null) : null;
 
-        String poName = req.getPostOfficeName();
-        if (poName == null || poName.isBlank()) {
-            Warehouse po = postOfficeRepository.findById(req.getPostOfficeId()).orElse(null);
-            if (po != null) poName = po.getName();
-            else if (requester != null && requester.getPostOfficeName() != null) poName = requester.getPostOfficeName();
-            else poName = "Bưu cục ID " + req.getPostOfficeId();
+        Warehouse po = req.getPostOfficeId() != null
+                ? postOfficeRepository.findById(req.getPostOfficeId()).orElse(null)
+                : null;
+        String poName;
+        if (po != null) {
+            poName = po.getName();
+        } else if (req.getPostOfficeName() != null && !req.getPostOfficeName().isBlank()) {
+            poName = req.getPostOfficeName();
+        } else if (requester != null && requester.getPostOfficeName() != null) {
+            poName = requester.getPostOfficeName();
+        } else {
+            poName = "Bưu cục ID " + req.getPostOfficeId();
         }
 
         String datePart = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyMMdd"));
@@ -677,6 +715,16 @@ public class SupplyServiceImpl implements SupplyService {
         List<EquipmentRecallItem> recallItems = new ArrayList<>();
 
         if (req.getItems() != null && !req.getItems().isEmpty()) {
+            // Kiểm tra tổng số lượng thu hồi theo từng vật tư không vượt quá số lượng đang cấp phát tại bưu cục
+            Map<Long, Integer> requestedQtyByItem = new java.util.HashMap<>();
+            for (SupplyDto.RecallItemRequest itemReq : req.getItems()) {
+                int itemQty = itemReq.getQuantity() != null && itemReq.getQuantity() > 0 ? itemReq.getQuantity() : 1;
+                requestedQtyByItem.merge(itemReq.getSupplyItemId(), itemQty, Integer::sum);
+            }
+            for (Map.Entry<Long, Integer> entry : requestedQtyByItem.entrySet()) {
+                validatePostOfficeAssetForRecall(req.getPostOfficeId(), poName, entry.getKey(), entry.getValue());
+            }
+
             totalQty = 0;
             StringBuilder nameSummary = new StringBuilder();
             StringBuilder descSummary = new StringBuilder();
@@ -712,6 +760,7 @@ public class SupplyServiceImpl implements SupplyService {
             damageDesc = descSummary.toString();
             ticket.setSupplyItemId(req.getItems().get(0).getSupplyItemId());
         } else if (req.getSupplyItemId() != null) {
+            validatePostOfficeAssetForRecall(req.getPostOfficeId(), poName, req.getSupplyItemId(), totalQty);
             SupplyItem sItem = getItemById(req.getSupplyItemId());
             EquipmentRecallItem ri = EquipmentRecallItem.builder()
                     .recallTicket(ticket)
@@ -789,17 +838,8 @@ public class SupplyServiceImpl implements SupplyService {
 
                     // Trừ khỏi tài sản quản lý tại Kho / Bưu cục
                     if (ticket.getPostOfficeId() != null && ri.getSupplyItem() != null) {
-                        Optional<PostOfficeSupplyInventory> optPoAsset = postOfficeAssetRepository
-                                .findByPostOfficeIdAndSupplyItemId(ticket.getPostOfficeId(), ri.getSupplyItem().getId());
-                        if (optPoAsset.isPresent()) {
-                            PostOfficeSupplyInventory poAsset = optPoAsset.get();
-                            int curQty = poAsset.getQuantity() != null ? poAsset.getQuantity() : 0;
-                            poAsset.setQuantity(Math.max(0, curQty - ri.getQuantity()));
-                            poAsset.setLastRecalledAt(LocalDateTime.now());
-                            postOfficeAssetRepository.save(poAsset);
-                            log.info("Kho/Bưu cục [{}] đã bị trừ {} {} do thu hồi hỏng", 
-                                    poAsset.getPostOfficeName(), ri.getQuantity(), ri.getItemName());
-                        }
+                        deductPostOfficeAssetOnRecall(ticket.getPostOfficeId(), ticket.getPostOfficeName(),
+                                ri.getSupplyItem().getId(), ri.getQuantity(), ri.getItemName());
                     }
                 }
             } else if (ticket.getSupplyItemId() != null) {
@@ -817,17 +857,8 @@ public class SupplyServiceImpl implements SupplyService {
                 log.info("Kho [{}] đã cộng dồn {} vật tư hỏng [{}]", wh.getName(), qty, sItem.getItemName());
 
                 if (ticket.getPostOfficeId() != null) {
-                    Optional<PostOfficeSupplyInventory> optPoAsset = postOfficeAssetRepository
-                            .findByPostOfficeIdAndSupplyItemId(ticket.getPostOfficeId(), sItem.getId());
-                    if (optPoAsset.isPresent()) {
-                        PostOfficeSupplyInventory poAsset = optPoAsset.get();
-                        int curQty = poAsset.getQuantity() != null ? poAsset.getQuantity() : 0;
-                        poAsset.setQuantity(Math.max(0, curQty - qty));
-                        poAsset.setLastRecalledAt(LocalDateTime.now());
-                        postOfficeAssetRepository.save(poAsset);
-                        log.info("Kho/Bưu cục [{}] đã bị trừ {} {} do thu hồi hỏng", 
-                                poAsset.getPostOfficeName(), qty, sItem.getItemName());
-                    }
+                    deductPostOfficeAssetOnRecall(ticket.getPostOfficeId(), ticket.getPostOfficeName(),
+                            sItem.getId(), qty, sItem.getItemName());
                 }
             }
         }
@@ -836,6 +867,46 @@ public class SupplyServiceImpl implements SupplyService {
         redisService.evictSupplyCache();
         log.info("Quản lý kho đã thu hồi thành công tài sản hỏng phiếu: {} (Trạng thái: DA_THU_HOI)", saved.getTicketCode());
         return mapToRecallResponse(saved);
+    }
+
+    private void validatePostOfficeAssetForRecall(Long postOfficeId, String postOfficeName, Long supplyItemId, int requestedQty) {
+        if (postOfficeId == null || supplyItemId == null) {
+            throw new IllegalArgumentException("Thiếu thông tin bưu cục hoặc loại thiết bị báo hỏng!");
+        }
+        SupplyItem sItem = getItemById(supplyItemId);
+        PostOfficeSupplyInventory poAsset = postOfficeAssetRepository
+                .findByPostOfficeIdAndSupplyItemId(postOfficeId, supplyItemId)
+                .orElse(null);
+        int availableQty = (poAsset != null && poAsset.getQuantity() != null) ? poAsset.getQuantity() : 0;
+        if (availableQty <= 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Bưu cục/Kho [%s] không có thiết bị [%s] được cấp phát (số lượng hiện có = 0)!",
+                    postOfficeName, sItem.getItemName()));
+        }
+        if (requestedQty > availableQty) {
+            throw new IllegalArgumentException(String.format(
+                    "Thiết bị [%s] tại [%s] hiện chỉ được cấp phát %d %s, không thể thu hồi %d!",
+                    sItem.getItemName(), postOfficeName, availableQty, sItem.getUnit(), requestedQty));
+        }
+    }
+
+    private void deductPostOfficeAssetOnRecall(Long postOfficeId, String postOfficeName, Long supplyItemId, int recallQty, String itemName) {
+        PostOfficeSupplyInventory poAsset = postOfficeAssetRepository
+                .findByPostOfficeIdAndSupplyItemId(postOfficeId, supplyItemId)
+                .orElseThrow(() -> new IllegalStateException(String.format(
+                        "Không tìm thấy dữ liệu tài sản [%s] đã cấp phát cho [%s] để trừ tồn kho!",
+                        itemName, postOfficeName != null ? postOfficeName : ("ID " + postOfficeId))));
+        int curQty = poAsset.getQuantity() != null ? poAsset.getQuantity() : 0;
+        if (curQty < recallQty) {
+            throw new IllegalStateException(String.format(
+                    "Tài sản [%s] tại [%s] hiện chỉ còn %d, không đủ để trừ %d khi xác nhận thu hồi!",
+                    itemName, poAsset.getPostOfficeName(), curQty, recallQty));
+        }
+        poAsset.setQuantity(curQty - recallQty);
+        poAsset.setLastRecalledAt(LocalDateTime.now());
+        postOfficeAssetRepository.save(poAsset);
+        log.info("Kho/Bưu cục [{}] đã bị trừ {} {} (Còn lại: {}) do xác nhận thu hồi hỏng",
+                poAsset.getPostOfficeName(), recallQty, itemName, poAsset.getQuantity());
     }
 
     // ================= VẬT TƯ & TÀI SẢN CẤP CHO KHO HUB / BƯU CỤC =================

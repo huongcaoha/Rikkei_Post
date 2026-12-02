@@ -18,7 +18,9 @@ import {
   Row,
   Col,
   Alert,
+  Tabs,
 } from 'antd';
+import { useNavigate } from 'react-router-dom';
 import {
   KeyRound,
   Plus,
@@ -27,19 +29,22 @@ import {
   Trash2,
   CheckCircle2,
   XCircle,
-  Clock,
   Sparkles,
   ShieldCheck,
   Zap,
   Globe,
   Sliders,
   Cpu,
+  ShoppingBag,
+  ExternalLink,
 } from 'lucide-react';
-import { adminAiApi, LlmConfigItem, CreateLlmConfigRequest, UpdateLlmConfigRequest } from '../../api/adminAi';
+import { adminAiApi, LlmConfigItem, CreateLlmConfigRequest, UpdateLlmConfigRequest, SystemApiKeyItem } from '../../api/adminAi';
 
 export const AdminLlmConfigPage: React.FC = () => {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState<boolean>(false);
   const [configs, setConfigs] = useState<LlmConfigItem[]>([]);
+  const [systemKeys, setSystemKeys] = useState<SystemApiKeyItem[]>([]);
   const [testingId, setTestingId] = useState<number | null>(null);
 
   // Modal State
@@ -53,10 +58,14 @@ export const AdminLlmConfigPage: React.FC = () => {
   const fetchConfigs = async () => {
     setLoading(true);
     try {
-      const data = await adminAiApi.getLlmConfigs();
-      setConfigs(data || []);
+      const [llmData, sysData] = await Promise.all([
+        adminAiApi.getLlmConfigs(),
+        adminAiApi.getSystemKeys().catch(() => []),
+      ]);
+      setConfigs(llmData || []);
+      setSystemKeys(sysData || []);
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Lỗi khi tải danh sách cấu hình LLM');
+      message.error(err.response?.data?.message || 'Lỗi khi tải danh sách cấu hình API Key');
     } finally {
       setLoading(false);
     }
@@ -77,7 +86,7 @@ export const AdminLlmConfigPage: React.FC = () => {
       maxTokens: 2048,
       isActive: true,
       isDefault: configs.length === 0,
-      description: 'Cấu hình mô hình xử lý CSKH & Phân tích',
+      notes: 'Cấu hình mô hình xử lý CSKH & Phân tích',
     });
     setIsModalOpen(true);
   };
@@ -90,19 +99,19 @@ export const AdminLlmConfigPage: React.FC = () => {
       provider: record.provider,
       modelName: record.modelName,
       apiKey: '', // Để trống nếu không muốn đổi key
-      baseUrl: record.baseUrl,
+      apiEndpoint: record.apiEndpoint,
       temperature: record.temperature,
       maxTokens: record.maxTokens,
       isActive: record.isActive,
       isDefault: record.isDefault,
-      description: record.description,
+      notes: record.notes,
     });
     setIsModalOpen(true);
   };
 
   const handleTestInModal = async () => {
     try {
-      const values = await form.validateFields(['provider', 'apiKey', 'modelName', 'baseUrl']);
+      const values = await form.validateFields(['provider', 'apiKey', 'modelName', 'apiEndpoint']);
       if (!values.apiKey && !editingConfig) {
         message.warning('Vui lòng nhập API Key để kiểm tra');
         return;
@@ -111,10 +120,11 @@ export const AdminLlmConfigPage: React.FC = () => {
       setTestResult(null);
 
       const res = await adminAiApi.testLlmKey({
+        configId: editingConfig?.id,
         provider: values.provider,
-        apiKey: values.apiKey || 'REUSE_CURRENT',
+        apiKey: values.apiKey?.trim() || '',
         modelName: values.modelName,
-        baseUrl: values.baseUrl,
+        apiEndpoint: values.apiEndpoint,
       });
 
       setTestResult(res);
@@ -138,10 +148,11 @@ export const AdminLlmConfigPage: React.FC = () => {
     setTestingId(record.id);
     try {
       const res = await adminAiApi.testLlmKey({
+        configId: record.id,
         provider: record.provider,
-        apiKey: '', // Server sẽ dùng apiKey hiện tại của cấu hình này
+        apiKey: '', // Server sẽ dùng apiKey hiện tại trong DB theo configId
         modelName: record.modelName,
-        baseUrl: record.baseUrl,
+        apiEndpoint: record.apiEndpoint,
       });
       if (res.success) {
         message.success(`Key ${record.provider} hợp lệ! Độ trễ: ${res.latencyMs} ms`);
@@ -183,31 +194,32 @@ export const AdminLlmConfigPage: React.FC = () => {
 
       if (editingConfig) {
         const payload: UpdateLlmConfigRequest = {
+          provider: values.provider,
           modelName: values.modelName,
           apiKey: values.apiKey?.trim() ? values.apiKey.trim() : undefined,
-          baseUrl: values.baseUrl,
+          apiEndpoint: values.apiEndpoint,
           temperature: values.temperature,
           maxTokens: values.maxTokens,
           isActive: values.isActive,
           isDefault: values.isDefault,
-          description: values.description,
+          notes: values.notes,
         };
         await adminAiApi.updateLlmConfig(editingConfig.id, payload);
-        message.success('Cập nhật cấu hình LLM thành công');
+        message.success('Cập nhật cấu hình API Key thành công');
       } else {
         const payload: CreateLlmConfigRequest = {
           provider: values.provider,
           modelName: values.modelName,
           apiKey: values.apiKey.trim(),
-          baseUrl: values.baseUrl,
+          apiEndpoint: values.apiEndpoint,
           temperature: values.temperature,
           maxTokens: values.maxTokens,
           isActive: values.isActive,
           isDefault: values.isDefault,
-          description: values.description,
+          notes: values.notes,
         };
         await adminAiApi.createLlmConfig(payload);
-        message.success('Thêm cấu hình LLM thành công');
+        message.success('Thêm cấu hình API Key thành công');
       }
 
       setIsModalOpen(false);
@@ -265,9 +277,9 @@ export const AdminLlmConfigPage: React.FC = () => {
               {record.maskedApiKey}
             </code>
           </div>
-          {record.baseUrl && (
+          {record.apiEndpoint && (
             <span className="text-xs text-gray-400 flex items-center gap-1">
-              <Globe className="w-3 h-3" /> {record.baseUrl}
+              <Globe className="w-3 h-3" /> {record.apiEndpoint}
             </span>
           )}
         </Space>
@@ -284,7 +296,7 @@ export const AdminLlmConfigPage: React.FC = () => {
       ),
     },
     {
-      title: 'Trạng Thái & Kiểm Tra',
+      title: 'Trạng Thái & Hoạt Động',
       key: 'status',
       render: (_: any, record: LlmConfigItem) => {
         return (
@@ -297,29 +309,21 @@ export const AdminLlmConfigPage: React.FC = () => {
                 </span>
               }
             />
-            {record.lastTestedAt ? (
-              <div className="flex items-center gap-1 text-xs">
-                {record.lastTestStatus === 'SUCCESS' ? (
-                  <span className="text-emerald-600 flex items-center gap-1 font-mono">
-                    <CheckCircle2 className="w-3 h-3" /> {record.lastTestLatencyMs} ms
-                  </span>
-                ) : (
-                  <span className="text-red-500 flex items-center gap-1">
-                    <XCircle className="w-3 h-3" /> Lỗi kết nối
-                  </span>
-                )}
-              </div>
+            {record.lastUsedAt ? (
+              <span className="text-xs text-emerald-600 font-mono">
+                Dùng lần cuối: {new Date(record.lastUsedAt).toLocaleDateString('vi-VN')}
+              </span>
             ) : (
-              <span className="text-xs text-gray-400 italic">Chưa kiểm tra</span>
+              <span className="text-xs text-gray-400 italic">Sẵn sàng kết nối</span>
             )}
           </Space>
         );
       },
     },
     {
-      title: 'Mô Tả',
-      dataIndex: 'description',
-      key: 'description',
+      title: 'Ghi Chú',
+      dataIndex: 'notes',
+      key: 'notes',
       render: (text: string) => <span className="text-xs text-gray-500 max-w-xs block truncate">{text || '—'}</span>,
     },
     {
@@ -369,9 +373,52 @@ export const AdminLlmConfigPage: React.FC = () => {
 
   const defaultKey = configs.find((c) => c.isDefault);
   const activeCount = configs.filter((c) => c.isActive).length;
+  const configuredSysCount = systemKeys.filter((s) => s.configured).length;
+
+  const systemKeyColumns = [
+    {
+      title: 'Dịch Vụ / Cổng Tích Hợp',
+      dataIndex: 'serviceName',
+      key: 'serviceName',
+      render: (name: string, r: SystemApiKeyItem) => (
+        <div>
+          <div className="font-bold text-gray-800 text-sm">{name}</div>
+          <div className="text-xs text-gray-500">{r.description}</div>
+        </div>
+      ),
+    },
+    {
+      title: 'Nhóm',
+      dataIndex: 'category',
+      key: 'category',
+      render: (cat: string) => <Tag color="blue" className="font-mono text-xs">{cat}</Tag>,
+    },
+    {
+      title: 'Identifier / Cloud Name / App ID',
+      dataIndex: 'identifier',
+      key: 'identifier',
+      render: (val: string) => <code className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-xs font-mono">{val}</code>,
+    },
+    {
+      title: 'Mặt Nạ API Key / Secret',
+      dataIndex: 'maskedKey',
+      key: 'maskedKey',
+      render: (val: string) => <code className="bg-gray-100 text-gray-800 px-2 py-0.5 rounded text-xs font-mono font-semibold">{val}</code>,
+    },
+    {
+      title: 'Trạng Thái',
+      dataIndex: 'configured',
+      key: 'configured',
+      render: (ok: boolean) => ok ? (
+        <Tag color="success" className="font-semibold">Đang hoạt động</Tag>
+      ) : (
+        <Tag color="warning">Chưa cấu hình</Tag>
+      ),
+    },
+  ];
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-2 sm:p-4 space-y-6">
       {/* Tiêu đề trang & Nút hành động */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
         <div>
@@ -380,14 +427,20 @@ export const AdminLlmConfigPage: React.FC = () => {
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-gray-900">Quản Trị API Key LLM Động</h1>
+              <h1 className="text-xl font-bold text-gray-900">Quản Lý API Key Hệ Thống & AI LLM</h1>
               <p className="text-xs text-gray-500">
-                Lưu trữ an toàn, chuyển đổi nóng API Key (Gemini, OpenAI, Anthropic, DeepSeek) không cần restart server
+                Quản trị tập trung toàn bộ API Key AI (Gemini, OpenAI, Anthropic, DeepSeek), Cloudinary, PayOS, SSO và Open API Sàn TMĐT
               </p>
             </div>
           </div>
         </div>
-        <Space>
+        <Space wrap>
+          <Button
+            icon={<ShoppingBag className="w-4 h-4 text-orange-600" />}
+            onClick={() => navigate('/ecommerce/channels')}
+          >
+            Open API Sàn TMĐT <ExternalLink className="w-3 h-3 ml-1 inline" />
+          </Button>
           <Button icon={<RefreshCw className="w-4 h-4" />} onClick={fetchConfigs} loading={loading}>
             Làm mới
           </Button>
@@ -397,7 +450,7 @@ export const AdminLlmConfigPage: React.FC = () => {
             className="bg-red-600 hover:bg-red-700 font-medium"
             onClick={handleOpenCreateModal}
           >
-            Thêm Cấu Hình LLM
+            Thêm API Key LLM
           </Button>
         </Space>
       </div>
@@ -408,7 +461,7 @@ export const AdminLlmConfigPage: React.FC = () => {
           <Card className="shadow-sm border-gray-100" bodyStyle={{ padding: '16px 20px' }}>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-gray-500 font-medium">Model Đang Sử Dụng</p>
+                <p className="text-xs text-gray-500 font-medium">Model AI Mặc Định</p>
                 <h3 className="text-lg font-bold text-gray-800 mt-1">
                   {defaultKey ? defaultKey.provider : 'Chưa thiết lập'}
                 </h3>
@@ -425,14 +478,14 @@ export const AdminLlmConfigPage: React.FC = () => {
           <Card className="shadow-sm border-gray-100" bodyStyle={{ padding: '16px 20px' }}>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-gray-500 font-medium">Độ Trễ Phản Hồi (Latency)</p>
-                <h3 className="text-lg font-bold text-emerald-600 mt-1">
-                  {defaultKey?.lastTestLatencyMs ? `${defaultKey.lastTestLatencyMs} ms` : 'Sẵn sàng'}
+                <p className="text-xs text-gray-500 font-medium">Key LLM Hoạt Động</p>
+                <h3 className="text-lg font-bold text-purple-700 mt-1">
+                  {activeCount} / {configs.length}
                 </h3>
-                <span className="text-xs text-gray-400">Đo lường thời gian thực</span>
+                <span className="text-xs text-gray-400">Chuyển đổi nóng không cần restart</span>
               </div>
-              <div className="w-10 h-10 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600">
-                <Zap className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-full bg-purple-50 flex items-center justify-center text-purple-600">
+                <Sliders className="w-5 h-5" />
               </div>
             </div>
           </Card>
@@ -442,14 +495,14 @@ export const AdminLlmConfigPage: React.FC = () => {
           <Card className="shadow-sm border-gray-100" bodyStyle={{ padding: '16px 20px' }}>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-gray-500 font-medium">Cấu Hình Đang Kích Hoạt</p>
-                <h3 className="text-lg font-bold text-purple-700 mt-1">
-                  {activeCount} / {configs.length}
+                <p className="text-xs text-gray-500 font-medium">Cổng API Hệ Thống</p>
+                <h3 className="text-lg font-bold text-emerald-600 mt-1">
+                  {configuredSysCount} / {systemKeys.length} Đã kết nối
                 </h3>
-                <span className="text-xs text-gray-400">Sẵn sàng dự phòng (Fallback)</span>
+                <span className="text-xs text-gray-400">Cloudinary, PayOS, OAuth2</span>
               </div>
-              <div className="w-10 h-10 rounded-full bg-purple-50 flex items-center justify-center text-purple-600">
-                <Sliders className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600">
+                <Zap className="w-5 h-5" />
               </div>
             </div>
           </Card>
@@ -481,13 +534,10 @@ export const AdminLlmConfigPage: React.FC = () => {
         description={
           <div className="text-xs text-gray-600 mt-1 space-y-1">
             <p>
-              • <strong>Bảo vệ API Key:</strong> Toàn bộ API Key khi lưu vào Database đều được mã hóa và chỉ trả về dạng mặt nạ (e.g., <code className="font-mono bg-gray-100 px-1">AIzaSy***kL89</code>).
+              • <strong>Bảo vệ API Key:</strong> Toàn bộ API Key được lưu bảo mật và chỉ hiển thị dạng mặt nạ (ví dụ <code className="font-mono bg-gray-100 px-1">AIzaSy***kL89</code>), không bao giờ gửi Secret gốc xuống trình duyệt.
             </p>
             <p>
-              • <strong>Zero-downtime Switch:</strong> Khi một API Key bị hết hạn ngạch (quota) hoặc bị lộ, bạn chỉ cần thêm Key mới và bấm <em>Đặt làm mặc định</em>. Mọi dịch vụ AI (Trợ lý CSKH, RAG Search, Auto-Blogging) sẽ chuyển sang Key mới ngay lập tức mà không gián đoạn người dùng.
-            </p>
-            <p>
-              • <strong>Chống Prompt Injection:</strong> Mọi truy vấn người dùng đều được bọc qua bộ đệm sandbox <code className="font-mono bg-gray-100 px-1">&lt;user_query&gt;</code> và lọc kiểm các mẫu câu chiếm quyền điều khiển (jailbreak/override).
+              • <strong>Zero-downtime Switch:</strong> Khi một API Key AI hết hạn ngạch (quota), chỉ cần thêm Key mới và bấm <em>Mặc định</em>. Cache Redis tự động làm mới để trợ lý CSKH, RAG và Auto-Blogging sử dụng Key mới ngay lập tức.
             </p>
           </div>
         }
@@ -496,15 +546,49 @@ export const AdminLlmConfigPage: React.FC = () => {
         className="rounded-lg border-blue-100 bg-blue-50/50"
       />
 
-      {/* Bảng danh sách Cấu hình */}
-      <Card className="shadow-sm border-gray-100 rounded-xl" bodyStyle={{ padding: '12px' }}>
-        <Table
-          dataSource={configs}
-          columns={columns}
-          rowKey="id"
-          loading={loading}
-          pagination={false}
-          locale={{ emptyText: 'Chưa có cấu hình API Key nào. Vui lòng bấm Thêm Cấu Hình LLM.' }}
+      {/* Tabs Quản Lý API Key */}
+      <Card className="shadow-sm border-gray-100 rounded-xl" bodyStyle={{ padding: '12px 16px' }}>
+        <Tabs
+          defaultActiveKey="llm"
+          items={[
+            {
+              key: 'llm',
+              label: (
+                <span className="font-semibold flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-red-600" />
+                  API Key Mô Hình AI LLM ({configs.length})
+                </span>
+              ),
+              children: (
+                <Table
+                  dataSource={configs}
+                  columns={columns}
+                  rowKey="id"
+                  loading={loading}
+                  pagination={false}
+                  locale={{ emptyText: 'Chưa có cấu hình API Key LLM nào. Vui lòng bấm Thêm API Key LLM.' }}
+                />
+              ),
+            },
+            {
+              key: 'system',
+              label: (
+                <span className="font-semibold flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  API Key Tích Hợp Hệ Thống ({systemKeys.length})
+                </span>
+              ),
+              children: (
+                <Table
+                  dataSource={systemKeys}
+                  columns={systemKeyColumns}
+                  rowKey="serviceName"
+                  loading={loading}
+                  pagination={false}
+                />
+              ),
+            },
+          ]}
         />
       </Card>
 
@@ -513,7 +597,7 @@ export const AdminLlmConfigPage: React.FC = () => {
         title={
           <div className="flex items-center gap-2 text-base font-bold text-gray-800">
             <KeyRound className="w-5 h-5 text-red-600" />
-            {editingConfig ? 'Chỉnh Sửa Cấu Hình LLM' : 'Thêm Cấu Hình API Key Mới'}
+            {editingConfig ? 'Chỉnh Sửa Cấu Hình API Key LLM' : 'Thêm Cấu Hình API Key Mới'}
           </div>
         }
         open={isModalOpen}
@@ -535,7 +619,7 @@ export const AdminLlmConfigPage: React.FC = () => {
                     if (suggestion) {
                       form.setFieldsValue({
                         modelName: suggestion.model,
-                        description: suggestion.desc,
+                        notes: suggestion.desc,
                       });
                     }
                   }}
@@ -579,8 +663,8 @@ export const AdminLlmConfigPage: React.FC = () => {
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
-                name="baseUrl"
-                label={<span className="font-semibold text-xs">Base URL (Tùy chọn cho Proxy hoặc Private Gateway)</span>}
+                name="apiEndpoint"
+                label={<span className="font-semibold text-xs">API Endpoint (Tùy chọn cho Proxy / Gateway)</span>}
               >
                 <Input placeholder="Để trống nếu dùng API chuẩn chính thức" />
               </Form.Item>
@@ -603,26 +687,26 @@ export const AdminLlmConfigPage: React.FC = () => {
             </Col>
           </Row>
 
-          <Form.Item name="description" label={<span className="font-semibold text-xs">Ghi chú mục đích sử dụng</span>}>
+          <Form.Item name="notes" label={<span className="font-semibold text-xs">Ghi chú mục đích sử dụng</span>}>
             <Input placeholder="Ghi chú về dự án, hạn ngạch mức chi tiêu hoặc mục đích sử dụng..." />
           </Form.Item>
 
-          <Row gutter={16}>
+          <Row gutter={16} className="mb-4">
             <Col span={12}>
-              <Form.Item name="isActive" valuePropName="checked">
-                <div className="flex items-center gap-2">
-                  <Switch defaultChecked />
-                  <span className="text-xs font-medium">Kích hoạt cấu hình này</span>
-                </div>
-              </Form.Item>
+              <div className="flex items-center gap-2">
+                <Form.Item name="isActive" valuePropName="checked" noStyle>
+                  <Switch />
+                </Form.Item>
+                <span className="text-xs font-medium">Kích hoạt cấu hình này</span>
+              </div>
             </Col>
             <Col span={12}>
-              <Form.Item name="isDefault" valuePropName="checked">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2">
+                <Form.Item name="isDefault" valuePropName="checked" noStyle>
                   <Switch />
-                  <span className="text-xs font-medium">Đặt làm mô hình LLM mặc định</span>
-                </div>
-              </Form.Item>
+                </Form.Item>
+                <span className="text-xs font-medium">Đặt làm mô hình LLM mặc định</span>
+              </div>
             </Col>
           </Row>
 

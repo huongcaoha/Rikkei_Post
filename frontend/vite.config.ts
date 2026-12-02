@@ -1,6 +1,25 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const sharedAllowedHosts = [
+  'huongcaoha.site',
+  '.huongcaoha.site',
+  'localhost',
+  '127.0.0.1',
+]
+
+const sharedProxy = {
+  '/api': {
+    target: 'http://localhost:8080',
+    changeOrigin: true,
+  },
+  '/ws-logistics': {
+    target: 'http://localhost:8080',
+    ws: true,
+    changeOrigin: true,
+  },
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
@@ -10,24 +29,17 @@ export default defineConfig({
   server: {
     host: '0.0.0.0', // Lắng nghe trên mọi interface mạng
     port: 3000,
+    hmr: false, // Tránh Vite HMR WebSocket tự động reload trang khi chạy qua Cloudflare Tunnel (huongcaoha.site)
     // Cho phép truy cập từ domain huongcaoha.site và localhost mà không bị Vite chặn Host header
-    allowedHosts: [
-      'huongcaoha.site',
-      '.huongcaoha.site',
-      'localhost',
-      '127.0.0.1'
-    ],
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/ws-logistics': {
-        target: 'http://localhost:8080',
-        ws: true,
-        changeOrigin: true,
-      }
-    }
+    allowedHosts: sharedAllowedHosts,
+    proxy: sharedProxy,
+  },
+  preview: {
+    host: '0.0.0.0',
+    port: 3000,
+    strictPort: true,
+    allowedHosts: sharedAllowedHosts,
+    proxy: sharedProxy,
   },
   build: {
     chunkSizeWarningLimit: 1200,

@@ -3,6 +3,13 @@ import { ApiResponse, Post, PostSummary, PostPageResponse } from '../types';
 
 export const postApi = {
   // Admin endpoints
+  uploadPostImage: async (file: File): Promise<ApiResponse<{ url: string }>> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiClient.postForm<ApiResponse<{ url: string }>>('/admin/posts/upload-image', formData);
+    return res.data;
+  },
+
   createPost: async (data: Partial<Post>): Promise<ApiResponse<Post>> => {
     const res = await apiClient.post<ApiResponse<Post>>('/admin/posts', data);
     return res.data;
@@ -27,6 +34,8 @@ export const postApi = {
     status?: string;
     category?: string;
     keyword?: string;
+    startDate?: string;
+    endDate?: string;
     page?: number;
     size?: number;
   }): Promise<ApiResponse<PostPageResponse>> => {

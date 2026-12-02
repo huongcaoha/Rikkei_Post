@@ -76,7 +76,9 @@ public class LlmClientServiceImpl implements LlmClientService {
             uncheckAllDefaults();
         }
 
-        config.setProvider(request.getProvider().toUpperCase().trim());
+        if (request.getProvider() != null && !request.getProvider().isBlank()) {
+            config.setProvider(request.getProvider().toUpperCase().trim());
+        }
         config.setModelName(request.getModelName().trim());
 
         // Nếu admin nhập key mới thì cập nhật, ngược lại giữ nguyên key cũ
@@ -134,14 +136,34 @@ public class LlmClientServiceImpl implements LlmClientService {
     public LlmDto.TestKeyResponse testKeyConnection(LlmDto.TestKeyRequest request) {
         long startTime = System.currentTimeMillis();
         String provider = request.getProvider().toUpperCase().trim();
-        String apiKey = request.getApiKey().trim();
+        String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
+        String endpoint = request.getApiEndpoint();
+
+        if ((apiKey.isBlank() || "REUSE_CURRENT".equalsIgnoreCase(apiKey)) && request.getConfigId() != null) {
+            LlmConfiguration existing = configRepository.findById(request.getConfigId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy cấu hình LLM ID: " + request.getConfigId()));
+            apiKey = existing.getApiKey();
+            if (endpoint == null || endpoint.isBlank()) {
+                endpoint = existing.getApiEndpoint();
+            }
+        }
+
+        if (apiKey == null || apiKey.isBlank()) {
+            return LlmDto.TestKeyResponse.builder()
+                    .success(false)
+                    .message("Vui lòng nhập API Key hợp lệ để kiểm tra kết nối")
+                    .latencyMs(0L)
+                    .rawSampleReply(null)
+                    .build();
+        }
+
         String model = request.getModelName() != null && !request.getModelName().isBlank()
                 ? request.getModelName().trim()
                 : getDefaultModelForProvider(provider);
 
         try {
             String testPrompt = "Hãy trả lời đúng 1 từ: 'OK'";
-            String reply = callLlmApi(provider, model, apiKey, request.getApiEndpoint(), "You are a test assistant.", testPrompt);
+            String reply = callLlmApi(provider, model, apiKey, endpoint, "You are a test assistant.", testPrompt);
             long latency = System.currentTimeMillis() - startTime;
 
             return LlmDto.TestKeyResponse.builder()
@@ -253,6 +275,33 @@ public class LlmClientServiceImpl implements LlmClientService {
                 return choices.get(0).path("message").path("content").asText();
             }
             return "Phản hồi rỗng từ API";
+        } else if ("ANTHROPIC".equalsIgnoreCase(provider)) {
+            String url = (endpoint != null && !endpoint.isBlank())
+                    ? endpoint
+                    : "https://api.anthropic.com/v1/messages";
+
+            Map<String, Object> body = Map.of(
+                    "model", model,
+                    "max_tokens", 1024,
+                    "system", systemPrompt,
+                    "messages", List.of(
+                            Map.of("role", "user", "content", userMessage)
+                    )
+            );
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-api-key", apiKey);
+            headers.set("anthropic-version", "2023-06-01");
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+
+            ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
+            JsonNode root = objectMapper.readTree(response.getBody());
+            JsonNode content = root.path("content");
+            if (content.isArray() && !content.isEmpty()) {
+                return content.get(0).path("text").asText();
+            }
+            return "Phản hồi rỗng từ Anthropic API";
         }
 
         throw new IllegalArgumentException("Nhà cung cấp chưa được hỗ trợ: " + provider);

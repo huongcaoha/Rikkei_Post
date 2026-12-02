@@ -80,7 +80,7 @@ export const supplyApi = {
   },
 
   // Phiếu xuất nhập kho
-  getTickets: async (params?: { ticketType?: string; warehouseId?: number }): Promise<ApiResponse<SupplyTicket[]>> => {
+  getTickets: async (params?: { ticketType?: string; warehouseId?: number; startDate?: string; endDate?: string }): Promise<ApiResponse<SupplyTicket[]>> => {
     const res = await apiClient.get<ApiResponse<SupplyTicket[]>>('/supplies/tickets', { params });
     return res.data;
   },

@@ -61,17 +61,20 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE o.createdAt >= :startDate AND o.createdAt <= :endDate")
     java.math.BigDecimal sumTotalShippingFee(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
-    @Query("SELECT COUNT(o) FROM Order o WHERE o.assignedShipperId = :shipperId AND o.currentStatus = 'DELIVERED' AND o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate")
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.assignedShipperId = :shipperId AND o.currentStatus = 'DELIVERED' AND COALESCE(o.deliveredAt, o.updatedAt) >= :startDate AND COALESCE(o.deliveredAt, o.updatedAt) <= :endDate")
     long countShipperDeliveredInPeriod(@Param("shipperId") Long shipperId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
-    @Query("SELECT COUNT(o) FROM Order o WHERE o.assignedShipperId = :shipperId AND o.pickupCompletedAt >= :startDate AND o.pickupCompletedAt <= :endDate")
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.assignedShipperId = :shipperId AND o.pickupCompletedAt IS NOT NULL AND o.pickupCompletedAt >= :startDate AND o.pickupCompletedAt <= :endDate")
     long countShipperPickedInPeriod(@Param("shipperId") Long shipperId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
     @Query("SELECT COUNT(o) FROM Order o WHERE o.assignedShipperId = :shipperId AND o.currentStatus = 'DELIVERY_FAILED' AND o.updatedAt >= :startDate AND o.updatedAt <= :endDate")
     long countShipperFailedInPeriod(@Param("shipperId") Long shipperId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
-    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE o.assignedPostOfficeId = :poId AND o.createdAt >= :startDate AND o.createdAt <= :endDate")
+    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE o.assignedPostOfficeId = :poId AND o.currentStatus IN ('DELIVERED', 'RETURNED') AND COALESCE(o.deliveredAt, o.updatedAt) >= :startDate AND COALESCE(o.deliveredAt, o.updatedAt) <= :endDate")
     java.math.BigDecimal sumPostOfficeRevenueInPeriod(@Param("poId") Long poId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
+
+    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE (o.senderProvinceId = :provinceId OR o.receiverProvinceId = :provinceId) AND o.currentStatus IN ('DELIVERED', 'RETURNED') AND COALESCE(o.deliveredAt, o.updatedAt) >= :startDate AND COALESCE(o.deliveredAt, o.updatedAt) <= :endDate")
+    java.math.BigDecimal sumProvinceRevenueInPeriod(@Param("provinceId") Integer provinceId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
     // 1. Doanh thu cước thực tế của các đơn giao thành công hoặc hoàn hàng thành công trong kỳ
     @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE (o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED') AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")

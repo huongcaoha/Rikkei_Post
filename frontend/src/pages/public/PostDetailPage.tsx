@@ -141,7 +141,7 @@ export const PostDetailPage: React.FC = () => {
 
               {/* Rich Content Rendered from CKEditor 5 */}
               <div
-                className="prose prose-red max-w-none text-gray-800 leading-relaxed text-sm sm:text-base space-y-4 pt-2"
+                className="prose-article max-w-none text-gray-800 leading-relaxed text-sm sm:text-base pt-2"
                 dangerouslySetInnerHTML={{ __html: post.content }}
               />
 

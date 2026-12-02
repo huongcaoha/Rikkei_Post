@@ -4,6 +4,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import vn.rikkei.post.dto.billing.*;
 
+import java.math.BigDecimal;
+
 public interface BillingService {
 
     WalletResponse getMerchantWallet(Long merchantId);
@@ -25,4 +27,6 @@ public interface BillingService {
     Page<WalletTransactionResponse> getWalletTransactions(Long merchantId, Pageable pageable);
 
     String exportReconciliationCsv(Long sheetId);
+
+    WalletTransactionResponse creditWallet(Long userId, BigDecimal amount, String transactionType, String referenceCode, String description);
 }

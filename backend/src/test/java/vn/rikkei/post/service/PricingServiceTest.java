@@ -34,11 +34,14 @@ class PricingServiceTest {
     @Mock
     private vn.rikkei.post.repository.OrderRepository orderRepository;
 
+    @Mock
+    private RedisService redisService;
+
     private PricingService pricingService;
 
     @BeforeEach
     void setUp() {
-        pricingService = new PricingServiceImpl(pricingMatrixRepository, pricingPolicyRepository, orderRepository);
+        pricingService = new PricingServiceImpl(pricingMatrixRepository, pricingPolicyRepository, orderRepository, redisService);
         lenient().when(pricingPolicyRepository.findFirstByOrderByIdAsc())
                 .thenReturn(Optional.of(PricingPolicy.builder().build()));
     }

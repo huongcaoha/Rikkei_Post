@@ -759,7 +759,7 @@ export const CreateOrderPage: React.FC = () => {
                 <span className="font-bold">Ước tính Cước phí Động</span>
               </div>
             }
-            className="rounded-2xl border-gray-200 shadow-md sticky top-6"
+            className="rounded-2xl border-gray-200 shadow-md sticky top-20"
           >
             {calculating ? (
               <div className="py-8 text-center">

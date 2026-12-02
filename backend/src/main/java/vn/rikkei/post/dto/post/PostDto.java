@@ -27,6 +27,7 @@ public class PostDto {
         @NotBlank(message = "Nội dung bài viết không được để trống")
         private String content;
 
+        @NotBlank(message = "Vui lòng tải lên ảnh đại diện cho bài viết")
         private String thumbnailUrl;
 
         @NotBlank(message = "Vui lòng chọn danh mục bài viết")
@@ -57,6 +58,7 @@ public class PostDto {
         @NotBlank(message = "Nội dung bài viết không được để trống")
         private String content;
 
+        @NotBlank(message = "Vui lòng tải lên ảnh đại diện cho bài viết")
         private String thumbnailUrl;
 
         @NotBlank(message = "Vui lòng chọn danh mục bài viết")

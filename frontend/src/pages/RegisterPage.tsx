@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Form, Input, Button, Card, message, Alert } from 'antd';
-import { User, Lock, Mail, Phone, Truck, KeyRound, ArrowLeft, RefreshCw } from 'lucide-react';
+import { User, Lock, Mail, Phone, KeyRound, ArrowLeft, RefreshCw } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { authApi } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
+import logoRikkeiPost from '../assets/logo_rikkei_post.png';
 
 export const RegisterPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
@@ -102,11 +103,12 @@ export const RegisterPage: React.FC = () => {
       <div className="max-w-md w-full">
         {/* Brand Header */}
         <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-red-600 text-white shadow-lg mb-3">
-            <Truck size={30} />
-          </div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-wider">RIKKEI_POST</h1>
-          <p className="text-gray-500 text-sm mt-1">Đăng ký tài khoản Khách hàng / Chủ Shop</p>
+          <img
+            src={logoRikkeiPost}
+            alt="Rikkei Post"
+            className="h-20 w-auto mx-auto mb-2 object-contain"
+          />
+          <p className="text-gray-500 text-sm font-medium">Đăng ký tài khoản Khách hàng / Chủ Shop</p>
         </div>
 
         <Card className="shadow-xl rounded-2xl border-0">

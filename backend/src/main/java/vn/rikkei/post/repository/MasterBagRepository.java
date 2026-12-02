@@ -48,4 +48,10 @@ public interface MasterBagRepository extends JpaRepository<MasterBag, Long> {
 
     boolean existsByBagCode(String bagCode);
     boolean existsBySealNumber(String sealNumber);
+
+    @org.springframework.data.jpa.repository.Query("SELECT COALESCE(SUM(b.totalItems), 0) FROM MasterBag b WHERE b.sealedByUserId = :userId AND COALESCE(b.sealedAt, b.createdAt) >= :startDate AND COALESCE(b.sealedAt, b.createdAt) <= :endDate")
+    Integer sumSortedPackagesByUserInPeriod(
+            @org.springframework.data.repository.query.Param("userId") Long userId,
+            @org.springframework.data.repository.query.Param("startDate") java.time.LocalDateTime startDate,
+            @org.springframework.data.repository.query.Param("endDate") java.time.LocalDateTime endDate);
 }

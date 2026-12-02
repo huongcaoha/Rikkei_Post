@@ -5,53 +5,63 @@ export interface LlmConfigItem {
   provider: 'GEMINI' | 'OPENAI' | 'ANTHROPIC' | 'DEEPSEEK';
   modelName: string;
   maskedApiKey: string;
-  baseUrl?: string;
+  apiEndpoint?: string;
   temperature: number;
   maxTokens: number;
   isActive: boolean;
   isDefault: boolean;
-  lastTestedAt?: string;
-  lastTestStatus?: 'SUCCESS' | 'FAILED' | 'PENDING';
-  lastTestLatencyMs?: number;
-  description?: string;
+  notes?: string;
+  lastUsedAt?: string;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface CreateLlmConfigRequest {
   provider: string;
   modelName: string;
   apiKey: string;
-  baseUrl?: string;
+  apiEndpoint?: string;
   temperature?: number;
   maxTokens?: number;
   isActive?: boolean;
   isDefault?: boolean;
-  description?: string;
+  notes?: string;
 }
 
 export interface UpdateLlmConfigRequest {
-  modelName?: string;
+  provider?: string;
+  modelName: string;
   apiKey?: string;
-  baseUrl?: string;
+  apiEndpoint?: string;
   temperature?: number;
   maxTokens?: number;
   isActive?: boolean;
   isDefault?: boolean;
-  description?: string;
+  notes?: string;
 }
 
 export interface TestKeyRequest {
+  configId?: number;
   provider: string;
-  apiKey: string;
+  apiKey?: string;
   modelName?: string;
-  baseUrl?: string;
+  apiEndpoint?: string;
 }
 
 export interface TestKeyResponse {
   success: boolean;
   message: string;
   latencyMs: number;
-  testedAt: string;
+  rawSampleReply?: string;
+}
+
+export interface SystemApiKeyItem {
+  serviceName: string;
+  category: string;
+  description: string;
+  identifier: string;
+  maskedKey: string;
+  configured: boolean;
 }
 
 // RAG Documents
@@ -122,8 +132,9 @@ export interface SocialLeadItem {
 }
 
 export const adminAiApi = {
-  // LLM Configurations
+  // LLM Configurations & System API Keys
   getLlmConfigs: () => apiClient.get('/admin/llm-configs').then((r) => r.data.data),
+  getSystemKeys: () => apiClient.get<any, { data: { data: SystemApiKeyItem[] } }>('/admin/llm-configs/system-keys').then((r) => r.data.data),
   createLlmConfig: (data: CreateLlmConfigRequest) =>
     apiClient.post('/admin/llm-configs', data).then((r) => r.data.data),
   updateLlmConfig: (id: number, data: UpdateLlmConfigRequest) =>

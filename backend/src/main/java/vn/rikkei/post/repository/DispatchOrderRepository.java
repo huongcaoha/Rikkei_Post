@@ -32,4 +32,10 @@ public interface DispatchOrderRepository extends JpaRepository<DispatchOrder, Lo
     List<DispatchOrder> findByDriverIdOrderByCreatedAtDesc(Long driverId);
 
     boolean existsByDispatchCode(String dispatchCode);
+
+    @org.springframework.data.jpa.repository.Query("SELECT d FROM DispatchOrder d LEFT JOIN FETCH d.originWarehouse LEFT JOIN FETCH d.destWarehouse WHERE d.driver.id = :driverId AND d.status = 'COMPLETED' AND COALESCE(d.completedTime, d.createdAt) >= :startDate AND COALESCE(d.completedTime, d.createdAt) <= :endDate")
+    List<DispatchOrder> findCompletedByDriverInPeriod(
+            @org.springframework.data.repository.query.Param("driverId") Long driverId,
+            @org.springframework.data.repository.query.Param("startDate") java.time.LocalDateTime startDate,
+            @org.springframework.data.repository.query.Param("endDate") java.time.LocalDateTime endDate);
 }

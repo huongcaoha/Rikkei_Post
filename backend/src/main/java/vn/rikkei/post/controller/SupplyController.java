@@ -2,6 +2,7 @@ package vn.rikkei.post.controller;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -12,6 +13,7 @@ import vn.rikkei.post.entity.*;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.SupplyService;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -140,9 +142,11 @@ public class SupplyController {
     @GetMapping("/tickets")
     public ResponseEntity<ApiResponse<List<SupplyDto.SupplyTicketResponse>>> getTickets(
             @RequestParam(required = false) String ticketType,
-            @RequestParam(required = false) Long warehouseId
+            @RequestParam(required = false) Long warehouseId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate
     ) {
-        List<SupplyDto.SupplyTicketResponse> list = supplyService.getTickets(ticketType, warehouseId);
+        List<SupplyDto.SupplyTicketResponse> list = supplyService.getTickets(ticketType, warehouseId, startDate, endDate);
         return ResponseEntity.ok(ApiResponse.success(list));
     }
 

@@ -55,6 +55,12 @@ class ShipperServiceTest {
     @Mock
     private RedisService redisService;
 
+    @Mock
+    private MerchantWalletRepository walletRepository;
+
+    @Mock
+    private WalletTransactionRepository transactionRepository;
+
     private ShipperService shipperService;
 
     @BeforeEach
@@ -69,7 +75,9 @@ class ShipperServiceTest {
                 emailService,
                 cashSubmissionRepository,
                 payOS,
-                redisService
+                redisService,
+                walletRepository,
+                transactionRepository
         );
     }
 

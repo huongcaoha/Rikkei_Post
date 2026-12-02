@@ -3,6 +3,7 @@ package vn.rikkei.post.service;
 import vn.rikkei.post.dto.supply.SupplyDto;
 import vn.rikkei.post.entity.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public interface SupplyService {
@@ -26,6 +27,7 @@ public interface SupplyService {
 
     // Phiếu xuất nhập kho
     List<SupplyDto.SupplyTicketResponse> getTickets(String ticketType, Long warehouseId);
+    List<SupplyDto.SupplyTicketResponse> getTickets(String ticketType, Long warehouseId, LocalDate startDate, LocalDate endDate);
     SupplyDto.SupplyTicketResponse getTicketById(Long id);
     SupplyDto.SupplyTicketResponse createTicket(SupplyDto.CreateTicketRequest request, Long userId);
     SupplyDto.SupplyTicketResponse updateTicket(Long id, SupplyDto.UpdateTicketRequest request, Long userId);

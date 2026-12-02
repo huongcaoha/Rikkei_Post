@@ -29,6 +29,7 @@ import { postApi } from '../../api/post';
 import { PostSummary } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { AiChatWidget } from '../../components/ai/AiChatWidget';
+import logoRikkeiPost from '../../assets/logo_rikkei_post.png';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -46,9 +47,15 @@ export const HomePage: React.FC = () => {
   const [contactPhone, setContactPhone] = useState<string>('');
   const [contactMessage, setContactMessage] = useState<string>('');
   const [contactSent, setContactSent] = useState<boolean>(false);
+  const [isScrolled, setIsScrolled] = useState<boolean>(false);
 
   useEffect(() => {
     loadHomeData();
+    const handleScroll = () => {
+      setIsScrolled(window.scrollY > 12);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   const loadHomeData = async () => {
@@ -57,7 +64,7 @@ export const HomePage: React.FC = () => {
       const [featuredRes, policyRes, allRes] = await Promise.all([
         postApi.getFeaturedPosts(),
         postApi.getPolicyPosts(),
-        postApi.getPublicPosts({ page: 0, size: 8 }),
+        postApi.getPublicPosts({ page: 0, size: 16 }),
       ]);
       setFeaturedPosts(featuredRes.data || []);
       setPolicyPosts(policyRes.data || []);
@@ -94,21 +101,22 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-white font-sans text-gray-900 selection:bg-red-500 selection:text-white">
-      {/* 1. Header Navigation */}
-      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-gray-100 shadow-xs">
+      {/* 1. Header Navigation (Fixed & Floating on Scroll) */}
+      <header
+        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+          isScrolled
+            ? 'bg-white/95 backdrop-blur-md border-b border-gray-200/90 shadow-lg shadow-gray-900/5'
+            : 'bg-white/95 backdrop-blur-md border-b border-gray-100 shadow-sm'
+        }`}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
           {/* Brand Logo */}
-          <Link to="/home" className="flex items-center gap-3 group">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-red-600 to-red-500 flex items-center justify-center text-white shadow-md shadow-red-200 group-hover:scale-105 transition-transform">
-              <Truck size={24} />
-            </div>
-            <div>
-              <div className="font-black text-xl tracking-wider text-red-600 flex items-center gap-1.5">
-                <span>RIKKEI_POST</span>
-                <span className="text-[10px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full uppercase">Logistics</span>
-              </div>
-              <div className="text-[11px] text-gray-400 font-medium">Smart Express & Supply Chain</div>
-            </div>
+          <Link to="/home" className="flex items-center group shrink-0">
+            <img
+              src={logoRikkeiPost}
+              alt="Rikkei Post - Kết nối mọi hành trình"
+              className="h-14 sm:h-16 w-auto object-contain group-hover:scale-105 transition-transform"
+            />
           </Link>
 
           {/* Desktop Navigation Links */}
@@ -160,6 +168,7 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </header>
+      <div className="h-20" aria-hidden="true" />
 
       {/* 2. Hero Section */}
       <section className="relative overflow-hidden bg-gradient-to-b from-red-50/60 via-white to-gray-50 py-16 lg:py-24 border-b border-gray-100">
@@ -262,7 +271,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 3. Section: Về Chúng Tôi */}
-      <section id="ve-chung-toi" className="py-20 bg-white">
+      <section id="ve-chung-toi" className="py-20 bg-white scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto mb-16 space-y-3">
             <div className="text-xs font-bold text-red-600 uppercase tracking-widest">Về Doanh Nghiệp</div>
@@ -309,7 +318,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 4. Section: Hệ Sinh Thái Dịch Vụ */}
-      <section id="dich-vu" className="py-20 bg-gray-50/60 border-t border-b border-gray-100">
+      <section id="dich-vu" className="py-20 bg-gray-50/60 border-t border-b border-gray-100 scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto mb-16 space-y-3">
             <div className="text-xs font-bold text-red-600 uppercase tracking-widest">Dịch Vụ Nổi Bật</div>
@@ -366,7 +375,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 5. Section: Chính Sách Công Ty */}
-      <section id="chinh-sach" className="py-20 bg-white">
+      <section id="chinh-sach" className="py-20 bg-white scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto mb-16 space-y-3">
             <div className="text-xs font-bold text-red-600 uppercase tracking-widest">Cam Kết & Quy Chuẩn</div>
@@ -414,7 +423,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 6. Section: Tin Tức & Bài Viết Đăng Tải Mới Nhất */}
-      <section id="tin-tuc" className="py-20 bg-gray-50/60 border-t border-gray-100">
+      <section id="tin-tuc" className="py-20 bg-gray-50/60 border-t border-gray-100 scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
             <div>
@@ -511,7 +520,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 7. Section: Mạng Lưới & Thông Tin Liên Hệ */}
-      <section id="lien-he" className="py-20 bg-white">
+      <section id="lien-he" className="py-20 bg-white scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
             {/* Contact Info */}
@@ -625,11 +634,8 @@ export const HomePage: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-10 mb-12">
             <div className="space-y-4 md:col-span-1">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center text-white font-bold">
-                  <Truck size={18} />
-                </div>
-                <span className="font-extrabold text-white text-base tracking-wider">RIKKEI_POST</span>
+              <div className="inline-flex items-center bg-white rounded-2xl px-3.5 py-1.5 shadow-sm">
+                <img src={logoRikkeiPost} alt="Rikkei Post" className="h-11 w-auto object-contain" />
               </div>
               <p className="leading-relaxed text-gray-400">
                 Tổng Công ty Cổ phần Chuyển phát Thông minh Rikkei Post. Nền tảng logistics công nghệ cao phục vụ người tiêu dùng và doanh nghiệp toàn diện.

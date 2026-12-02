@@ -1,4 +1,8 @@
 import apiClient from './client';
+import {
+  PayrollAdjustmentItem,
+  UpdatePayrollRequest,
+} from '../types';
 
 export interface GeneratePayrollRequest {
   month: number;
@@ -36,6 +40,9 @@ export interface PayrollRecordDTO {
   otherAllowances: number;
   violationDeductions: number;
   codPendingHolding: number;
+  extraAdditions?: number;
+  extraDeductions?: number;
+  adjustmentItems?: PayrollAdjustmentItem[];
   totalGrossSalary: number;
   netSalary: number;
 
@@ -74,6 +81,21 @@ export const payrollApi = {
     const res = await apiClient.post('/payroll/generate', data);
     const d = res.data?.data !== undefined ? res.data.data : res.data;
     return Array.isArray(d) ? d : [];
+  },
+
+  recalculateSinglePayroll: async (id: number): Promise<PayrollRecordDTO> => {
+    const res = await apiClient.post(`/payroll/${id}/recalculate`);
+    return res.data?.data !== undefined ? res.data.data : res.data;
+  },
+
+  getPayrollById: async (id: number): Promise<PayrollRecordDTO> => {
+    const res = await apiClient.get(`/payroll/${id}`);
+    return res.data?.data !== undefined ? res.data.data : res.data;
+  },
+
+  updatePayrollRecord: async (id: number, data: UpdatePayrollRequest): Promise<PayrollRecordDTO> => {
+    const res = await apiClient.put(`/payroll/${id}`, data);
+    return res.data?.data !== undefined ? res.data.data : res.data;
   },
 
   getPayrollList: async (params?: { month?: number; year?: number; warehouseId?: number; status?: string }): Promise<PayrollRecordDTO[]> => {
@@ -115,7 +137,7 @@ export const payrollApi = {
   },
 
   getMyPayrolls: async (month?: number, year?: number): Promise<PayrollRecordDTO[]> => {
-    const res = await apiClient.get('/payroll/my', { params: { month, year } });
+    const res = await apiClient.get('/payroll/my/history', { params: { month, year } });
     const d = res.data?.data !== undefined ? res.data.data : res.data;
     return Array.isArray(d) ? d : (d ? [d] : []);
   },

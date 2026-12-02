@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import dayjs, { Dayjs } from 'dayjs';
 import {
   Card,
   Table,
   Button,
   Input,
   Select,
+  DatePicker,
   Tag,
   Modal,
   Form,
@@ -28,6 +30,8 @@ import {
   Clock,
   Sparkles,
   RefreshCw,
+  UploadCloud,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { postApi } from '../../api/post';
 import { Post, PostSummary } from '../../types';
@@ -37,29 +41,66 @@ export const AdminPostManagementPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [posts, setPosts] = useState<PostSummary[]>([]);
   const [total, setTotal] = useState<number>(0);
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
 
-  // Filters
+  // Filters & query (nguồn chân lý duy nhất tránh double-fetch hoặc bỏ sót reload)
   const [keyword, setKeyword] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
+  const [appliedQuery, setAppliedQuery] = useState<{
+    page: number;
+    pageSize: number;
+    keyword: string;
+    category: string;
+    status: string;
+    dateRange: [Dayjs | null, Dayjs | null] | null;
+    tick: number;
+  }>({
+    page: 1,
+    pageSize: 10,
+    keyword: '',
+    category: 'ALL',
+    status: 'ALL',
+    dateRange: null,
+    tick: 0,
+  });
 
   // Modal
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
   const [formLoading, setFormLoading] = useState<boolean>(false);
+  const [uploadingThumb, setUploadingThumb] = useState<boolean>(false);
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [existingThumbnailUrl, setExistingThumbnailUrl] = useState<string>('');
+  const [thumbnailError, setThumbnailError] = useState<string | null>(null);
+  const [editorContent, setEditorContent] = useState<string>('');
+  const [contentError, setContentError] = useState<string | null>(null);
+  const coverFileInputRef = useRef<HTMLInputElement | null>(null);
   const [form] = Form.useForm();
 
-  const loadPosts = async () => {
+  const clearSelectedImage = (clearExisting: boolean = false) => {
+    setLocalPreviewUrl(null);
+    setSelectedImageFile(null);
+    if (clearExisting) {
+      setExistingThumbnailUrl('');
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    };
+  }, [localPreviewUrl]);
+
+  const loadPosts = async (query = appliedQuery) => {
     setLoading(true);
     try {
       const res = await postApi.getAdminPosts({
-        keyword: keyword || undefined,
-        category: selectedCategory !== 'ALL' ? selectedCategory : undefined,
-        status: selectedStatus !== 'ALL' ? selectedStatus : undefined,
-        page: page - 1,
-        size: pageSize,
+        keyword: query.keyword.trim() || undefined,
+        category: query.category !== 'ALL' ? query.category : undefined,
+        status: query.status !== 'ALL' ? query.status : undefined,
+        startDate: query.dateRange?.[0] ? query.dateRange[0].format('YYYY-MM-DD') : undefined,
+        endDate: query.dateRange?.[1] ? query.dateRange[1].format('YYYY-MM-DD') : undefined,
+        page: Math.max(0, query.page - 1),
+        size: query.pageSize,
       });
       setPosts(res.data?.items || []);
       setTotal(res.data?.totalElements || 0);
@@ -71,16 +112,45 @@ export const AdminPostManagementPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadPosts();
-  }, [page, pageSize, selectedCategory, selectedStatus]);
+    loadPosts(appliedQuery);
+  }, [appliedQuery]);
+
+  const triggerReload = () => {
+    setAppliedQuery((prev) => ({ ...prev, tick: prev.tick + 1 }));
+  };
 
   const handleSearch = () => {
-    setPage(1);
-    loadPosts();
+    setAppliedQuery((prev) => ({ ...prev, keyword, page: 1, tick: prev.tick + 1 }));
+  };
+
+  const handleResetFilters = () => {
+    setKeyword('');
+    setAppliedQuery((prev) => ({
+      ...prev,
+      page: 1,
+      keyword: '',
+      category: 'ALL',
+      status: 'ALL',
+      dateRange: null,
+      tick: prev.tick + 1,
+    }));
+  };
+
+  const handleCloseModal = () => {
+    clearSelectedImage(true);
+    setThumbnailError(null);
+    setContentError(null);
+    setEditorContent('');
+    setEditingPost(null);
+    setIsModalOpen(false);
   };
 
   const handleOpenCreate = () => {
     setEditingPost(null);
+    clearSelectedImage(true);
+    setThumbnailError(null);
+    setContentError(null);
+    setEditorContent('');
     form.resetFields();
     form.setFieldsValue({
       status: 'PUBLISHED',
@@ -91,21 +161,26 @@ export const AdminPostManagementPage: React.FC = () => {
   };
 
   const handleOpenEdit = async (record: PostSummary) => {
+    clearSelectedImage(true);
+    setThumbnailError(null);
+    setContentError(null);
+    setEditorContent('');
+    form.resetFields();
     setFormLoading(true);
-    setIsModalOpen(true);
     try {
       const res = await postApi.getPostById(record.id);
       setEditingPost(res.data);
+      setExistingThumbnailUrl(res.data.thumbnailUrl || '');
+      setEditorContent(res.data.content || '');
       form.setFieldsValue({
         title: res.data.title,
         slug: res.data.slug,
         category: res.data.category,
         status: res.data.status,
         isFeatured: res.data.isFeatured,
-        thumbnailUrl: res.data.thumbnailUrl,
         summary: res.data.summary,
-        content: res.data.content,
       });
+      setIsModalOpen(true);
     } catch (err) {
       message.error('Không thể lấy chi tiết bài viết');
       setIsModalOpen(false);
@@ -114,21 +189,89 @@ export const AdminPostManagementPage: React.FC = () => {
     }
   };
 
+  const handleCoverFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const allowedExts = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+
+    if (!allowedTypes.includes(file.type.toLowerCase()) && !allowedExts.includes(ext)) {
+      message.error('Định dạng file không hỗ trợ! Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc GIF.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      message.error('Dung lượng ảnh tối đa 10MB!');
+      return;
+    }
+
+    const preview = URL.createObjectURL(file);
+    setLocalPreviewUrl(preview);
+    setSelectedImageFile(file);
+    setThumbnailError(null);
+  };
+
   const handleSave = async (values: any) => {
+    if (!selectedImageFile && !existingThumbnailUrl) {
+      setThumbnailError('Vui lòng tải lên ảnh đại diện cho bài viết!');
+      message.warning('Vui lòng chọn tải lên ảnh đại diện cho bài viết!');
+      return;
+    }
+
+    const strippedContent = editorContent.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+    const hasMedia = /<(img|table|iframe|video)\b/i.test(editorContent);
+    if (!strippedContent && !hasMedia) {
+      setContentError('Vui lòng nhập nội dung bài viết');
+      message.warning('Vui lòng nhập nội dung chi tiết bài viết!');
+      return;
+    }
+    setContentError(null);
+
     setFormLoading(true);
     try {
-      if (editingPost) {
-        await postApi.updatePost(editingPost.id, values);
-        message.success('Cập nhật bài viết thành công!');
-      } else {
-        await postApi.createPost(values);
-        message.success('Tạo và đăng bài viết thành công!');
+      let finalThumbnailUrl = existingThumbnailUrl;
+
+      if (selectedImageFile) {
+        setUploadingThumb(true);
+        const uploadRes = await postApi.uploadPostImage(selectedImageFile);
+        const uploadedUrl = uploadRes?.data?.url;
+        if (!uploadedUrl) {
+          throw new Error('Không nhận được đường dẫn ảnh từ Cloudinary!');
+        }
+        finalThumbnailUrl = uploadedUrl;
+        setUploadingThumb(false);
       }
-      setIsModalOpen(false);
-      loadPosts();
+
+      const payload = {
+        ...values,
+        content: editorContent,
+        thumbnailUrl: finalThumbnailUrl,
+      };
+
+      if (editingPost) {
+        const updateRes = await postApi.updatePost(editingPost.id, payload);
+        if (!updateRes?.data?.id) {
+          throw new Error(updateRes?.message || 'Cập nhật bài viết thất bại');
+        }
+        message.success('Cập nhật bài viết thành công!');
+        handleCloseModal();
+        triggerReload();
+      } else {
+        const createRes = await postApi.createPost(payload);
+        if (!createRes?.data?.id) {
+          throw new Error(createRes?.message || 'Tạo bài viết thất bại');
+        }
+        message.success('Đã tải ảnh lên Cloudinary và đăng bài viết thành công!');
+        handleCloseModal();
+        handleResetFilters();
+      }
     } catch (err: any) {
-      message.error(err.response?.data?.message || 'Lưu bài viết thất bại');
+      message.error(err.response?.data?.message || err.message || 'Lưu bài viết thất bại');
     } finally {
+      setUploadingThumb(false);
       setFormLoading(false);
     }
   };
@@ -137,7 +280,11 @@ export const AdminPostManagementPage: React.FC = () => {
     try {
       await postApi.deletePost(id);
       message.success('Đã xóa bài viết thành công!');
-      loadPosts();
+      setAppliedQuery((prev) => ({
+        ...prev,
+        page: posts.length === 1 && prev.page > 1 ? prev.page - 1 : prev.page,
+        tick: prev.tick + 1,
+      }));
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Xóa bài viết thất bại');
     }
@@ -305,7 +452,7 @@ export const AdminPostManagementPage: React.FC = () => {
         </div>
 
         <Space wrap>
-          <Button icon={<RefreshCw size={15} />} onClick={loadPosts} loading={loading} className="rounded-xl h-10 font-medium">
+          <Button icon={<RefreshCw size={15} />} onClick={triggerReload} loading={loading} className="rounded-xl h-10 font-medium">
             Làm mới
           </Button>
 
@@ -328,7 +475,13 @@ export const AdminPostManagementPage: React.FC = () => {
               placeholder="Tìm kiếm tiêu đề, tóm tắt..."
               prefix={<Search size={15} className="text-gray-400" />}
               value={keyword}
-              onChange={e => setKeyword(e.target.value)}
+              onChange={e => {
+                const val = e.target.value;
+                setKeyword(val);
+                if (!val && appliedQuery.keyword) {
+                  setAppliedQuery((prev) => ({ ...prev, keyword: '', page: 1, tick: prev.tick + 1 }));
+                }
+              }}
               onPressEnter={handleSearch}
               allowClear
               className="w-72 rounded-xl"
@@ -338,11 +491,8 @@ export const AdminPostManagementPage: React.FC = () => {
             </Button>
 
             <Select
-              value={selectedCategory}
-              onChange={val => {
-                setSelectedCategory(val);
-                setPage(1);
-              }}
+              value={appliedQuery.category}
+              onChange={val => setAppliedQuery((prev) => ({ ...prev, category: val, page: 1 }))}
               className="w-56"
               options={[
                 { label: 'Tất cả danh mục', value: 'ALL' },
@@ -354,11 +504,8 @@ export const AdminPostManagementPage: React.FC = () => {
             />
 
             <Select
-              value={selectedStatus}
-              onChange={val => {
-                setSelectedStatus(val);
-                setPage(1);
-              }}
+              value={appliedQuery.status}
+              onChange={val => setAppliedQuery((prev) => ({ ...prev, status: val, page: 1 }))}
               className="w-44"
               options={[
                 { label: 'Tất cả trạng thái', value: 'ALL' },
@@ -366,6 +513,27 @@ export const AdminPostManagementPage: React.FC = () => {
                 { label: '⏳ Bản nháp', value: 'DRAFT' },
               ]}
             />
+
+            <DatePicker.RangePicker
+              value={appliedQuery.dateRange}
+              onChange={val =>
+                setAppliedQuery((prev) => ({
+                  ...prev,
+                  dateRange: (val as [Dayjs | null, Dayjs | null] | null) || null,
+                  page: 1,
+                }))
+              }
+              format="DD/MM/YYYY"
+              placeholder={['Từ ngày tạo', 'Đến ngày tạo']}
+              allowClear
+              className="rounded-xl"
+            />
+
+            {(keyword || appliedQuery.keyword || appliedQuery.category !== 'ALL' || appliedQuery.status !== 'ALL' || appliedQuery.dateRange) && (
+              <Button onClick={handleResetFilters} className="rounded-xl font-medium">
+                Xóa bộ lọc
+              </Button>
+            )}
           </div>
 
           <div className="text-xs font-semibold text-gray-500">
@@ -379,20 +547,18 @@ export const AdminPostManagementPage: React.FC = () => {
           rowKey="id"
           loading={loading}
           pagination={{
-            current: page,
-            pageSize,
+            current: appliedQuery.page,
+            pageSize: appliedQuery.pageSize,
             total,
-            onChange: (p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            },
+            onChange: (p, ps) =>
+              setAppliedQuery((prev) => ({ ...prev, page: p, pageSize: ps })),
             showSizeChanger: true,
           }}
           className="rounded-xl overflow-hidden"
         />
       </Card>
 
-      {/* Modal Soạn thảo Bài viết tích hợp CKEditor 5 */}
+      {/* Modal Soạn thảo Bài viết tích hợp CKEditor 5 chuẩn CVHT */}
       <Modal
         title={
           <div className="flex items-center gap-2 text-lg font-black text-gray-900 border-b pb-3">
@@ -401,18 +567,22 @@ export const AdminPostManagementPage: React.FC = () => {
           </div>
         }
         open={isModalOpen}
-        onCancel={() => setIsModalOpen(false)}
+        onCancel={handleCloseModal}
         footer={null}
-        destroyOnClose
-        width={900}
+        destroyOnHidden
+        maskClosable={false}
+        width={920}
         className="top-6"
       >
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => e.preventDefault()}
+        >
         <Form
           form={form}
           layout="vertical"
           onFinish={handleSave}
           className="mt-4 space-y-3"
-          disabled={formLoading}
         >
           <Form.Item
             name="title"
@@ -462,7 +632,7 @@ export const AdminPostManagementPage: React.FC = () => {
             </Form.Item>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Form.Item
               name="slug"
               label={<span className="font-bold text-gray-700">Đường dẫn tĩnh (Slug URL)</span>}
@@ -472,10 +642,81 @@ export const AdminPostManagementPage: React.FC = () => {
             </Form.Item>
 
             <Form.Item
-              name="thumbnailUrl"
-              label={<span className="font-bold text-gray-700">Link ảnh đại diện (Thumbnail URL)</span>}
+              required
+              label={<span className="font-bold text-gray-700">Ảnh đại diện bài viết (Bắt buộc tải lên)</span>}
+              validateStatus={thumbnailError ? 'error' : undefined}
+              help={
+                thumbnailError ||
+                'Chọn ảnh từ máy tính để xem trước. Khi bấm Tạo / Lưu bài viết, ảnh sẽ được tự động tải lên Cloudinary.'
+              }
             >
-              <Input placeholder="https://images.unsplash.com/..." className="rounded-xl" />
+              <div className="space-y-2.5">
+                <input
+                  ref={coverFileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  onChange={handleCoverFileChange}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    htmlType="button"
+                    icon={<UploadCloud size={15} />}
+                    onClick={() => coverFileInputRef.current?.click()}
+                    disabled={formLoading}
+                    className="rounded-xl font-semibold border-purple-300 text-purple-700 hover:border-purple-500 hover:bg-purple-50"
+                  >
+                    {localPreviewUrl || existingThumbnailUrl ? 'Chọn ảnh đại diện khác' : 'Chọn ảnh tải lên (Bắt buộc)'}
+                  </Button>
+
+                  {(localPreviewUrl || existingThumbnailUrl) && (
+                    <Button
+                      htmlType="button"
+                      size="small"
+                      danger
+                      type="text"
+                      onClick={() => clearSelectedImage(true)}
+                    >
+                      Xóa ảnh
+                    </Button>
+                  )}
+                </div>
+
+                {(localPreviewUrl || existingThumbnailUrl) ? (
+                  <div className="space-y-1.5">
+                    <div className="relative w-full h-40 rounded-xl overflow-hidden border border-purple-200 bg-gray-50 shadow-xs">
+                      <img
+                        src={localPreviewUrl || existingThumbnailUrl}
+                        alt="Thumbnail preview"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute bottom-2 left-2">
+                        {localPreviewUrl ? (
+                          <Tag color="purple" className="font-semibold m-0 shadow-xs">
+                            📷 Xem trước cục bộ — sẽ lưu lên Cloudinary khi bấm {editingPost ? 'Lưu' : 'Đăng bài'}
+                          </Tag>
+                        ) : (
+                          <Tag color="green" className="font-semibold m-0 shadow-xs">
+                            ☁️ Ảnh đã lưu trên Cloudinary
+                          </Tag>
+                        )}
+                      </div>
+                    </div>
+                    {selectedImageFile && (
+                      <div className="text-[11px] text-gray-500 flex items-center gap-1.5">
+                        <ImageIcon size={12} className="text-purple-600" />
+                        <span className="truncate font-medium">{selectedImageFile.name}</span>
+                        <span>({(selectedImageFile.size / 1024).toFixed(1)} KB)</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="w-full h-28 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50/70 flex flex-col items-center justify-center text-xs text-gray-400 px-4 text-center">
+                    <ImageIcon size={24} className="text-gray-300 mb-1" />
+                    <span>Chưa chọn ảnh đại diện (Bắt buộc JPG, PNG, WEBP, GIF ≤ 10MB)</span>
+                  </div>
+                )}
+              </div>
             </Form.Item>
           </div>
 
@@ -493,34 +734,49 @@ export const AdminPostManagementPage: React.FC = () => {
           </Form.Item>
 
           <Form.Item
-            name="content"
+            required
             label={
               <div className="flex items-center justify-between w-full">
                 <span className="font-bold text-gray-700">Nội dung chi tiết bài viết (Trình soạn thảo CKEditor 5)</span>
                 <span className="text-xs font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
-                  ✨ Hỗ trợ Tiêu đề, Định dạng, Bảng, Trích dẫn & Danh sách
+                  ✨ Hỗ trợ Tiêu đề, Định dạng, Bảng, Trích dẫn & Chèn ảnh
                 </span>
               </div>
             }
-            rules={[{ required: true, message: 'Vui lòng nhập nội dung bài viết' }]}
+            validateStatus={contentError ? 'error' : undefined}
+            help={contentError}
           >
-            <CkeditorField placeholder="Bắt đầu soạn thảo nội dung phong phú cho bài viết tại đây..." />
+            <CkeditorField
+              key={editingPost ? `post-editor-${editingPost.id}` : 'post-editor-create'}
+              value={editorContent}
+              onChange={(content) => {
+                setEditorContent(content);
+                if (contentError) setContentError(null);
+              }}
+              placeholder="Bắt đầu soạn thảo nội dung phong phú cho bài viết tại đây..."
+              minHeight={300}
+            />
           </Form.Item>
 
           <div className="flex justify-end gap-2.5 pt-4 border-t border-gray-100">
-            <Button onClick={() => setIsModalOpen(false)} className="rounded-xl h-10 px-5">
+            <Button htmlType="button" onClick={handleCloseModal} className="rounded-xl h-10 px-5">
               Hủy bỏ
             </Button>
             <Button
               type="primary"
               htmlType="submit"
-              loading={formLoading}
+              loading={formLoading || uploadingThumb}
               className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl h-10 px-6 shadow-sm"
             >
-              {editingPost ? 'Lưu Thay Đổi' : 'Đăng Bài Viết'}
+              {uploadingThumb
+                ? 'Đang lưu ảnh lên Cloudinary...'
+                : editingPost
+                  ? 'Lưu Thay Đổi'
+                  : 'Đăng Bài Viết'}
             </Button>
           </div>
         </Form>
+        </div>
       </Modal>
     </div>
   );

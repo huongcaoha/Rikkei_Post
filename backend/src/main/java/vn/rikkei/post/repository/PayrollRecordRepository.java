@@ -15,9 +15,11 @@ import java.util.Optional;
 public interface PayrollRecordRepository extends JpaRepository<PayrollRecord, Long>, JpaSpecificationExecutor<PayrollRecord> {
     Optional<PayrollRecord> findByPayrollCode(String payrollCode);
     Optional<PayrollRecord> findByUserIdAndMonthAndYear(Long userId, Integer month, Integer year);
+    Optional<PayrollRecord> findByUserIdAndMonthAndYearAndStatus(Long userId, Integer month, Integer year, String status);
     List<PayrollRecord> findByMonthAndYearOrderByRoleNameAscEmployeeNameAsc(Integer month, Integer year);
     List<PayrollRecord> findByWarehouseIdAndMonthAndYearOrderByEmployeeNameAsc(Long warehouseId, Integer month, Integer year);
     List<PayrollRecord> findByUserIdOrderByYearDescMonthDesc(Long userId);
+    List<PayrollRecord> findByUserIdAndStatusOrderByYearDescMonthDesc(Long userId, String status);
     long countByStatus(String status);
 
     @Query("SELECT COALESCE(SUM(p.netSalary), 0) FROM PayrollRecord p WHERE p.status = 'PAID' AND p.month = :month AND p.year = :year")

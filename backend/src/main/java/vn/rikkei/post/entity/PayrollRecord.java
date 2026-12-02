@@ -7,6 +7,8 @@ import org.hibernate.annotations.UpdateTimestamp;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "payroll_records", indexes = {
@@ -121,6 +123,20 @@ public class PayrollRecord {
     @Column(name = "cod_pending_holding", precision = 14, scale = 2)
     @Builder.Default
     private BigDecimal codPendingHolding = BigDecimal.ZERO;
+
+    // Các khoản cộng / trừ bổ sung do Kế toán điều chỉnh (Tăng ca, Thưởng Tết/Lễ, Phạt đi muộn/hỏng thiết bị...)
+    @Column(name = "extra_additions", precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal extraAdditions = BigDecimal.ZERO;
+
+    @Column(name = "extra_deductions", precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal extraDeductions = BigDecimal.ZERO;
+
+    @OneToMany(mappedBy = "payrollRecord", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
+    @Builder.Default
+    private List<PayrollAdjustmentItem> adjustmentItems = new ArrayList<>();
 
     // Tổng tiền
     @Column(name = "total_gross_salary", precision = 14, scale = 2)

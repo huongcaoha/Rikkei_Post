@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Form, Input, Button, Card, message, Alert, Divider, Modal } from 'antd';
-import { User, Lock, Truck, Mail, KeyRound } from 'lucide-react';
+import { User, Lock, Mail, KeyRound } from 'lucide-react';
 import { GoogleOutlined, FacebookFilled, GithubOutlined } from '@ant-design/icons';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { authApi } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
+import logoRikkeiPost from '../assets/logo_rikkei_post.png';
 
 export const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
@@ -185,11 +186,12 @@ export const LoginPage: React.FC = () => {
       <div className="max-w-md w-full">
         {/* Brand Header */}
         <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-red-600 text-white shadow-lg mb-3">
-            <Truck size={30} />
-          </div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-wider">RIKKEI_POST</h1>
-          <p className="text-gray-500 text-sm mt-1">Cổng thông tin Khách hàng Chuyển phát nhanh</p>
+          <img
+            src={logoRikkeiPost}
+            alt="Rikkei Post"
+            className="h-20 w-auto mx-auto mb-2 object-contain"
+          />
+          <p className="text-gray-500 text-sm font-medium">Cổng thông tin Khách hàng Chuyển phát nhanh</p>
         </div>
 
         <Card className="shadow-xl rounded-2xl border-0 overflow-hidden">

@@ -21,8 +21,10 @@ import {
   Tooltip,
   Popconfirm,
   Alert,
-  Divider
+  Divider,
+  DatePicker
 } from 'antd';
+import dayjs from 'dayjs';
 import {
   Boxes,
   Package,
@@ -117,6 +119,7 @@ export const SupplyManagementPage: React.FC = () => {
   const [warehouses, setWarehouses] = useState<SupplyWarehouse[]>([]);
   const [items, setItems] = useState<SupplyItem[]>([]);
   const [inventories, setInventories] = useState<SupplyInventoryDetail[]>([]);
+  const [allInventories, setAllInventories] = useState<SupplyInventoryDetail[]>([]);
   const [damagedInventories, setDamagedInventories] = useState<SupplyInventoryDetail[]>([]);
   const [allDamagedInventories, setAllDamagedInventories] = useState<SupplyInventoryDetail[]>([]);
   const [tickets, setTickets] = useState<SupplyTicket[]>([]);
@@ -124,6 +127,7 @@ export const SupplyManagementPage: React.FC = () => {
   const [scrapSales, setScrapSales] = useState<ScrapSale[]>([]);
   const [postOffices, setPostOffices] = useState<Warehouse[]>([]);
   const [postOfficeAssets, setPostOfficeAssets] = useState<PostOfficeAsset[]>([]);
+  const [allPostOfficeAssets, setAllPostOfficeAssets] = useState<PostOfficeAsset[]>([]);
 
   // Alert check loading
   const [alertChecking, setAlertChecking] = useState<boolean>(false);
@@ -132,6 +136,7 @@ export const SupplyManagementPage: React.FC = () => {
   const [selectedWarehouseFilter, setSelectedWarehouseFilter] = useState<number | undefined>(undefined);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('ALL');
   const [selectedTicketTypeFilter, setSelectedTicketTypeFilter] = useState<string>('ALL');
+  const [ticketDateRange, setTicketDateRange] = useState<[dayjs.Dayjs | null, dayjs.Dayjs | null] | null>(null);
   const [selectedRecallStatusFilter, setSelectedRecallStatusFilter] = useState<string>('ALL');
   const [selectedAssetPostOfficeFilter, setSelectedAssetPostOfficeFilter] = useState<number | undefined>(
     !isAdmin && !isInventoryManager && userWarehouseId ? userWarehouseId : undefined
@@ -198,7 +203,9 @@ export const SupplyManagementPage: React.FC = () => {
         }),
         supplyApi.getTickets({
           ticketType: selectedTicketTypeFilter !== 'ALL' ? selectedTicketTypeFilter : undefined,
-          warehouseId: selectedWarehouseFilter
+          warehouseId: selectedWarehouseFilter,
+          startDate: ticketDateRange?.[0] ? ticketDateRange[0].format('YYYY-MM-DD') : undefined,
+          endDate: ticketDateRange?.[1] ? ticketDateRange[1].format('YYYY-MM-DD') : undefined
         }),
         supplyApi.getRecalls({
           status: selectedRecallStatusFilter !== 'ALL' ? selectedRecallStatusFilter : undefined,
@@ -209,15 +216,20 @@ export const SupplyManagementPage: React.FC = () => {
         supplyApi.getScrapSales({ warehouseId: selectedWarehouseFilter }),
         supplyApi.getPostOfficeAssets({
           postOfficeId: !isAdmin && !isInventoryManager && userWarehouseId ? userWarehouseId : selectedAssetPostOfficeFilter
-        })
+        }),
+        supplyApi.getPostOfficeAssets({
+          postOfficeId: !isAdmin && !isInventoryManager && userWarehouseId ? userWarehouseId : undefined
+        }),
+        supplyApi.getInventories({})
       ]);
 
-      const [statsRes, whRes, itemsRes, invRes, ticketsRes, recallsRes, poList, damagedRes, scrapRes, poAssetsRes] = results;
+      const [statsRes, whRes, itemsRes, invRes, ticketsRes, recallsRes, poList, damagedRes, scrapRes, poAssetsRes, allPoAssetsRes, allInvRes] = results;
 
       if (statsRes.status === 'fulfilled' && (statsRes.value as any)?.success) setStats((statsRes.value as any).data);
       if (whRes.status === 'fulfilled' && (whRes.value as any)?.success) setWarehouses((whRes.value as any).data);
       if (itemsRes.status === 'fulfilled' && (itemsRes.value as any)?.success) setItems((itemsRes.value as any).data);
       if (invRes.status === 'fulfilled' && (invRes.value as any)?.success) setInventories((invRes.value as any).data);
+      if (allInvRes.status === 'fulfilled' && (allInvRes.value as any)?.success) setAllInventories((allInvRes.value as any).data || []);
       if (ticketsRes.status === 'fulfilled' && (ticketsRes.value as any)?.success) setTickets((ticketsRes.value as any).data);
       if (recallsRes.status === 'fulfilled' && (recallsRes.value as any)?.success) setRecalls((recallsRes.value as any).data);
       if (poList.status === 'fulfilled' && Array.isArray((poList.value as any))) setPostOffices(poList.value as any);
@@ -232,6 +244,7 @@ export const SupplyManagementPage: React.FC = () => {
       }
       if (scrapRes.status === 'fulfilled' && (scrapRes.value as any)?.success) setScrapSales((scrapRes.value as any).data);
       if (poAssetsRes.status === 'fulfilled' && (poAssetsRes.value as any)?.success) setPostOfficeAssets((poAssetsRes.value as any).data || []);
+      if (allPoAssetsRes.status === 'fulfilled' && (allPoAssetsRes.value as any)?.success) setAllPostOfficeAssets((allPoAssetsRes.value as any).data || []);
     } catch (err: any) {
       console.error('Lỗi khi tải dữ liệu vật tư:', err);
     } finally {
@@ -241,7 +254,7 @@ export const SupplyManagementPage: React.FC = () => {
 
   useEffect(() => {
     loadAllData();
-  }, [selectedWarehouseFilter, selectedCategoryFilter, selectedTicketTypeFilter, selectedRecallStatusFilter, selectedAssetPostOfficeFilter]);
+  }, [selectedWarehouseFilter, selectedCategoryFilter, selectedTicketTypeFilter, ticketDateRange, selectedRecallStatusFilter, selectedAssetPostOfficeFilter]);
 
   // ================= KHO VẬT TƯ =================
 
@@ -362,7 +375,7 @@ export const SupplyManagementPage: React.FC = () => {
 
   // ================= PHIẾU XUẤT NHẬP KHO =================
 
-  const handleOpenCreateTicket = () => {
+  const handleOpenCreateTicket = async () => {
     ticketForm.resetFields();
     setTicketTypeVal('IMPORT');
     ticketForm.setFieldsValue({
@@ -371,6 +384,14 @@ export const SupplyManagementPage: React.FC = () => {
       items: [{ itemId: items[0]?.id, quantity: 10 }]
     });
     setIsTicketModalOpen(true);
+    try {
+      const invRes = await supplyApi.getInventories({});
+      if (invRes?.success && invRes.data) {
+        setAllInventories(invRes.data);
+      }
+    } catch {
+      // Fallback to existing state
+    }
   };
 
   const handleSaveTicket = async (values: any) => {
@@ -467,14 +488,32 @@ export const SupplyManagementPage: React.FC = () => {
 
   // ================= PHIẾU THU HỒI ĐỒ HỎNG =================
 
-  const handleOpenCreateRecall = () => {
+  const handleOpenCreateRecall = async () => {
     recallForm.resetFields();
+    let latestAssets = allPostOfficeAssets;
+    try {
+      const assetsRes = await supplyApi.getPostOfficeAssets({
+        postOfficeId: !isAdmin && !isInventoryManager && userWarehouseId ? userWarehouseId : undefined
+      });
+      if (assetsRes?.success && assetsRes.data) {
+        latestAssets = assetsRes.data;
+        setAllPostOfficeAssets(assetsRes.data);
+      }
+    } catch {
+      // Fallback to cached allPostOfficeAssets
+    }
+    const defaultPoId = userWarehouseId
+      || postOffices.find(p => latestAssets.some(a => a.postOfficeId === p.id && (a.quantity || 0) > 0))?.id
+      || postOffices[0]?.id;
+    const poAssets = latestAssets.filter(a => a.postOfficeId === defaultPoId && (a.quantity || 0) > 0);
     recallForm.setFieldsValue({
-      postOfficeId: userWarehouseId || postOffices[0]?.id,
+      postOfficeId: defaultPoId,
       postOfficeName: userPostOfficeName || undefined,
       targetWarehouseId: warehouses[0]?.id,
       requesterPhone: user?.phoneNumber || '',
-      items: [{ supplyItemId: items[0]?.id, quantity: 1, damageDescription: '' }]
+      items: poAssets.length > 0
+        ? [{ supplyItemId: poAssets[0].supplyItemId, quantity: 1, damageDescription: '' }]
+        : []
     });
     setIsRecallModalOpen(true);
   };
@@ -1995,6 +2034,30 @@ export const SupplyManagementPage: React.FC = () => {
                   className="w-60"
                   options={warehouses.map(w => ({ label: w.name, value: w.id }))}
                 />
+                <DatePicker.RangePicker
+                  value={ticketDateRange}
+                  onChange={(dates) => setTicketDateRange(dates)}
+                  format="DD/MM/YYYY"
+                  placeholder={['Từ ngày tạo', 'Đến ngày tạo']}
+                  allowClear
+                  className="w-64"
+                />
+                {(selectedTicketTypeFilter !== 'ALL' || selectedWarehouseFilter !== undefined || (ticketDateRange && (ticketDateRange[0] || ticketDateRange[1]))) && (
+                  <Button
+                    size="middle"
+                    onClick={() => {
+                      setSelectedTicketTypeFilter('ALL');
+                      setSelectedWarehouseFilter(undefined);
+                      setTicketDateRange(null);
+                    }}
+                    className="rounded-lg text-xs"
+                  >
+                    Xóa bộ lọc
+                  </Button>
+                )}
+                <Tag color="purple" className="font-semibold">
+                  {tickets.length} phiếu
+                </Tag>
               </div>
               {isInventoryManager && (
                 <Button
@@ -2259,7 +2322,25 @@ export const SupplyManagementPage: React.FC = () => {
             <Col span={12}>
               <Form.Item name="ticketType" label="Loại phiếu" rules={[{ required: true }]}>
                 <Select
-                  onChange={v => setTicketTypeVal(v)}
+                  onChange={(v) => {
+                    setTicketTypeVal(v);
+                    if (v === 'EXPORT') {
+                      const currentWhId = ticketForm.getFieldValue('warehouseId');
+                      const currentHasStock = allInventories.some(inv => inv.warehouseId === currentWhId && (inv.quantity || 0) > 0);
+                      const targetWhId = currentHasStock
+                        ? currentWhId
+                        : (warehouses.find(w => allInventories.some(inv => inv.warehouseId === w.id && (inv.quantity || 0) > 0))?.id || currentWhId);
+                      const stockedItems = allInventories.filter(inv => inv.warehouseId === targetWhId && (inv.quantity || 0) > 0);
+                      ticketForm.setFieldsValue({
+                        warehouseId: targetWhId,
+                        items: stockedItems.length > 0 ? [{ itemId: stockedItems[0].itemId, quantity: 1 }] : []
+                      });
+                    } else {
+                      ticketForm.setFieldsValue({
+                        items: items.length > 0 ? [{ itemId: items[0].id, quantity: 10 }] : []
+                      });
+                    }
+                  }}
                   options={[
                     { label: '📥 Nhập kho (Tăng số lượng tồn từ Nhà cung cấp)', value: 'IMPORT' },
                     { label: '📤 Xuất kho cấp phát (Trừ tồn kho để gửi cho Bưu cục)', value: 'EXPORT' }
@@ -2270,7 +2351,23 @@ export const SupplyManagementPage: React.FC = () => {
             <Col span={12}>
               <Form.Item name="warehouseId" label="Kho vật tư thực hiện" rules={[{ required: true, message: 'Chọn kho' }]}>
                 <Select
-                  options={warehouses.map(w => ({ label: `🏢 ${w.name}`, value: w.id }))}
+                  onChange={(newWhId) => {
+                    if (ticketForm.getFieldValue('ticketType') === 'EXPORT') {
+                      const stockedItems = allInventories.filter(inv => inv.warehouseId === newWhId && (inv.quantity || 0) > 0);
+                      ticketForm.setFieldsValue({
+                        items: stockedItems.length > 0 ? [{ itemId: stockedItems[0].itemId, quantity: 1 }] : []
+                      });
+                    }
+                  }}
+                  options={warehouses.map(w => {
+                    const stockedCount = allInventories.filter(inv => inv.warehouseId === w.id && (inv.quantity || 0) > 0).length;
+                    return {
+                      label: ticketTypeVal === 'EXPORT'
+                        ? `🏢 ${w.name} (${stockedCount > 0 ? `${stockedCount} mặt hàng còn tồn` : 'Hết hàng / Tồn = 0'})`
+                        : `🏢 ${w.name}`,
+                      value: w.id
+                    };
+                  })}
                 />
               </Form.Item>
             </Col>
@@ -2300,61 +2397,186 @@ export const SupplyManagementPage: React.FC = () => {
           </Form.Item>
 
           <Divider className="my-3 font-semibold text-gray-700 text-xs">
-            Danh sách vật tư xuất/nhập
+            {ticketTypeVal === 'EXPORT'
+              ? 'Danh sách vật tư xuất kho (Chỉ hiển thị vật tư tồn kho > 0 của kho đã chọn)'
+              : 'Danh sách vật tư nhập kho (Hiển thị toàn bộ danh mục vật tư)'}
           </Divider>
 
-          <Form.List name="items">
-            {(fields, { add, remove }) => (
-              <div className="space-y-3">
-                {fields.map(({ key, name, ...restField }) => (
-                  <Row key={key} gutter={12} align="middle">
-                    <Col span={12}>
-                      <Form.Item
-                        {...restField}
-                        name={[name, 'itemId']}
-                        rules={[{ required: true, message: 'Chọn vật tư' }]}
-                        className="mb-0"
-                      >
-                        <Select
-                          showSearch
-                          placeholder="Chọn loại vật tư"
-                          filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
-                          options={items.map(i => ({ label: `${i.itemName} (${i.itemCode})`, value: i.id }))}
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item
-                        {...restField}
-                        name={[name, 'quantity']}
-                        rules={[{ required: true, message: 'Nhập số lượng' }]}
-                        className="mb-0"
-                      >
-                        <InputNumber min={1} placeholder="Số lượng" className="w-full" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={4}>
-                      {fields.length > 1 && (
-                        <Button type="text" danger onClick={() => remove(name)}>
-                          Xóa
-                        </Button>
-                      )}
-                    </Col>
-                  </Row>
-                ))}
-                <Button type="dashed" onClick={() => add()} block icon={<Plus size={14} />}>
-                  + Thêm mặt hàng vật tư
-                </Button>
-              </div>
-            )}
-          </Form.List>
+          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.ticketType !== cur.ticketType || prev.warehouseId !== cur.warehouseId || prev.items !== cur.items}>
+            {({ getFieldValue }) => {
+              const currentType = getFieldValue('ticketType') || ticketTypeVal;
+              const currentWhId = getFieldValue('warehouseId');
+              const currentWh = warehouses.find(w => w.id === currentWhId);
+              const isExport = currentType === 'EXPORT';
 
-          <div className="flex justify-end gap-2 pt-4 border-t mt-4">
-            <Button onClick={() => setIsTicketModalOpen(false)}>Hủy</Button>
-            <Button type="primary" htmlType="submit" className="bg-purple-600 hover:bg-purple-700">
-              Hoàn tất phiếu
-            </Button>
-          </div>
+              const availableExportStock = allInventories.filter(
+                inv => inv.warehouseId === currentWhId && (inv.quantity || 0) > 0
+              );
+              const currentFormItems = getFieldValue('items') || [];
+
+              return (
+                <div>
+                  {isExport && (
+                    availableExportStock.length > 0 ? (
+                      <div className="mb-3 p-2.5 bg-purple-50/70 rounded-xl border border-purple-200 text-xs">
+                        <div className="font-semibold text-purple-900 mb-1.5">
+                          📦 Vật tư sẵn sàng xuất tại {currentWh?.name || 'Kho'} ({availableExportStock.length} mặt hàng):
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availableExportStock.map(inv => (
+                            <Tag key={inv.id} color="purple" className="m-0 font-medium text-[11px]">
+                              {inv.itemName}: <b>{inv.quantity} {inv.unit}</b>
+                            </Tag>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mb-3 p-3 bg-amber-50 text-amber-800 text-xs rounded-xl border border-amber-200">
+                        ⚠️ <b>{currentWh?.name || 'Kho vật tư này'}</b> hiện chưa có vật tư nào còn tồn kho (&gt; 0). Vui lòng chọn kho khác đang có tồn hàng (ví dụ: Kho Tổng Miền Bắc) hoặc lập phiếu Nhập kho trước!
+                      </div>
+                    )
+                  )}
+
+                  <Form.List name="items">
+                    {(fields, { add, remove }) => {
+                      const canAddMore = !isExport || availableExportStock.length > currentFormItems.length;
+
+                      return (
+                        <div className="space-y-3">
+                          {fields.map(({ key, name, ...restField }) => {
+                            const selectedItemId = currentFormItems[name]?.itemId;
+                            const otherSelectedIds = currentFormItems
+                              .filter((_: any, idx: number) => idx !== name)
+                              .map((it: any) => it?.itemId)
+                              .filter(Boolean);
+
+                            const rowOptions = isExport
+                              ? availableExportStock
+                                  .filter(inv => !otherSelectedIds.includes(inv.itemId) || inv.itemId === selectedItemId)
+                                  .map(inv => ({
+                                    label: `${inv.itemName} (${inv.itemCode} | Tồn sẵn sàng: ${inv.quantity} ${inv.unit})`,
+                                    value: inv.itemId
+                                  }))
+                              : items.map(i => ({
+                                  label: `${i.itemName} (${i.itemCode})`,
+                                  value: i.id
+                                }));
+
+                            const matchedStock = isExport
+                              ? availableExportStock.find(inv => inv.itemId === selectedItemId)
+                              : undefined;
+                            const maxStock = matchedStock?.quantity;
+
+                            return (
+                              <Row key={key} gutter={12} align="middle">
+                                <Col span={13}>
+                                  <Form.Item
+                                    {...restField}
+                                    name={[name, 'itemId']}
+                                    rules={[{ required: true, message: 'Chọn vật tư' }]}
+                                    className="mb-0"
+                                  >
+                                    <Select
+                                      showSearch
+                                      placeholder={isExport ? 'Chọn vật tư còn tồn > 0' : 'Chọn loại vật tư nhập kho'}
+                                      filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
+                                      options={rowOptions}
+                                      onChange={(val) => {
+                                        if (isExport) {
+                                          const inv = availableExportStock.find(s => s.itemId === val);
+                                          const formItems = ticketForm.getFieldValue('items') || [];
+                                          formItems[name] = {
+                                            ...formItems[name],
+                                            itemId: val,
+                                            quantity: Math.min(formItems[name]?.quantity || 1, inv?.quantity || 1)
+                                          };
+                                          ticketForm.setFieldsValue({ items: formItems });
+                                        }
+                                      }}
+                                    />
+                                  </Form.Item>
+                                </Col>
+                                <Col span={7}>
+                                  <Form.Item
+                                    {...restField}
+                                    name={[name, 'quantity']}
+                                    rules={[
+                                      { required: true, message: 'Nhập số lượng' },
+                                      ...(isExport
+                                        ? [
+                                            {
+                                              validator(_: any, value: number) {
+                                                if (!selectedItemId || maxStock === undefined) return Promise.resolve();
+                                                if (!value || value <= 0) {
+                                                  return Promise.reject(new Error('Phải > 0'));
+                                                }
+                                                if (value > maxStock) {
+                                                  return Promise.reject(new Error(`Kho chỉ còn ${maxStock}!`));
+                                                }
+                                                return Promise.resolve();
+                                              }
+                                            }
+                                          ]
+                                        : [])
+                                    ]}
+                                    className="mb-0"
+                                  >
+                                    <InputNumber
+                                      min={1}
+                                      max={isExport ? maxStock : undefined}
+                                      placeholder={isExport && maxStock !== undefined ? `Tối đa ${maxStock}` : 'Số lượng'}
+                                      className="w-full"
+                                    />
+                                  </Form.Item>
+                                </Col>
+                                <Col span={4}>
+                                  {fields.length > 1 && (
+                                    <Button type="text" danger onClick={() => remove(name)}>
+                                      Xóa
+                                    </Button>
+                                  )}
+                                </Col>
+                              </Row>
+                            );
+                          })}
+                          {canAddMore && (
+                            <Button
+                              type="dashed"
+                              onClick={() => {
+                                if (isExport) {
+                                  const usedIds = currentFormItems.map((it: any) => it?.itemId).filter(Boolean);
+                                  const nextInv = availableExportStock.find(inv => !usedIds.includes(inv.itemId));
+                                  add(nextInv ? { itemId: nextInv.itemId, quantity: 1 } : {});
+                                } else {
+                                  add();
+                                }
+                              }}
+                              block
+                              icon={<Plus size={14} />}
+                            >
+                              + Thêm mặt hàng vật tư
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    }}
+                  </Form.List>
+
+                  <div className="flex justify-end gap-2 pt-4 border-t mt-4">
+                    <Button onClick={() => setIsTicketModalOpen(false)}>Hủy</Button>
+                    <Button
+                      type="primary"
+                      htmlType="submit"
+                      className="bg-purple-600 hover:bg-purple-700"
+                      disabled={isExport && (availableExportStock.length === 0 || currentFormItems.length === 0)}
+                    >
+                      Hoàn tất phiếu
+                    </Button>
+                  </div>
+                </div>
+              );
+            }}
+          </Form.Item>
         </Form>
       </Modal>
 
@@ -2393,54 +2615,104 @@ export const SupplyManagementPage: React.FC = () => {
           </Form.Item>
 
           <Divider className="my-3 font-semibold text-gray-700 text-xs">
-            Danh sách vật tư xuất kho
+            Danh sách vật tư xuất kho (Chỉ hiển thị vật tư tồn kho &gt; 0)
           </Divider>
 
-          <Form.List name="items">
-            {(fields, { add, remove }) => (
-              <div className="space-y-3">
-                {fields.map(({ key, name, ...restField }) => (
-                  <Row key={key} gutter={12} align="middle">
-                    <Col span={14}>
-                      <Form.Item
-                        {...restField}
-                        name={[name, 'itemId']}
-                        rules={[{ required: true, message: 'Chọn vật tư' }]}
-                        className="mb-0"
-                      >
-                        <Select
-                          showSearch
-                          placeholder="Chọn loại vật tư"
-                          filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
-                          options={items.map(i => ({ label: `${i.itemName} (${i.itemCode})`, value: i.id }))}
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col span={7}>
-                      <Form.Item
-                        {...restField}
-                        name={[name, 'quantity']}
-                        rules={[{ required: true, message: 'Số lượng' }]}
-                        className="mb-0"
-                      >
-                        <InputNumber min={1} placeholder="Số lượng" className="w-full" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={3}>
-                      {fields.length > 1 && (
-                        <Button type="text" danger onClick={() => remove(name)}>
-                          Xóa
+          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.items !== cur.items}>
+            {({ getFieldValue }) => {
+              const editWhId = editingTicket?.warehouseId || editingTicket?.warehouse?.id;
+              const availableStock = allInventories.filter(
+                inv => inv.warehouseId === editWhId && (inv.quantity || 0) > 0
+              );
+              const currentFormItems = getFieldValue('items') || [];
+
+              return (
+                <Form.List name="items">
+                  {(fields, { add, remove }) => (
+                    <div className="space-y-3">
+                      {fields.map(({ key, name, ...restField }) => {
+                        const selectedItemId = currentFormItems[name]?.itemId;
+                        const otherSelectedIds = currentFormItems
+                          .filter((_: any, idx: number) => idx !== name)
+                          .map((it: any) => it?.itemId)
+                          .filter(Boolean);
+
+                        const selectableStock = availableStock.filter(
+                          inv => !otherSelectedIds.includes(inv.itemId) || inv.itemId === selectedItemId
+                        );
+                        const matchedStock = availableStock.find(inv => inv.itemId === selectedItemId);
+                        const maxStock = matchedStock?.quantity;
+
+                        return (
+                          <Row key={key} gutter={12} align="middle">
+                            <Col span={14}>
+                              <Form.Item
+                                {...restField}
+                                name={[name, 'itemId']}
+                                rules={[{ required: true, message: 'Chọn vật tư' }]}
+                                className="mb-0"
+                              >
+                                <Select
+                                  showSearch
+                                  placeholder="Chọn loại vật tư còn tồn > 0"
+                                  filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
+                                  options={selectableStock.map(inv => ({
+                                    label: `${inv.itemName} (${inv.itemCode} | Tồn: ${inv.quantity} ${inv.unit})`,
+                                    value: inv.itemId
+                                  }))}
+                                />
+                              </Form.Item>
+                            </Col>
+                            <Col span={7}>
+                              <Form.Item
+                                {...restField}
+                                name={[name, 'quantity']}
+                                rules={[
+                                  { required: true, message: 'Số lượng' },
+                                  {
+                                    validator(_, value) {
+                                      if (!selectedItemId || maxStock === undefined) return Promise.resolve();
+                                      if (!value || value <= 0) return Promise.reject(new Error('Phải > 0'));
+                                      if (value > maxStock) return Promise.reject(new Error(`Kho chỉ còn ${maxStock}!`));
+                                      return Promise.resolve();
+                                    }
+                                  }
+                                ]}
+                                className="mb-0"
+                              >
+                                <InputNumber min={1} max={maxStock} placeholder={maxStock ? `Tối đa ${maxStock}` : 'Số lượng'} className="w-full" />
+                              </Form.Item>
+                            </Col>
+                            <Col span={3}>
+                              {fields.length > 1 && (
+                                <Button type="text" danger onClick={() => remove(name)}>
+                                  Xóa
+                                </Button>
+                              )}
+                            </Col>
+                          </Row>
+                        );
+                      })}
+                      {availableStock.length > currentFormItems.length && (
+                        <Button
+                          type="dashed"
+                          onClick={() => {
+                            const usedIds = currentFormItems.map((it: any) => it?.itemId).filter(Boolean);
+                            const nextInv = availableStock.find(inv => !usedIds.includes(inv.itemId));
+                            add(nextInv ? { itemId: nextInv.itemId, quantity: 1 } : {});
+                          }}
+                          block
+                          icon={<Plus size={14} />}
+                        >
+                          + Thêm mặt hàng vật tư
                         </Button>
                       )}
-                    </Col>
-                  </Row>
-                ))}
-                <Button type="dashed" onClick={() => add()} block icon={<Plus size={14} />}>
-                  + Thêm mặt hàng vật tư
-                </Button>
-              </div>
-            )}
-          </Form.List>
+                    </div>
+                  )}
+                </Form.List>
+              );
+            }}
+          </Form.Item>
 
           <div className="flex justify-end gap-2 pt-4 border-t mt-4">
             <Button onClick={() => setIsEditTicketModalOpen(false)}>Hủy</Button>
@@ -2481,7 +2753,22 @@ export const SupplyManagementPage: React.FC = () => {
                   disabled={!isAdmin && !isInventoryManager && !!userWarehouseId}
                   showSearch
                   placeholder="Chọn Bưu cục báo hỏng"
-                  options={postOffices.map(p => ({ label: `🏢 ${p.name} (${p.code})`, value: p.id }))}
+                  filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
+                  options={postOffices.map(p => {
+                    const count = allPostOfficeAssets.filter(a => a.postOfficeId === p.id && (a.quantity || 0) > 0).length;
+                    return {
+                      label: `🏢 ${p.name} (${p.code}) — ${count > 0 ? `${count} thiết bị đang cấp` : 'Chưa có thiết bị'}`,
+                      value: p.id
+                    };
+                  })}
+                  onChange={(newPoId) => {
+                    const poAssets = allPostOfficeAssets.filter(a => a.postOfficeId === newPoId && (a.quantity || 0) > 0);
+                    recallForm.setFieldsValue({
+                      items: poAssets.length > 0
+                        ? [{ supplyItemId: poAssets[0].supplyItemId, quantity: 1, damageDescription: '' }]
+                        : []
+                    });
+                  }}
                 />
               </Form.Item>
             </Col>
@@ -2505,88 +2792,183 @@ export const SupplyManagementPage: React.FC = () => {
           </Form.Item>
 
           <Divider className="my-2 font-semibold text-gray-700 text-xs">
-            Danh sách vật tư / máy móc bị hỏng cần thu hồi (Chọn 1 hoặc nhiều)
+            Danh sách vật tư / máy móc được cấp phát tại bưu cục (Chọn thiết bị hỏng cần thu hồi)
           </Divider>
 
-          <Form.List name="items">
-            {(fields, { add, remove }) => (
-              <div className="space-y-3">
-                {fields.map(({ key, name, ...restField }) => (
-                  <div key={key} className="bg-red-50/50 p-3 rounded-xl border border-red-200 space-y-2">
-                    <Row gutter={12} align="middle">
-                      <Col span={14}>
-                        <Form.Item
-                          {...restField}
-                          name={[name, 'supplyItemId']}
-                          label="Loại vật tư / máy móc hỏng"
-                          rules={[{ required: true, message: 'Chọn loại vật tư hỏng' }]}
-                          className="mb-0"
-                        >
-                          <Select
-                            showSearch
-                            placeholder="Chọn thiết bị / vật tư bị hỏng"
-                            filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
-                            options={items.map(i => ({ label: `${i.itemName} (${i.itemCode})`, value: i.id }))}
-                          />
-                        </Form.Item>
-                      </Col>
-                      <Col span={7}>
-                        <Form.Item
-                          {...restField}
-                          name={[name, 'quantity']}
-                          label="Số lượng"
-                          rules={[{ required: true, message: 'Số lượng' }]}
-                          className="mb-0"
-                        >
-                          <InputNumber min={1} placeholder="Số lượng" className="w-full" />
-                        </Form.Item>
-                      </Col>
-                      <Col span={3} className="pt-6">
-                        {fields.length > 1 && (
-                          <Button type="text" danger onClick={() => remove(name)} icon={<Trash2 size={16} />}>
-                            Xóa
-                          </Button>
-                        )}
-                      </Col>
-                    </Row>
-                    <Row gutter={12}>
-                      <Col span={10}>
-                        <Form.Item
-                          {...restField}
-                          name={[name, 'serialNumber']}
-                          label="Mã Seri / Biển số máy (nếu có)"
-                          className="mb-0"
-                        >
-                          <Input placeholder="XP420B-9988" />
-                        </Form.Item>
-                      </Col>
-                      <Col span={14}>
-                        <Form.Item
-                          {...restField}
-                          name={[name, 'damageDescription']}
-                          label="Mô tả chi tiết tình trạng hư hỏng"
-                          rules={[{ required: true, message: 'Nhập mô tả lỗi' }]}
-                          className="mb-0"
-                        >
-                          <Input placeholder="Cháy nguồn, gãy bánh, rách bao tải, hỏng đầu in..." />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  </div>
-                ))}
-                <Button type="dashed" onClick={() => add()} block icon={<Plus size={14} />}>
-                  + Thêm loại vật tư bị hỏng muốn thu hồi
-                </Button>
-              </div>
-            )}
-          </Form.List>
+          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.postOfficeId !== cur.postOfficeId || prev.items !== cur.items}>
+            {({ getFieldValue }) => {
+              const currentPoId = getFieldValue('postOfficeId');
+              const selectedPo = postOffices.find(p => p.id === currentPoId);
+              const poAvailableAssets = allPostOfficeAssets.filter(
+                a => a.postOfficeId === currentPoId && (a.quantity || 0) > 0
+              );
+              const currentFormItems = getFieldValue('items') || [];
 
-          <div className="flex justify-end gap-2 pt-4 border-t mt-4">
-            <Button onClick={() => setIsRecallModalOpen(false)}>Hủy</Button>
-            <Button type="primary" danger htmlType="submit">
-              Gửi Phiếu Yêu Cầu Thu Hồi
-            </Button>
-          </div>
+              return (
+                <div>
+                  {poAvailableAssets.length > 0 ? (
+                    <div className="mb-3 p-2.5 bg-blue-50/70 rounded-xl border border-blue-200 text-xs">
+                      <div className="font-semibold text-blue-900 mb-1.5">
+                        📦 Thiết bị / Vật tư đang được cấp phát tại {selectedPo?.name || 'Bưu cục'} ({poAvailableAssets.length} loại):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {poAvailableAssets.map(asset => (
+                          <Tag key={asset.id} color="blue" className="m-0 font-medium text-[11px]">
+                            {asset.itemName} ({asset.itemCode}): <b>{asset.quantity} {asset.unit}</b>
+                          </Tag>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mb-3 p-3 bg-amber-50 text-amber-800 text-xs rounded-xl border border-amber-200">
+                      ⚠️ <b>{selectedPo?.name || 'Bưu cục / Kho này'}</b> hiện chưa có vật tư hoặc thiết bị nào được cấp phát (số lượng hiện có = 0). Không thể viết phiếu thu hồi nếu chưa nhận cấp phát vật tư.
+                    </div>
+                  )}
+
+                  <Form.List name="items">
+                    {(fields, { add, remove }) => {
+                      const canAddMore = poAvailableAssets.length > currentFormItems.length;
+
+                      return (
+                        <div className="space-y-3">
+                          {fields.map(({ key, name, ...restField }) => {
+                            const selectedItemId = currentFormItems[name]?.supplyItemId;
+                            const otherSelectedIds = currentFormItems
+                              .filter((_: any, idx: number) => idx !== name)
+                              .map((it: any) => it?.supplyItemId)
+                              .filter(Boolean);
+
+                            const selectableAssets = poAvailableAssets.filter(
+                              a => !otherSelectedIds.includes(a.supplyItemId) || a.supplyItemId === selectedItemId
+                            );
+                            const matchedAsset = poAvailableAssets.find(a => a.supplyItemId === selectedItemId);
+                            const maxQty = matchedAsset?.quantity || 1;
+
+                            return (
+                              <div key={key} className="bg-red-50/50 p-3 rounded-xl border border-red-200 space-y-2">
+                                <Row gutter={12} align="middle">
+                                  <Col span={14}>
+                                    <Form.Item
+                                      {...restField}
+                                      name={[name, 'supplyItemId']}
+                                      label="Loại vật tư / máy móc hỏng"
+                                      rules={[{ required: true, message: 'Chọn loại vật tư hỏng' }]}
+                                      className="mb-0"
+                                    >
+                                      <Select
+                                        showSearch
+                                        placeholder="Chọn thiết bị đang cấp cho bưu cục"
+                                        filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
+                                        options={selectableAssets.map(a => ({
+                                          label: `${a.itemName} (${a.itemCode} | Đang có: ${a.quantity} ${a.unit || ''})`,
+                                          value: a.supplyItemId
+                                        }))}
+                                        onChange={(val) => {
+                                          const asset = poAvailableAssets.find(a => a.supplyItemId === val);
+                                          const formItems = recallForm.getFieldValue('items') || [];
+                                          formItems[name] = {
+                                            ...formItems[name],
+                                            supplyItemId: val,
+                                            quantity: Math.min(formItems[name]?.quantity || 1, asset?.quantity || 1)
+                                          };
+                                          recallForm.setFieldsValue({ items: formItems });
+                                        }}
+                                      />
+                                    </Form.Item>
+                                  </Col>
+                                  <Col span={7}>
+                                    <Form.Item
+                                      {...restField}
+                                      name={[name, 'quantity']}
+                                      label={`Số lượng (Tối đa: ${maxQty})`}
+                                      rules={[
+                                        { required: true, message: 'Nhập số lượng' },
+                                        {
+                                          validator(_, value) {
+                                            if (!selectedItemId) return Promise.resolve();
+                                            if (!value || value <= 0) {
+                                              return Promise.reject(new Error('Phải > 0'));
+                                            }
+                                            if (value > maxQty) {
+                                              return Promise.reject(new Error(`Bưu cục chỉ có ${maxQty}!`));
+                                            }
+                                            return Promise.resolve();
+                                          }
+                                        }
+                                      ]}
+                                      className="mb-0"
+                                    >
+                                      <InputNumber min={1} max={maxQty} placeholder={`Tối đa ${maxQty}`} className="w-full" />
+                                    </Form.Item>
+                                  </Col>
+                                  <Col span={3} className="pt-6">
+                                    {fields.length > 1 && (
+                                      <Button type="text" danger onClick={() => remove(name)} icon={<Trash2 size={16} />}>
+                                        Xóa
+                                      </Button>
+                                    )}
+                                  </Col>
+                                </Row>
+                                <Row gutter={12}>
+                                  <Col span={10}>
+                                    <Form.Item
+                                      {...restField}
+                                      name={[name, 'serialNumber']}
+                                      label="Mã Seri / Biển số máy (nếu có)"
+                                      className="mb-0"
+                                    >
+                                      <Input placeholder="XP420B-9988" />
+                                    </Form.Item>
+                                  </Col>
+                                  <Col span={14}>
+                                    <Form.Item
+                                      {...restField}
+                                      name={[name, 'damageDescription']}
+                                      label="Mô tả chi tiết tình trạng hư hỏng"
+                                      rules={[{ required: true, message: 'Nhập mô tả lỗi' }]}
+                                      className="mb-0"
+                                    >
+                                      <Input placeholder="Cháy nguồn, gãy bánh, rách bao tải, hỏng đầu in..." />
+                                    </Form.Item>
+                                  </Col>
+                                </Row>
+                              </div>
+                            );
+                          })}
+                          {canAddMore && (
+                            <Button
+                              type="dashed"
+                              onClick={() => {
+                                const usedIds = currentFormItems.map((it: any) => it?.supplyItemId).filter(Boolean);
+                                const nextAsset = poAvailableAssets.find(a => !usedIds.includes(a.supplyItemId));
+                                add(nextAsset ? { supplyItemId: nextAsset.supplyItemId, quantity: 1, damageDescription: '' } : {});
+                              }}
+                              block
+                              icon={<Plus size={14} />}
+                            >
+                              + Thêm loại vật tư bị hỏng muốn thu hồi
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    }}
+                  </Form.List>
+
+                  <div className="flex justify-end gap-2 pt-4 border-t mt-4">
+                    <Button onClick={() => setIsRecallModalOpen(false)}>Hủy</Button>
+                    <Button
+                      type="primary"
+                      danger
+                      htmlType="submit"
+                      disabled={poAvailableAssets.length === 0 || currentFormItems.length === 0}
+                    >
+                      Gửi Phiếu Yêu Cầu Thu Hồi
+                    </Button>
+                  </div>
+                </div>
+              );
+            }}
+          </Form.Item>
         </Form>
       </Modal>
 
