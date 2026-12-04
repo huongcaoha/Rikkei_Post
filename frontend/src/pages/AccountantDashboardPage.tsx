@@ -43,6 +43,7 @@ import { AccountantDashboard, PayrollRecord, PaymentVoucher } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { AiExplanationPreview } from '../components/AiExplanationPreview';
 import { PayrollEditModal } from '../components/PayrollEditModal';
+import { AccountantWithdrawalPanel } from '../components/AccountantWithdrawalPanel';
 
 const { RangePicker } = DatePicker;
 const { TextArea } = Input;
@@ -882,6 +883,18 @@ export const AccountantDashboardPage: React.FC = () => {
                     ]}
                   />
                 </div>
+              ),
+            },
+            {
+              key: 'withdrawals',
+              label: (
+                <span className="flex items-center space-x-2 font-bold px-1">
+                  <Wallet size={17} />
+                  <span>Quản Lý Rút Tiền & Thống Kê (Ngày/Tháng/Năm)</span>
+                </span>
+              ),
+              children: (
+                <AccountantWithdrawalPanel onMutated={loadDashboard} />
               ),
             },
           ]}

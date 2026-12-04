@@ -30,6 +30,10 @@ public class PayrollServiceImpl implements PayrollService {
 
     private static final int DEFAULT_STANDARD_WORK_DAYS = 26;
     private static final Set<String> VALID_ATTENDANCE_STATUSES = Set.of("CHECKED_IN", "COMPLETED", "LATE", "EARLY_LEAVE");
+    private static final String ACTOR_SYSTEM = "System";
+    private static final String ERR_PAYROLL_NOT_FOUND = "Không tìm thấy bảng lương ID: ";
+    private static final String DIR_DEDUCTION = "DEDUCTION";
+    private static final String ROLE_SHIPPER = "ROLE_SHIPPER";
 
     private final PayrollRecordRepository payrollRepository;
     private final AttendanceRecordRepository attendanceRepository;
@@ -70,13 +74,13 @@ public class PayrollServiceImpl implements PayrollService {
                 continue;
             }
 
-            PayrollRecord record = computeAndBuildPayrollRecord(user, month, year, existingOpt.orElse(null));
-            PayrollRecord saved = payrollRepository.save(record);
+            PayrollRecord payrollRecord = computeAndBuildPayrollRecord(user, month, year, existingOpt.orElse(null));
+            PayrollRecord saved = payrollRepository.save(payrollRecord);
             results.add(mapToResponse(saved));
         }
 
         log.info("Kế toán {} đã chạy tính lương 3P tháng {}/{} cho {} nhân viên (kho ID: {}).",
-                currentUser != null ? currentUser.getFullName() : "System",
+                currentUser != null ? currentUser.getFullName() : ACTOR_SYSTEM,
                 month, year, results.size(), request.getWarehouseId());
 
         return results;
@@ -86,7 +90,7 @@ public class PayrollServiceImpl implements PayrollService {
     @Transactional
     public PayrollRecordResponse recalculateSinglePayroll(Long payrollId, CustomUserDetails currentUser) {
         PayrollRecord existing = payrollRepository.findById(payrollId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng lương ID: " + payrollId));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_PAYROLL_NOT_FOUND + payrollId));
 
         if ("PAID".equalsIgnoreCase(existing.getStatus())) {
             throw new IllegalStateException("Bảng lương này đã được Kế toán duyệt chi trả (PAID), không thể chấm lại lương!");
@@ -99,7 +103,7 @@ public class PayrollServiceImpl implements PayrollService {
         PayrollRecord saved = payrollRepository.save(updated);
 
         log.info("Kế toán {} đã chấm lại lương tháng {}/{} cho nhân viên {} [{}], Thực lĩnh mới: {}",
-                currentUser != null ? currentUser.getFullName() : "System",
+                currentUser != null ? currentUser.getFullName() : ACTOR_SYSTEM,
                 saved.getMonth(), saved.getYear(), saved.getEmployeeName(), saved.getPayrollCode(), saved.getNetSalary());
 
         return mapToResponse(saved);
@@ -108,75 +112,91 @@ public class PayrollServiceImpl implements PayrollService {
     @Override
     @Transactional(readOnly = true)
     public PayrollRecordResponse getPayrollById(Long payrollId) {
-        PayrollRecord record = payrollRepository.findById(payrollId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng lương ID: " + payrollId));
-        return mapToResponse(record);
+        PayrollRecord payrollRecord = payrollRepository.findById(payrollId)
+                .orElseThrow(() -> new IllegalArgumentException(ERR_PAYROLL_NOT_FOUND + payrollId));
+        return mapToResponse(payrollRecord);
     }
 
     @Override
     @Transactional
     public PayrollRecordResponse updatePayrollRecord(Long payrollId, UpdatePayrollRequest request, CustomUserDetails currentUser) {
-        PayrollRecord record = payrollRepository.findById(payrollId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng lương ID: " + payrollId));
+        PayrollRecord payrollRecord = payrollRepository.findById(payrollId)
+                .orElseThrow(() -> new IllegalArgumentException(ERR_PAYROLL_NOT_FOUND + payrollId));
 
-        if ("PAID".equalsIgnoreCase(record.getStatus())) {
+        if ("PAID".equalsIgnoreCase(payrollRecord.getStatus())) {
             throw new IllegalStateException("Bảng lương này đã được Kế toán duyệt chi trả (PAID), không thể chỉnh sửa!");
         }
 
-        if (request.getStandardWorkDays() != null) record.setStandardWorkDays(request.getStandardWorkDays());
-        if (request.getActualWorkDays() != null) record.setActualWorkDays(request.getActualWorkDays());
-        if (request.getTotalWorkHours() != null) record.setTotalWorkHours(request.getTotalWorkHours());
-        if (request.getOvertimeHours() != null) record.setOvertimeHours(request.getOvertimeHours());
-        if (request.getDeliveredOrdersCount() != null) record.setDeliveredOrdersCount(request.getDeliveredOrdersCount());
-        if (request.getPickedOrdersCount() != null) record.setPickedOrdersCount(request.getPickedOrdersCount());
-        if (request.getTotalTripKm() != null) record.setTotalTripKm(request.getTotalTripKm());
-        if (request.getSortedPackagesCount() != null) record.setSortedPackagesCount(request.getSortedPackagesCount());
+        applyAttendanceAndProductionUpdates(payrollRecord, request);
+        applySalaryAndDeductionUpdates(payrollRecord, request);
+        replaceAdjustmentItems(payrollRecord, request.getAdjustmentItems());
 
-        if (request.getBaseSalaryP1() != null) record.setBaseSalaryP1(nonNegative(request.getBaseSalaryP1()));
-        if (request.getProductionSalaryP2() != null) record.setProductionSalaryP2(nonNegative(request.getProductionSalaryP2()));
-        if (request.getBonusKpiP3() != null) record.setBonusKpiP3(nonNegative(request.getBonusKpiP3()));
-        if (request.getFuelAllowance() != null) record.setFuelAllowance(nonNegative(request.getFuelAllowance()));
-        if (request.getPhoneAllowance() != null) record.setPhoneAllowance(nonNegative(request.getPhoneAllowance()));
-        if (request.getOtherAllowances() != null) record.setOtherAllowances(nonNegative(request.getOtherAllowances()));
-        if (request.getViolationDeductions() != null) record.setViolationDeductions(nonNegative(request.getViolationDeductions()));
-        if (request.getCodPendingHolding() != null) record.setCodPendingHolding(nonNegative(request.getCodPendingHolding()));
-
-        if (request.getAdjustmentItems() != null) {
-            if (record.getAdjustmentItems() == null) {
-                record.setAdjustmentItems(new ArrayList<>());
-            } else {
-                record.getAdjustmentItems().clear();
-            }
-
-            for (PayrollAdjustmentItemDto itemDto : request.getAdjustmentItems()) {
-                if (itemDto == null || itemDto.getTitle() == null || itemDto.getTitle().isBlank()) {
-                    continue;
-                }
-                String direction = "DEDUCTION".equalsIgnoreCase(itemDto.getDirection()) ? "DEDUCTION" : "ADDITION";
-                String itemType = itemDto.getItemType() != null && !itemDto.getItemType().isBlank()
-                        ? itemDto.getItemType().trim().toUpperCase()
-                        : ("DEDUCTION".equals(direction) ? "OTHER_DEDUCTION" : "OTHER_ADDITION");
-
-                PayrollAdjustmentItem entity = PayrollAdjustmentItem.builder()
-                        .payrollRecord(record)
-                        .itemType(itemType)
-                        .direction(direction)
-                        .title(itemDto.getTitle().trim())
-                        .amount(nonNegative(itemDto.getAmount()))
-                        .notes(itemDto.getNotes() != null ? itemDto.getNotes().trim() : null)
-                        .build();
-                record.getAdjustmentItems().add(entity);
-            }
-        }
-
-        recomputeTotalsAndExplanation(record, 0, 0, BigDecimal.ZERO, 0, 0);
-        PayrollRecord saved = payrollRepository.save(record);
+        recomputeTotalsAndExplanation(payrollRecord, 0, 0, BigDecimal.ZERO, 0, 0);
+        PayrollRecord saved = payrollRepository.save(payrollRecord);
 
         log.info("Kế toán {} đã chỉnh sửa bảng lương [{}] của {}, Thực lĩnh mới: {}",
-                currentUser != null ? currentUser.getFullName() : "System",
+                currentUser != null ? currentUser.getFullName() : ACTOR_SYSTEM,
                 saved.getPayrollCode(), saved.getEmployeeName(), saved.getNetSalary());
 
         return mapToResponse(saved);
+    }
+
+    private void applyAttendanceAndProductionUpdates(PayrollRecord payrollRecord, UpdatePayrollRequest request) {
+        if (request.getStandardWorkDays() != null) payrollRecord.setStandardWorkDays(request.getStandardWorkDays());
+        if (request.getActualWorkDays() != null) payrollRecord.setActualWorkDays(request.getActualWorkDays());
+        if (request.getTotalWorkHours() != null) payrollRecord.setTotalWorkHours(request.getTotalWorkHours());
+        if (request.getOvertimeHours() != null) payrollRecord.setOvertimeHours(request.getOvertimeHours());
+        if (request.getDeliveredOrdersCount() != null) payrollRecord.setDeliveredOrdersCount(request.getDeliveredOrdersCount());
+        if (request.getPickedOrdersCount() != null) payrollRecord.setPickedOrdersCount(request.getPickedOrdersCount());
+        if (request.getTotalTripKm() != null) payrollRecord.setTotalTripKm(request.getTotalTripKm());
+        if (request.getSortedPackagesCount() != null) payrollRecord.setSortedPackagesCount(request.getSortedPackagesCount());
+    }
+
+    private void applySalaryAndDeductionUpdates(PayrollRecord payrollRecord, UpdatePayrollRequest request) {
+        if (request.getBaseSalaryP1() != null) payrollRecord.setBaseSalaryP1(nonNegative(request.getBaseSalaryP1()));
+        if (request.getProductionSalaryP2() != null) payrollRecord.setProductionSalaryP2(nonNegative(request.getProductionSalaryP2()));
+        if (request.getBonusKpiP3() != null) payrollRecord.setBonusKpiP3(nonNegative(request.getBonusKpiP3()));
+        if (request.getFuelAllowance() != null) payrollRecord.setFuelAllowance(nonNegative(request.getFuelAllowance()));
+        if (request.getPhoneAllowance() != null) payrollRecord.setPhoneAllowance(nonNegative(request.getPhoneAllowance()));
+        if (request.getOtherAllowances() != null) payrollRecord.setOtherAllowances(nonNegative(request.getOtherAllowances()));
+        if (request.getViolationDeductions() != null) payrollRecord.setViolationDeductions(nonNegative(request.getViolationDeductions()));
+        if (request.getCodPendingHolding() != null) payrollRecord.setCodPendingHolding(nonNegative(request.getCodPendingHolding()));
+    }
+
+    private void replaceAdjustmentItems(PayrollRecord payrollRecord, List<PayrollAdjustmentItemDto> adjustmentItems) {
+        if (adjustmentItems == null) {
+            return;
+        }
+        if (payrollRecord.getAdjustmentItems() == null) {
+            payrollRecord.setAdjustmentItems(new ArrayList<>());
+        } else {
+            payrollRecord.getAdjustmentItems().clear();
+        }
+        for (PayrollAdjustmentItemDto itemDto : adjustmentItems) {
+            PayrollAdjustmentItem entity = buildAdjustmentItemEntity(payrollRecord, itemDto);
+            if (entity != null) {
+                payrollRecord.getAdjustmentItems().add(entity);
+            }
+        }
+    }
+
+    private PayrollAdjustmentItem buildAdjustmentItemEntity(PayrollRecord payrollRecord, PayrollAdjustmentItemDto itemDto) {
+        if (itemDto == null || itemDto.getTitle() == null || itemDto.getTitle().isBlank()) {
+            return null;
+        }
+        String direction = DIR_DEDUCTION.equalsIgnoreCase(itemDto.getDirection()) ? DIR_DEDUCTION : "ADDITION";
+        String defaultType = DIR_DEDUCTION.equals(direction) ? "OTHER_DEDUCTION" : "OTHER_ADDITION";
+        String itemType = (itemDto.getItemType() != null && !itemDto.getItemType().isBlank())
+                ? itemDto.getItemType().trim().toUpperCase()
+                : defaultType;
+        return PayrollAdjustmentItem.builder()
+                .payrollRecord(payrollRecord)
+                .itemType(itemType)
+                .direction(direction)
+                .title(itemDto.getTitle().trim())
+                .amount(nonNegative(itemDto.getAmount()))
+                .notes(itemDto.getNotes() != null ? itemDto.getNotes().trim() : null)
+                .build();
     }
 
     private PayrollRecord computeAndBuildPayrollRecord(User user, int month, int year, PayrollRecord existingRecord) {
@@ -188,7 +208,7 @@ public class PayrollServiceImpl implements PayrollService {
         String roleName = user.getRoles().stream()
                 .map(Role::getRoleName)
                 .filter(r -> !r.equals("ROLE_MERCHANT"))
-                .findFirst().orElse("ROLE_SHIPPER");
+                .findFirst().orElse(ROLE_SHIPPER);
 
         Warehouse wh = user.getAssignedPostOfficeId() != null
                 ? warehouseRepository.findById(user.getAssignedPostOfficeId()).orElse(null)
@@ -234,7 +254,56 @@ public class PayrollServiceImpl implements PayrollService {
         long failedOrders = orderRepository.countShipperFailedInPeriod(user.getId(), startDateTime, endDateTime);
 
         // 3. Tính toán theo công thức lương 3P từ dữ liệu thật (không fix cứng)
-        BigDecimal baseSalaryP1;
+        double workRatio = Math.min(1.0, actualWorkDays / DEFAULT_STANDARD_WORK_DAYS);
+        BigDecimal ratioBd = BigDecimal.valueOf(workRatio);
+        PayrollPeriodMetrics metrics = new PayrollPeriodMetrics(
+                startDateTime, endDateTime, actualWorkDays, overtimeHours,
+                deliveredOrders, pickedOrders, failedOrders, ratioBd);
+        RoleCompensation comp = computeRoleCompensation(roleName, user, whId, metrics);
+
+        String payrollCode = String.format("PR-%02d%02d-%04d", year % 100, month, user.getId());
+        PayrollRecord payrollRecord = existingRecord != null ? existingRecord : PayrollRecord.builder()
+                .payrollCode(payrollCode)
+                .month(month)
+                .year(year)
+                .userId(user.getId())
+                .build();
+
+        payrollRecord.setEmployeeName(user.getFullName());
+        payrollRecord.setEmployeePhone(user.getPhoneNumber());
+        payrollRecord.setRoleName(roleName);
+        payrollRecord.setWarehouseId(whId);
+        payrollRecord.setWarehouseName(whName);
+        payrollRecord.setStandardWorkDays(DEFAULT_STANDARD_WORK_DAYS);
+        payrollRecord.setActualWorkDays(actualWorkDays);
+        payrollRecord.setTotalWorkHours(totalWorkHours);
+        payrollRecord.setOvertimeHours(overtimeHours);
+        payrollRecord.setDeliveredOrdersCount((int) deliveredOrders);
+        payrollRecord.setPickedOrdersCount((int) pickedOrders);
+        payrollRecord.setTotalTripKm(comp.totalTripKm);
+        payrollRecord.setSortedPackagesCount(comp.sortedPackages);
+
+        payrollRecord.setBaseSalaryP1(comp.baseSalaryP1);
+        payrollRecord.setProductionSalaryP2(comp.productionSalaryP2);
+        payrollRecord.setBonusKpiP3(comp.bonusKpiP3);
+        payrollRecord.setFuelAllowance(comp.fuelAllowance);
+        payrollRecord.setPhoneAllowance(comp.phoneAllowance);
+        payrollRecord.setOtherAllowances(comp.otherAllowances);
+        payrollRecord.setViolationDeductions(comp.violationDeductions);
+        if (payrollRecord.getCodPendingHolding() == null) {
+            payrollRecord.setCodPendingHolding(BigDecimal.ZERO);
+        }
+        payrollRecord.setStatus("GENERATED");
+        payrollRecord.setManagerApprovedBy(null);
+        payrollRecord.setManagerApprovedByName(null);
+        payrollRecord.setManagerApprovedAt(null);
+
+        recomputeTotalsAndExplanation(payrollRecord, failedOrders, lateAttendanceCount, comp.revenueBase, invalidAttendanceCount, validAttendance.size());
+        return payrollRecord;
+    }
+
+    private static final class RoleCompensation {
+        BigDecimal baseSalaryP1 = BigDecimal.ZERO;
         BigDecimal productionSalaryP2 = BigDecimal.ZERO;
         BigDecimal bonusKpiP3 = BigDecimal.ZERO;
         BigDecimal fuelAllowance = BigDecimal.ZERO;
@@ -244,160 +313,115 @@ public class PayrollServiceImpl implements PayrollService {
         BigDecimal revenueBase = BigDecimal.ZERO;
         double totalTripKm = 0.0;
         int sortedPackages = 0;
+    }
 
-        double workRatio = Math.min(1.0, actualWorkDays / (double) DEFAULT_STANDARD_WORK_DAYS);
-        BigDecimal ratioBd = BigDecimal.valueOf(workRatio);
+    private record PayrollPeriodMetrics(
+            LocalDateTime startDateTime, LocalDateTime endDateTime,
+            double actualWorkDays, double overtimeHours,
+            long deliveredOrders, long pickedOrders, long failedOrders,
+            BigDecimal ratioBd
+    ) {}
 
-        switch (roleName) {
-            case "ROLE_SHIPPER" -> {
-                // Bưu tá: P1 theo ngày công hợp lệ + P2 theo đúng số đơn giao & lấy thành công thực tế
-                baseSalaryP1 = prorate(4500000, ratioBd);
+    private RoleCompensation computeRoleCompensation(String roleName, User user, Long whId, PayrollPeriodMetrics m) {
+        return switch (roleName) {
+            case ROLE_SHIPPER -> computeShipperComp(m.actualWorkDays(), m.deliveredOrders(), m.pickedOrders(), m.failedOrders(), m.ratioBd());
+            case "ROLE_TRUCK_DRIVER" -> computeDriverComp(user.getId(), m.startDateTime(), m.endDateTime(), m.actualWorkDays(), m.ratioBd());
+            case "ROLE_WAREHOUSE_STAFF" -> computeWarehouseStaffComp(user.getId(), m.startDateTime(), m.endDateTime(), m.actualWorkDays(), m.overtimeHours(), m.ratioBd());
+            case "ROLE_POST_OFFICE_MANAGER" -> computeManagerComp(
+                    whId != null ? orderRepository.sumPostOfficeRevenueInPeriod(whId, m.startDateTime(), m.endDateTime()) : BigDecimal.ZERO,
+                    10000000, 0.015, 500000, 2000000, m.actualWorkDays(), m.ratioBd());
+            case "ROLE_BRANCH_MANAGER" -> computeManagerComp(
+                    user.getManagedProvinceId() != null ? orderRepository.sumProvinceRevenueInPeriod(user.getManagedProvinceId(), m.startDateTime(), m.endDateTime()) : BigDecimal.ZERO,
+                    15000000, 0.005, 800000, 3500000, m.actualWorkDays(), m.ratioBd());
+            case "ROLE_ACCOUNTANT" -> computeFixedComp(8500000, 1500000, 1000000, 0, 800000, m.actualWorkDays(), m.ratioBd());
+            default -> computeFixedComp(7000000, 1000000, 500000, 300000, 0, m.actualWorkDays(), m.ratioBd());
+        };
+    }
 
-                long baseDelivered = Math.min(500, deliveredOrders);
-                long extraDelivered = Math.max(0, deliveredOrders - 500);
-                long deliveryBonus = (baseDelivered * 4000) + (extraDelivered * 5000);
-                long pickupBonus = pickedOrders * 2500;
-                productionSalaryP2 = BigDecimal.valueOf(deliveryBonus + pickupBonus);
+    private RoleCompensation computeShipperComp(double actualWorkDays, long deliveredOrders, long pickedOrders, long failedOrders, BigDecimal ratioBd) {
+        RoleCompensation comp = new RoleCompensation();
+        comp.baseSalaryP1 = prorate(4500000, ratioBd);
+        long baseDelivered = Math.min(500, deliveredOrders);
+        long extraDelivered = Math.max(0, deliveredOrders - 500);
+        comp.productionSalaryP2 = BigDecimal.valueOf((baseDelivered * 4000) + (extraDelivered * 5000) + (pickedOrders * 2500));
 
-                if (actualWorkDays > 0) {
-                    fuelAllowance = prorate(500000, ratioBd);
-                    phoneAllowance = prorate(300000, ratioBd);
-                }
-
-                long totalShipperAttempts = deliveredOrders + failedOrders;
-                if (actualWorkDays > 0 && totalShipperAttempts > 0) {
-                    double slaRate = (double) deliveredOrders / totalShipperAttempts * 100.0;
-                    if (slaRate >= 95.0) bonusKpiP3 = BigDecimal.valueOf(1000000);
-                    else if (slaRate >= 90.0) bonusKpiP3 = BigDecimal.valueOf(500000);
-                }
-
-                violationDeductions = BigDecimal.valueOf(failedOrders * 30000);
-            }
-            case "ROLE_TRUCK_DRIVER" -> {
-                // Tài xế xe tải: Cự ly thực tế từ các chuyến điều phối COMPLETED trong tháng
-                baseSalaryP1 = prorate(6000000, ratioBd);
-                List<DispatchOrder> completedTrips = dispatchOrderRepository
-                        .findCompletedByDriverInPeriod(user.getId(), startDateTime, endDateTime);
-                totalTripKm = calculateTotalDispatchKm(completedTrips);
-                productionSalaryP2 = BigDecimal.valueOf(totalTripKm).multiply(BigDecimal.valueOf(3500))
-                        .setScale(0, RoundingMode.HALF_UP);
-
-                if (actualWorkDays > 0 && !completedTrips.isEmpty()) {
-                    bonusKpiP3 = prorate(1500000, ratioBd);
-                    otherAllowances = prorate(800000, ratioBd);
-                }
-                if (actualWorkDays > 0) {
-                    phoneAllowance = prorate(300000, ratioBd);
-                }
-            }
-            case "ROLE_WAREHOUSE_STAFF" -> {
-                // Nhân viên kho: Kiện hàng thực tế đã đóng bao hoặc thao tác chia chọn trong tháng
-                baseSalaryP1 = prorate(6500000, ratioBd);
-                Integer sealedCount = masterBagRepository.sumSortedPackagesByUserInPeriod(user.getId(), startDateTime, endDateTime);
-                long handledLogsCount = orderTrackingLogRepository.countDistinctOrdersHandledByActorInPeriod(user.getId(), startDateTime, endDateTime);
-                sortedPackages = (sealedCount != null ? sealedCount : 0) + (int) handledLogsCount;
-
-                productionSalaryP2 = BigDecimal.valueOf(sortedPackages * 1500L);
-                BigDecimal overtimePay = BigDecimal.valueOf(overtimeHours * 50000).setScale(0, RoundingMode.HALF_UP);
-                otherAllowances = actualWorkDays > 0 ? overtimePay.add(prorate(500000, ratioBd)) : BigDecimal.ZERO;
-
-                if (actualWorkDays > 0 && sortedPackages > 0) {
-                    bonusKpiP3 = prorate(800000, ratioBd);
-                }
-            }
-            case "ROLE_POST_OFFICE_MANAGER" -> {
-                // Quản lý bưu cục: Lương vị trí theo công thực tế + 1.5% doanh thu đơn hoàn tất tại bưu cục
-                baseSalaryP1 = prorate(10000000, ratioBd);
-                revenueBase = whId != null
-                        ? orderRepository.sumPostOfficeRevenueInPeriod(whId, startDateTime, endDateTime)
-                        : BigDecimal.ZERO;
-                if (revenueBase == null) revenueBase = BigDecimal.ZERO;
-
-                if (actualWorkDays > 0) {
-                    productionSalaryP2 = revenueBase.multiply(BigDecimal.valueOf(0.015)).setScale(0, RoundingMode.HALF_UP);
-                    phoneAllowance = prorate(500000, ratioBd);
-                    if (revenueBase.compareTo(BigDecimal.ZERO) > 0) {
-                        bonusKpiP3 = prorate(2000000, ratioBd);
-                    }
-                }
-            }
-            case "ROLE_BRANCH_MANAGER" -> {
-                // Quản lý chi nhánh: Lương vị trí theo công thực tế + 0.5% doanh thu tỉnh quản lý
-                baseSalaryP1 = prorate(15000000, ratioBd);
-                revenueBase = user.getManagedProvinceId() != null
-                        ? orderRepository.sumProvinceRevenueInPeriod(user.getManagedProvinceId(), startDateTime, endDateTime)
-                        : BigDecimal.ZERO;
-                if (revenueBase == null) revenueBase = BigDecimal.ZERO;
-
-                if (actualWorkDays > 0) {
-                    productionSalaryP2 = revenueBase.multiply(BigDecimal.valueOf(0.005)).setScale(0, RoundingMode.HALF_UP);
-                    phoneAllowance = prorate(800000, ratioBd);
-                    if (revenueBase.compareTo(BigDecimal.ZERO) > 0) {
-                        bonusKpiP3 = prorate(3500000, ratioBd);
-                    }
-                }
-            }
-            case "ROLE_ACCOUNTANT" -> {
-                baseSalaryP1 = prorate(8500000, ratioBd);
-                if (actualWorkDays > 0) {
-                    productionSalaryP2 = prorate(1500000, ratioBd);
-                    bonusKpiP3 = prorate(1000000, ratioBd);
-                    otherAllowances = prorate(800000, ratioBd);
-                }
-            }
-            default -> {
-                baseSalaryP1 = prorate(7000000, ratioBd);
-                if (actualWorkDays > 0) {
-                    productionSalaryP2 = prorate(1000000, ratioBd);
-                    bonusKpiP3 = prorate(500000, ratioBd);
-                    phoneAllowance = prorate(300000, ratioBd);
-                }
+        if (actualWorkDays > 0) {
+            comp.fuelAllowance = prorate(500000, ratioBd);
+            comp.phoneAllowance = prorate(300000, ratioBd);
+            long totalAttempts = deliveredOrders + failedOrders;
+            if (totalAttempts > 0) {
+                double slaRate = (double) deliveredOrders / totalAttempts * 100.0;
+                if (slaRate >= 95.0) comp.bonusKpiP3 = BigDecimal.valueOf(1000000);
+                else if (slaRate >= 90.0) comp.bonusKpiP3 = BigDecimal.valueOf(500000);
             }
         }
+        comp.violationDeductions = BigDecimal.valueOf(failedOrders * 30000);
+        return comp;
+    }
 
-        String payrollCode = String.format("PR-%02d%02d-%04d", year % 100, month, user.getId());
-        PayrollRecord record = existingRecord != null ? existingRecord : PayrollRecord.builder()
-                .payrollCode(payrollCode)
-                .month(month)
-                .year(year)
-                .userId(user.getId())
-                .build();
+    private RoleCompensation computeDriverComp(Long userId, LocalDateTime startDateTime, LocalDateTime endDateTime, double actualWorkDays, BigDecimal ratioBd) {
+        RoleCompensation comp = new RoleCompensation();
+        comp.baseSalaryP1 = prorate(6000000, ratioBd);
+        List<DispatchOrder> completedTrips = dispatchOrderRepository.findCompletedByDriverInPeriod(userId, startDateTime, endDateTime);
+        comp.totalTripKm = calculateTotalDispatchKm(completedTrips);
+        comp.productionSalaryP2 = BigDecimal.valueOf(comp.totalTripKm).multiply(BigDecimal.valueOf(3500)).setScale(0, RoundingMode.HALF_UP);
 
-        record.setEmployeeName(user.getFullName());
-        record.setEmployeePhone(user.getPhoneNumber());
-        record.setRoleName(roleName);
-        record.setWarehouseId(whId);
-        record.setWarehouseName(whName);
-        record.setStandardWorkDays(DEFAULT_STANDARD_WORK_DAYS);
-        record.setActualWorkDays(actualWorkDays);
-        record.setTotalWorkHours(totalWorkHours);
-        record.setOvertimeHours(overtimeHours);
-        record.setDeliveredOrdersCount((int) deliveredOrders);
-        record.setPickedOrdersCount((int) pickedOrders);
-        record.setTotalTripKm(totalTripKm);
-        record.setSortedPackagesCount(sortedPackages);
-
-        record.setBaseSalaryP1(baseSalaryP1);
-        record.setProductionSalaryP2(productionSalaryP2);
-        record.setBonusKpiP3(bonusKpiP3);
-        record.setFuelAllowance(fuelAllowance);
-        record.setPhoneAllowance(phoneAllowance);
-        record.setOtherAllowances(otherAllowances);
-        record.setViolationDeductions(violationDeductions);
-        if (record.getCodPendingHolding() == null) {
-            record.setCodPendingHolding(BigDecimal.ZERO);
+        if (actualWorkDays > 0) {
+            comp.phoneAllowance = prorate(300000, ratioBd);
+            if (!completedTrips.isEmpty()) {
+                comp.bonusKpiP3 = prorate(1500000, ratioBd);
+                comp.otherAllowances = prorate(800000, ratioBd);
+            }
         }
-        record.setStatus("GENERATED");
-        record.setManagerApprovedBy(null);
-        record.setManagerApprovedByName(null);
-        record.setManagerApprovedAt(null);
+        return comp;
+    }
 
-        recomputeTotalsAndExplanation(record, failedOrders, lateAttendanceCount, revenueBase, invalidAttendanceCount, validAttendance.size());
-        return record;
+    private RoleCompensation computeWarehouseStaffComp(Long userId, LocalDateTime startDateTime, LocalDateTime endDateTime,
+                                                       double actualWorkDays, double overtimeHours, BigDecimal ratioBd) {
+        RoleCompensation comp = new RoleCompensation();
+        comp.baseSalaryP1 = prorate(6500000, ratioBd);
+        Integer sealedCount = masterBagRepository.sumSortedPackagesByUserInPeriod(userId, startDateTime, endDateTime);
+        long handledLogsCount = orderTrackingLogRepository.countDistinctOrdersHandledByActorInPeriod(userId, startDateTime, endDateTime);
+        comp.sortedPackages = (sealedCount != null ? sealedCount : 0) + (int) handledLogsCount;
+
+        comp.productionSalaryP2 = BigDecimal.valueOf(comp.sortedPackages * 1500L);
+        BigDecimal overtimePay = BigDecimal.valueOf(overtimeHours * 50000).setScale(0, RoundingMode.HALF_UP);
+        comp.otherAllowances = actualWorkDays > 0 ? overtimePay.add(prorate(500000, ratioBd)) : BigDecimal.ZERO;
+        if (actualWorkDays > 0 && comp.sortedPackages > 0) {
+            comp.bonusKpiP3 = prorate(800000, ratioBd);
+        }
+        return comp;
+    }
+
+    private RoleCompensation computeManagerComp(BigDecimal rawRevenue, long baseP1, double revRate, long phone, long bonusKpi,
+                                                double actualWorkDays, BigDecimal ratioBd) {
+        RoleCompensation comp = new RoleCompensation();
+        comp.baseSalaryP1 = prorate(baseP1, ratioBd);
+        comp.revenueBase = rawRevenue != null ? rawRevenue : BigDecimal.ZERO;
+        if (actualWorkDays > 0) {
+            comp.productionSalaryP2 = comp.revenueBase.multiply(BigDecimal.valueOf(revRate)).setScale(0, RoundingMode.HALF_UP);
+            comp.phoneAllowance = prorate(phone, ratioBd);
+            if (comp.revenueBase.compareTo(BigDecimal.ZERO) > 0) {
+                comp.bonusKpiP3 = prorate(bonusKpi, ratioBd);
+            }
+        }
+        return comp;
+    }
+
+    private RoleCompensation computeFixedComp(long p1, long p2, long kpi, long phone, long other, double actualWorkDays, BigDecimal ratioBd) {
+        RoleCompensation comp = new RoleCompensation();
+        comp.baseSalaryP1 = prorate(p1, ratioBd);
+        if (actualWorkDays > 0) {
+            comp.productionSalaryP2 = prorate(p2, ratioBd);
+            comp.bonusKpiP3 = prorate(kpi, ratioBd);
+            comp.phoneAllowance = phone > 0 ? prorate(phone, ratioBd) : BigDecimal.ZERO;
+            comp.otherAllowances = other > 0 ? prorate(other, ratioBd) : BigDecimal.ZERO;
+        }
+        return comp;
     }
 
     private void recomputeTotalsAndExplanation(
-            PayrollRecord record,
+            PayrollRecord payrollRecord,
             long failedOrders,
             int lateAttendanceCount,
             BigDecimal revenueBase,
@@ -406,27 +430,27 @@ public class PayrollServiceImpl implements PayrollService {
     ) {
         BigDecimal extraAdditions = BigDecimal.ZERO;
         BigDecimal extraDeductions = BigDecimal.ZERO;
-        if (record.getAdjustmentItems() != null) {
-            for (PayrollAdjustmentItem item : record.getAdjustmentItems()) {
+        if (payrollRecord.getAdjustmentItems() != null) {
+            for (PayrollAdjustmentItem item : payrollRecord.getAdjustmentItems()) {
                 BigDecimal amt = nonNegative(item.getAmount());
-                if ("DEDUCTION".equalsIgnoreCase(item.getDirection())) {
+                if (DIR_DEDUCTION.equalsIgnoreCase(item.getDirection())) {
                     extraDeductions = extraDeductions.add(amt);
                 } else {
                     extraAdditions = extraAdditions.add(amt);
                 }
             }
         }
-        record.setExtraAdditions(extraAdditions);
-        record.setExtraDeductions(extraDeductions);
+        payrollRecord.setExtraAdditions(extraAdditions);
+        payrollRecord.setExtraDeductions(extraDeductions);
 
-        BigDecimal p1 = nonNegative(record.getBaseSalaryP1());
-        BigDecimal p2 = nonNegative(record.getProductionSalaryP2());
-        BigDecimal p3 = nonNegative(record.getBonusKpiP3());
-        BigDecimal fuel = nonNegative(record.getFuelAllowance());
-        BigDecimal phone = nonNegative(record.getPhoneAllowance());
-        BigDecimal other = nonNegative(record.getOtherAllowances());
-        BigDecimal violation = nonNegative(record.getViolationDeductions());
-        BigDecimal codHolding = nonNegative(record.getCodPendingHolding());
+        BigDecimal p1 = nonNegative(payrollRecord.getBaseSalaryP1());
+        BigDecimal p2 = nonNegative(payrollRecord.getProductionSalaryP2());
+        BigDecimal p3 = nonNegative(payrollRecord.getBonusKpiP3());
+        BigDecimal fuel = nonNegative(payrollRecord.getFuelAllowance());
+        BigDecimal phone = nonNegative(payrollRecord.getPhoneAllowance());
+        BigDecimal other = nonNegative(payrollRecord.getOtherAllowances());
+        BigDecimal violation = nonNegative(payrollRecord.getViolationDeductions());
+        BigDecimal codHolding = nonNegative(payrollRecord.getCodPendingHolding());
 
         BigDecimal totalGross = p1.add(p2).add(p3).add(fuel).add(phone).add(other).add(extraAdditions);
         BigDecimal totalDeductions = violation.add(codHolding).add(extraDeductions);
@@ -435,9 +459,9 @@ public class PayrollServiceImpl implements PayrollService {
             netSalary = BigDecimal.ZERO;
         }
 
-        record.setTotalGrossSalary(totalGross);
-        record.setNetSalary(netSalary);
-        record.setAiExplanation(buildPayrollExplanation(record, failedOrders, lateAttendanceCount, revenueBase, invalidAttendanceCount, validAttendanceCount));
+        payrollRecord.setTotalGrossSalary(totalGross);
+        payrollRecord.setNetSalary(netSalary);
+        payrollRecord.setAiExplanation(buildPayrollExplanation(payrollRecord, failedOrders, lateAttendanceCount, revenueBase, invalidAttendanceCount, validAttendanceCount));
     }
 
     private boolean isValidAttendance(AttendanceRecord a) {
@@ -493,35 +517,35 @@ public class PayrollServiceImpl implements PayrollService {
     @Override
     @Transactional
     public PayrollRecordResponse managerApprovePayroll(Long payrollId, CustomUserDetails currentUser) {
-        PayrollRecord record = payrollRepository.findById(payrollId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng lương ID: " + payrollId));
+        PayrollRecord payrollRecord = payrollRepository.findById(payrollId)
+                .orElseThrow(() -> new IllegalArgumentException(ERR_PAYROLL_NOT_FOUND + payrollId));
 
-        record.setStatus("PENDING_ACCOUNTANT_APPROVAL");
-        record.setManagerApprovedBy(currentUser.getId());
-        record.setManagerApprovedByName(currentUser.getFullName());
-        record.setManagerApprovedAt(LocalDateTime.now());
+        payrollRecord.setStatus("PENDING_ACCOUNTANT_APPROVAL");
+        payrollRecord.setManagerApprovedBy(currentUser.getId());
+        payrollRecord.setManagerApprovedByName(currentUser.getFullName());
+        payrollRecord.setManagerApprovedAt(LocalDateTime.now());
 
-        PayrollRecord saved = payrollRepository.save(record);
+        PayrollRecord saved = payrollRepository.save(payrollRecord);
         return mapToResponse(saved);
     }
 
     @Override
     @Transactional
     public PayrollRecordResponse accountantApproveAndDisburse(Long payrollId, CustomUserDetails currentUser) {
-        PayrollRecord record = payrollRepository.findById(payrollId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng lương ID: " + payrollId));
+        PayrollRecord payrollRecord = payrollRepository.findById(payrollId)
+                .orElseThrow(() -> new IllegalArgumentException(ERR_PAYROLL_NOT_FOUND + payrollId));
 
-        if ("PAID".equalsIgnoreCase(record.getStatus())) {
+        if ("PAID".equalsIgnoreCase(payrollRecord.getStatus())) {
             throw new IllegalStateException("Bảng lương này đã được chi trả trước đó!");
         }
 
-        record.setStatus("PAID");
-        record.setAccountantApprovedBy(currentUser.getId());
-        record.setAccountantApprovedByName(currentUser.getFullName());
-        record.setAccountantApprovedAt(LocalDateTime.now());
-        record.setPaidAt(LocalDateTime.now());
+        payrollRecord.setStatus("PAID");
+        payrollRecord.setAccountantApprovedBy(currentUser.getId());
+        payrollRecord.setAccountantApprovedByName(currentUser.getFullName());
+        payrollRecord.setAccountantApprovedAt(LocalDateTime.now());
+        payrollRecord.setPaidAt(LocalDateTime.now());
 
-        PayrollRecord saved = payrollRepository.save(record);
+        PayrollRecord saved = payrollRepository.save(payrollRecord);
         redisService.evictAccountantDashboardCache();
         log.info("Kế toán {} đã duyệt chi trả lương cho nhân viên {} [{}], số tiền: {}",
                 currentUser.getFullName(), saved.getEmployeeName(), saved.getPayrollCode(), saved.getNetSalary());
@@ -655,29 +679,7 @@ public class PayrollServiceImpl implements PayrollService {
         long pendingVouchers = voucherRepository.countByStatus("PENDING");
         long pendingPayroll = payrollRepository.countByStatus("PENDING_ACCOUNTANT_APPROVAL");
 
-        Map<String, BigDecimal> breakdown = new LinkedHashMap<>();
-        if (paidSalaries.compareTo(BigDecimal.ZERO) > 0) {
-            breakdown.put("Lương & Thưởng nhân sự (3P)", paidSalaries);
-        }
-        List<Object[]> categorySums = voucherRepository.sumApprovedPaymentsGroupByCategory(startDateTime, endDateTime);
-        for (Object[] row : categorySums) {
-            String cat = row[0] != null ? row[0].toString() : "OTHER";
-            BigDecimal amt = (BigDecimal) row[1];
-            String catLabel;
-            if ("FUEL".equalsIgnoreCase(cat)) catLabel = "Xăng dầu & Cầu đường";
-            else if ("VEHICLE_MAINTENANCE".equalsIgnoreCase(cat)) catLabel = "Sửa chữa xe & Thiết bị";
-            else if ("OFFICE_RENT".equalsIgnoreCase(cat)) catLabel = "Mặt bằng & Chi phí kho bưu cục";
-            else if ("SUPPLIES".equalsIgnoreCase(cat)) catLabel = "Vật tư bưu chính (Bao tải, seal, tem nhãn)";
-            else if ("UTILITIES".equalsIgnoreCase(cat)) catLabel = "Điện thoại, mạng & Tiện ích";
-            else catLabel = "Chi phí hoạt động khác (" + cat + ")";
-            breakdown.put(catLabel, amt);
-        }
-        if (breakdown.isEmpty()) {
-            breakdown.put("Chi phí hoạt động vận hành", approvedOperationalPayments);
-            if (paidSalaries.compareTo(BigDecimal.ZERO) > 0) {
-                breakdown.put("Lương & Thưởng nhân sự (3P)", paidSalaries);
-            }
-        }
+        Map<String, BigDecimal> breakdown = buildExpenseBreakdown(paidSalaries, approvedOperationalPayments, startDateTime, endDateTime);
 
         BigDecimal allTimeShipping = orderRepository.sumAllTimeCompletedRevenue();
         BigDecimal allTimeCod = orderRepository.sumAllTimeDeliveredCod();
@@ -735,6 +737,40 @@ public class PayrollServiceImpl implements PayrollService {
                 .build();
     }
 
+    private Map<String, BigDecimal> buildExpenseBreakdown(
+            BigDecimal paidSalaries,
+            BigDecimal approvedOperationalPayments,
+            LocalDateTime startDateTime,
+            LocalDateTime endDateTime
+    ) {
+        Map<String, BigDecimal> breakdown = new LinkedHashMap<>();
+        if (paidSalaries.compareTo(BigDecimal.ZERO) > 0) {
+            breakdown.put("Lương & Thưởng nhân sự (3P)", paidSalaries);
+        }
+        for (Object[] row : voucherRepository.sumApprovedPaymentsGroupByCategory(startDateTime, endDateTime)) {
+            String cat = row[0] != null ? row[0].toString() : "OTHER";
+            breakdown.put(resolveCategoryLabel(cat), (BigDecimal) row[1]);
+        }
+        if (breakdown.isEmpty()) {
+            breakdown.put("Chi phí hoạt động vận hành", approvedOperationalPayments);
+            if (paidSalaries.compareTo(BigDecimal.ZERO) > 0) {
+                breakdown.put("Lương & Thưởng nhân sự (3P)", paidSalaries);
+            }
+        }
+        return breakdown;
+    }
+
+    private String resolveCategoryLabel(String cat) {
+        return switch (cat.toUpperCase()) {
+            case "FUEL" -> "Xăng dầu & Cầu đường";
+            case "VEHICLE_MAINTENANCE" -> "Sửa chữa xe & Thiết bị";
+            case "OFFICE_RENT" -> "Mặt bằng & Chi phí kho bưu cục";
+            case "SUPPLIES" -> "Vật tư bưu chính (Bao tải, seal, tem nhãn)";
+            case "UTILITIES" -> "Điện thoại, mạng & Tiện ích";
+            default -> "Chi phí hoạt động khác (" + cat + ")";
+        };
+    }
+
     private String buildPayrollExplanation(
             PayrollRecord r,
             long failedOrders,
@@ -745,56 +781,31 @@ public class PayrollServiceImpl implements PayrollService {
     ) {
         StringBuilder sb = new StringBuilder();
         sb.append("### 🤖 Báo cáo giải trình tính lương thực tế (Chuẩn 3P Logistics)\n\n");
-        sb.append(String.format("- **Họ tên**: %s | **Vị trí**: `%s`\n", r.getEmployeeName(), r.getRoleName()));
-        sb.append(String.format("- **Ngày công chấm công hợp lệ (FaceID + GPS)**: **%.1f** / %d công chuẩn",
-                r.getActualWorkDays(), r.getStandardWorkDays()));
-        if (validAttendanceCount > 0 || invalidAttendanceCount > 0) {
-            sb.append(String.format(" *(Hợp lệ: %d lượt", validAttendanceCount));
-            if (lateAttendanceCount > 0) {
-                sb.append(String.format(", đi muộn: %d", lateAttendanceCount));
-            }
-            if (invalidAttendanceCount > 0) {
-                sb.append(String.format(", đã loại %d lượt chấm công sai vị trí/khuôn mặt", invalidAttendanceCount));
-            }
-            sb.append(")*");
-        }
-        sb.append(".\n\n");
+        sb.append(String.format("- **Họ tên**: %s | **Vị trí**: `%s`%n", r.getEmployeeName(), r.getRoleName()));
+        appendAttendanceSummary(sb, r, validAttendanceCount, lateAttendanceCount, invalidAttendanceCount);
 
         sb.append("#### 1. Cấu trúc lương 3P:\n");
-        sb.append(String.format("- **P1 (Lương vị trí theo công thực tế)**: %,d đ\n", nonNegative(r.getBaseSalaryP1()).longValue()));
-        sb.append(String.format("- **P2 (Lương sản lượng thực tế)**: %,d đ\n", nonNegative(r.getProductionSalaryP2()).longValue()));
-        if ("ROLE_SHIPPER".equals(r.getRoleName())) {
-            sb.append(String.format("  * Số đơn giao thành công trong kỳ: %d đơn\n", r.getDeliveredOrdersCount()));
-            sb.append(String.format("  * Số đơn lấy hàng thành công trong kỳ: %d đơn\n", r.getPickedOrdersCount()));
-            if (failedOrders > 0) {
-                sb.append(String.format("  * Số đơn giao thất bại phát sinh trong kỳ: %d đơn\n", failedOrders));
-            }
-        } else if ("ROLE_TRUCK_DRIVER".equals(r.getRoleName())) {
-            sb.append(String.format("  * Quãng đường chuyến điều phối hoàn thành: %.1f km\n", r.getTotalTripKm()));
-        } else if ("ROLE_WAREHOUSE_STAFF".equals(r.getRoleName())) {
-            sb.append(String.format("  * Số kiện đóng bao / thao tác chia chọn thực tế: %d kiện\n", r.getSortedPackagesCount()));
-        } else if (("ROLE_POST_OFFICE_MANAGER".equals(r.getRoleName()) || "ROLE_BRANCH_MANAGER".equals(r.getRoleName()))
-                && revenueBase != null && revenueBase.compareTo(BigDecimal.ZERO) > 0) {
-            sb.append(String.format("  * Doanh thu đơn hoàn tất đơn vị trong kỳ: %,d đ\n", revenueBase.longValue()));
-        }
-        sb.append(String.format("- **P3 (Thưởng hiệu quả KPI & SLA)**: %,d đ\n\n", nonNegative(r.getBonusKpiP3()).longValue()));
+        sb.append(String.format("- **P1 (Lương vị trí theo công thực tế)**: %,d đ%n", nonNegative(r.getBaseSalaryP1()).longValue()));
+        sb.append(String.format("- **P2 (Lương sản lượng thực tế)**: %,d đ%n", nonNegative(r.getProductionSalaryP2()).longValue()));
+        appendRoleProductionDetails(sb, r, failedOrders, revenueBase);
+        sb.append(String.format("- **P3 (Thưởng hiệu quả KPI & SLA)**: %,d đ%n%n", nonNegative(r.getBonusKpiP3()).longValue()));
 
         sb.append("#### 2. Phụ cấp, Khoản thưởng & Khấu trừ:\n");
         long totalAllowance = nonNegative(r.getFuelAllowance()).add(nonNegative(r.getPhoneAllowance())).add(nonNegative(r.getOtherAllowances())).longValue();
-        sb.append(String.format("- **Phụ cấp chuẩn**: +%,d đ (Xăng xe: %,d đ, Điện thoại: %,d đ, Khác: %,d đ)\n",
+        sb.append(String.format("- **Phụ cấp chuẩn**: +%,d đ (Xăng xe: %,d đ, Điện thoại: %,d đ, Khác: %,d đ)%n",
                 totalAllowance, nonNegative(r.getFuelAllowance()).longValue(),
                 nonNegative(r.getPhoneAllowance()).longValue(), nonNegative(r.getOtherAllowances()).longValue()));
 
         long baseDeductions = nonNegative(r.getViolationDeductions()).add(nonNegative(r.getCodPendingHolding())).longValue();
         if (baseDeductions > 0) {
-            sb.append(String.format("- **Khấu trừ hệ thống (Vi phạm / Tạm giữ COD)**: -%,d đ\n", baseDeductions));
+            sb.append(String.format("- **Khấu trừ hệ thống (Vi phạm / Tạm giữ COD)**: -%,d đ%n", baseDeductions));
         }
 
         if (r.getAdjustmentItems() != null && !r.getAdjustmentItems().isEmpty()) {
             sb.append("\n#### 3. Các khoản lương / thưởng / phạt Kế toán điều chỉnh:\n");
             for (PayrollAdjustmentItem item : r.getAdjustmentItems()) {
-                String sign = "DEDUCTION".equalsIgnoreCase(item.getDirection()) ? "-" : "+";
-                sb.append(String.format("- **%s**: %s%,d đ%s\n",
+                String sign = DIR_DEDUCTION.equalsIgnoreCase(item.getDirection()) ? "-" : "+";
+                sb.append(String.format("- **%s**: %s%,d đ%s%n",
                         item.getTitle(),
                         sign,
                         nonNegative(item.getAmount()).longValue(),
@@ -802,8 +813,42 @@ public class PayrollServiceImpl implements PayrollService {
             }
         }
 
-        sb.append(String.format("\n💰 **THỰC LĨNH (NET)**: **%,d đ**", nonNegative(r.getNetSalary()).longValue()));
+        sb.append(String.format("%n💰 **THỰC LĨNH (NET)**: **%,d đ**", nonNegative(r.getNetSalary()).longValue()));
         return sb.toString();
+    }
+
+    private void appendAttendanceSummary(StringBuilder sb, PayrollRecord r, int validCount, int lateCount, int invalidCount) {
+        sb.append(String.format("- **Ngày công chấm công hợp lệ (FaceID + GPS)**: **%.1f** / %d công chuẩn",
+                r.getActualWorkDays(), r.getStandardWorkDays()));
+        if (validCount > 0 || invalidCount > 0) {
+            sb.append(String.format(" *(Hợp lệ: %d lượt", validCount));
+            if (lateCount > 0) {
+                sb.append(String.format(", đi muộn: %d", lateCount));
+            }
+            if (invalidCount > 0) {
+                sb.append(String.format(", đã loại %d lượt chấm công sai vị trí/khuôn mặt", invalidCount));
+            }
+            sb.append(")*");
+        }
+        sb.append(".\n\n");
+    }
+
+    private void appendRoleProductionDetails(StringBuilder sb, PayrollRecord r, long failedOrders, BigDecimal revenueBase) {
+        String role = r.getRoleName();
+        if (ROLE_SHIPPER.equals(role)) {
+            sb.append(String.format("  * Số đơn giao thành công trong kỳ: %d đơn%n", r.getDeliveredOrdersCount()));
+            sb.append(String.format("  * Số đơn lấy hàng thành công trong kỳ: %d đơn%n", r.getPickedOrdersCount()));
+            if (failedOrders > 0) {
+                sb.append(String.format("  * Số đơn giao thất bại phát sinh trong kỳ: %d đơn%n", failedOrders));
+            }
+        } else if ("ROLE_TRUCK_DRIVER".equals(role)) {
+            sb.append(String.format("  * Quãng đường chuyến điều phối hoàn thành: %.1f km%n", r.getTotalTripKm()));
+        } else if ("ROLE_WAREHOUSE_STAFF".equals(role)) {
+            sb.append(String.format("  * Số kiện đóng bao / thao tác chia chọn thực tế: %d kiện%n", r.getSortedPackagesCount()));
+        } else if (("ROLE_POST_OFFICE_MANAGER".equals(role) || "ROLE_BRANCH_MANAGER".equals(role))
+                && revenueBase != null && revenueBase.compareTo(BigDecimal.ZERO) > 0) {
+            sb.append(String.format("  * Doanh thu đơn hoàn tất đơn vị trong kỳ: %,d đ%n", revenueBase.longValue()));
+        }
     }
 
     private PayrollRecordResponse mapToResponse(PayrollRecord r) {

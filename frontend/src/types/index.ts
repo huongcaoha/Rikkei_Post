@@ -1291,6 +1291,97 @@ export interface PostPageResponse {
   pageSize: number;
 }
 
+export interface RoleOverviewCard {
+  key: string;
+  title: string;
+  value: string;
+  numericValue: number;
+  unit: string;
+  subtitle: string;
+  icon: string;
+  tone: string;
+  route: string;
+}
+
+export interface RoleOverviewItem {
+  label: string;
+  value: string;
+  subtext?: string;
+  badge?: string;
+  tone?: string;
+  route?: string;
+}
+
+export interface RoleOverviewSection {
+  key: string;
+  title: string;
+  description?: string;
+  items: RoleOverviewItem[];
+}
+
+export interface RoleOverviewResponse {
+  primaryRole: string;
+  scopeTitle: string;
+  scopeSubtitle: string;
+  roleBadges: string[];
+  orderStats: DashboardStats;
+  cards: RoleOverviewCard[];
+  sections: RoleOverviewSection[];
+}
+
+export interface AccountantWithdrawalItem {
+  id: number;
+  merchantId: number;
+  walletId: number;
+  ownerName: string;
+  ownerUsername: string;
+  ownerPhone: string;
+  ownerRoles: string[];
+  transactionCode: string;
+  amount: number;
+  balanceAfter: number;
+  status: string;
+  referenceCode?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountHolder?: string;
+  description?: string;
+  auditNote?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+export interface PeriodWithdrawalBucket {
+  key: string;
+  label: string;
+  count: number;
+  totalAmount: number;
+}
+
+export interface WithdrawalStatsResponse {
+  selectedDate: string;
+  dayTotalAmount: number;
+  dayCount: number;
+  selectedMonth: number;
+  selectedYear: number;
+  monthTotalAmount: number;
+  monthCount: number;
+  yearTotalAmount: number;
+  yearCount: number;
+  allTimeTotalAmount: number;
+  allTimeCount: number;
+  avgWithdrawalAmount: number;
+  maxWithdrawalAmount: number;
+  uniqueUsersCount: number;
+  completedCount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  dailyBreakdownInMonth: PeriodWithdrawalBucket[];
+  monthlyBreakdownInYear: PeriodWithdrawalBucket[];
+  yearlyBreakdown: PeriodWithdrawalBucket[];
+}
+
 
 
 

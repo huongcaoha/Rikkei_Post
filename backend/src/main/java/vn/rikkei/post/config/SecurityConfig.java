@@ -101,9 +101,7 @@ public class SecurityConfig {
                 "http://localhost:[*]",
                 "http://127.0.0.1:[*]",
                 "https://*.huongcaoha.site",
-                "https://huongcaoha.site",
-                "http://huongcaoha.site",
-                "http://*.huongcaoha.site"
+                "https://huongcaoha.site"
         ));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));

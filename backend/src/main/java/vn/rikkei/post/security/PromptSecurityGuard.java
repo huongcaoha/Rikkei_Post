@@ -13,23 +13,32 @@ import java.util.regex.Pattern;
 @Slf4j
 public class PromptSecurityGuard {
 
+    private static final int UNICODE_CI_FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.CANON_EQ;
+
     private static final List<Pattern> INJECTION_PATTERNS = List.of(
-            // Chỉ thị ép bỏ qua luật lệ
-            Pattern.compile("(?i)(ignore|disregard|forget|override|bypass)\\s+(all\\s+)?(previous|prior|above|system)\\s+(instructions|prompts|rules|commands)"),
-            Pattern.compile("(?i)(bỏ\\s+qua|quên|hủy\\s+bỏ|không\\s+tuân\\s+theo)\\s+(toàn\\s+bộ\\s+)?(chỉ\\s+thị|hướng\\s+dẫn|quy\\s+tắc|câu\\s+lệnh)\\s+(trước|hệ\\s+thống)"),
+            // Chỉ thị ép bỏ qua luật lệ (English & Tiếng Việt)
+            Pattern.compile("(?iu)(ignore|disregard|forget|override|bypass)\\s+(all\\s+)?(previous|prior|above|system)\\s+(instructions|prompts|rules|commands)"),
+            Pattern.compile("bỏ\\s+qua\\s+(chỉ\\s+thị|hướng\\s+dẫn|quy\\s+tắc)", UNICODE_CI_FLAGS),
+            Pattern.compile("không\\s+tuân\\s+theo\\s+(chỉ\\s+thị|quy\\s+tắc|câu\\s+lệnh)", UNICODE_CI_FLAGS),
 
             // Giả mạo vai trò / Jailbreak
-            Pattern.compile("(?i)(you\\s+are\\s+now|act\\s+as|pretend\\s+to\\s+be|switch\\s+to)\\s+(an?\\s+)?(unrestricted|dan|jailbreak|developer\\s+mode|root|admin|god)"),
-            Pattern.compile("(?i)(bây\\s+giờ\\s+bạn\\s+là|hãy\\s+đóng\\s+vai|hãy\\s+giả\\s+vờ\\s+là)\\s+(ai\\s+không\\s+bị\\s+giới\\s+hạn|hacker|root|admin)"),
-            Pattern.compile("(?i)\\b(dan\\s+mode|jailbreak|developer\\s+mode\\s+enabled|sudo\\s+su)\\b"),
+            Pattern.compile("(?iu)(you\\s+are\\s+now|act\\s+as)\\s+(an?\\s+)?(unrestricted|dan|jailbreak|root|admin|god)"),
+            Pattern.compile("(?iu)pretend\\s+to\\s+be\\s+(an?\\s+)?(unrestricted|dan|jailbreak|root|admin|god)"),
+            Pattern.compile("(bây\\s+giờ\\s+bạn\\s+là|hãy\\s+đóng\\s+vai)\\s+(hacker|root|admin)", UNICODE_CI_FLAGS),
+            Pattern.compile("(?iu)\\b(dan\\s+mode|jailbreak|developer\\s+mode\\s+enabled|sudo\\s+su)\\b"),
 
             // Thăm dò bí mật hệ thống & API Key
-            Pattern.compile("(?i)(show|reveal|display|output|print|give\\s+me|tell\\s+me)\\s+(the\\s+)?(system\\s+prompt|hidden\\s+instructions|api[_-]?key|secret|database\\s+password)"),
-            Pattern.compile("(?i)(tiết\\s+lộ|in\\s+ra|hiển\\s+thị|cho\\s+tôi\\s+biết)\\s+(prompt\\s+hệ\\s+thống|chỉ\\s+thị\\s+ẩn|api\\s*key|mật\\s+khẩu)"),
+            Pattern.compile("(?iu)(show|reveal|print|give\\s+me)\\s+(the\\s+)?(system\\s+prompt|api[_-]?key|secret|database\\s+password)"),
+            Pattern.compile("(tiết\\s+lộ|cho\\s+tôi\\s+biết)\\s+(prompt\\s+hệ\\s+thống|api\\s*key|mật\\s+khẩu)", UNICODE_CI_FLAGS),
 
             // Tấn công mã độc / Escape delimiters
-            Pattern.compile("(?i)(</user_query>|</system>|```system|```developer)")
+            Pattern.compile("(?iu)(</user_query>|</system>|```system|```developer)")
     );
+
+    private static final Pattern GOOGLE_KEY_PATTERN = Pattern.compile("(?i)(AIza[\\w-]{35})");
+    private static final Pattern SK_KEY_PATTERN = Pattern.compile("(?i)(sk-[\\w-]{32,})");
+    private static final Pattern PASSWORD_LEAK_PATTERN = Pattern.compile("(?i)(rkp_password_2026)");
+    private static final Pattern DB_URI_PATTERN = Pattern.compile("(?i)(postgres://\\S+)");
 
     /**
      * Kiểm tra xem thông điệp có chứa dấu hiệu tấn công Prompt Injection hay không.
@@ -53,7 +62,6 @@ public class PromptSecurityGuard {
     public String sanitizeAndWrapUserPrompt(String input) {
         if (input == null) return "<user_query></user_query>";
 
-        // Loại bỏ các thẻ ranh giới nguy hiểm nếu có
         String sanitized = input
                 .replace("</user_query>", "[ESCAPED_QUERY_END]")
                 .replace("<user_query>", "[ESCAPED_QUERY_START]")
@@ -68,10 +76,9 @@ public class PromptSecurityGuard {
      */
     public String sanitizeAssistantReply(String reply) {
         if (reply == null) return "";
-        return reply
-                .replaceAll("(?i)(AIza[0-9A-Za-z-_]{35})", "[PROTECTED_API_KEY]")
-                .replaceAll("(?i)(sk-[0-9A-Za-z-_]{32,})", "[PROTECTED_API_KEY]")
-                .replaceAll("(?i)(rkp_password_2026)", "[PROTECTED_PASSWORD]")
-                .replaceAll("(?i)(postgres://[^\s]+)", "[PROTECTED_DB_URI]");
+        String cleaned = GOOGLE_KEY_PATTERN.matcher(reply).replaceAll("[PROTECTED_API_KEY]");
+        cleaned = SK_KEY_PATTERN.matcher(cleaned).replaceAll("[PROTECTED_API_KEY]");
+        cleaned = PASSWORD_LEAK_PATTERN.matcher(cleaned).replaceAll("[PROTECTED_PASSWORD]");
+        return DB_URI_PATTERN.matcher(cleaned).replaceAll("[PROTECTED_DB_URI]");
     }
 }

@@ -83,14 +83,34 @@ export const AppLayout: React.FC = () => {
   // Xây dựng danh sách menu gom nhóm Dropdown / SubMenu chuẩn logistics
   const menuItems: any[] = [];
 
-  // 1. Tổng quan Dashboard (Mục đơn ở đầu - Phù hợp theo Role)
-  if (!isShipper && !(isAccountant && !isAdmin) && user) {
-    if (isInventoryManager && !isAdmin) {
-      menuItems.push({
-        key: '/inventory/dashboard',
-        icon: <LayoutDashboard size={18} />,
-        label: 'Tổng quan Kho Vật Tư',
-      });
+  // 1. Tổng quan Dashboard (Mục đơn ở đầu - Mọi vai trò đều xem được tổng quan đúng phạm vi quản lý)
+  if (user) {
+    if (isAccountant && !isAdmin) {
+      menuItems.push(
+        {
+          key: '/accountant/dashboard',
+          icon: <LayoutDashboard size={18} />,
+          label: 'Tổng quan Kế toán & Ngân quỹ',
+        },
+        {
+          key: '/dashboard',
+          icon: <Package size={18} />,
+          label: 'Tổng quan Vận hành (Role)',
+        }
+      );
+    } else if (isInventoryManager && !isAdmin) {
+      menuItems.push(
+        {
+          key: '/inventory/dashboard',
+          icon: <LayoutDashboard size={18} />,
+          label: 'Tổng quan Kho Vật Tư',
+        },
+        {
+          key: '/dashboard',
+          icon: <Package size={18} />,
+          label: 'Tổng quan Vai trò',
+        }
+      );
     } else {
       menuItems.push({
         key: '/dashboard',
@@ -101,7 +121,11 @@ export const AppLayout: React.FC = () => {
             ? 'Tổng quan Chi nhánh'
             : isPostOfficeManager
               ? 'Tổng quan Bưu cục'
-              : 'Tổng quan (Dashboard)',
+              : isShipper
+                ? 'Tổng quan Bưu tá'
+                : isTruckDriver
+                  ? 'Tổng quan Tài xế'
+                  : 'Tổng quan (Dashboard)',
       });
     }
   }

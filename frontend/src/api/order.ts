@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { CreateOrderRequest, Order, DashboardStats, OrderTrackingLog, MerchantAddress } from '../types';
+import { CreateOrderRequest, Order, DashboardStats, OrderTrackingLog, MerchantAddress, RoleOverviewResponse } from '../types';
 
 export const orderApi = {
   createOrder: async (data: CreateOrderRequest): Promise<Order> => {
@@ -36,6 +36,14 @@ export const orderApi = {
     if (startDate) params.startDate = startDate;
     if (endDate) params.endDate = endDate;
     const res = await apiClient.get('/orders/merchant/dashboard-stats', { params });
+    return res.data.data;
+  },
+
+  getRoleOverview: async (startDate?: string, endDate?: string): Promise<RoleOverviewResponse> => {
+    const params: any = {};
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
+    const res = await apiClient.get('/dashboard/overview', { params });
     return res.data.data;
   },
 

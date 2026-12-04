@@ -122,20 +122,9 @@ public class DeliveryRouteServiceImpl implements DeliveryRouteService {
 
         // 2. Nếu không khớp theo xã/phường, tìm theo từ khóa đường phố trong địa chỉ chi tiết
         if (detailedAddress != null && !detailedAddress.isBlank()) {
-            List<DeliveryRoute> allProvRoutes = routeRepository.findByProvinceIdAndIsActiveTrue(provinceId);
-            String lowerAddr = detailedAddress.toLowerCase();
-            for (DeliveryRoute route : allProvRoutes) {
-                if (route.getStreetKeywords() != null && !route.getStreetKeywords().isBlank()) {
-                    String[] keywords = route.getStreetKeywords().split("[,;]");
-                    for (String kw : keywords) {
-                        String cleanKw = kw.trim().toLowerCase();
-                        if (!cleanKw.isEmpty() && lowerAddr.contains(cleanKw)) {
-                            log.info("Khớp tuyến đường thành công theo từ khóa phố: {} (Từ khóa: {}) cho địa chỉ: {}",
-                                    route.getRouteName(), cleanKw, detailedAddress);
-                            return route;
-                        }
-                    }
-                }
+            DeliveryRoute streetMatched = findRouteByStreetKeywords(provinceId, detailedAddress);
+            if (streetMatched != null) {
+                return streetMatched;
             }
         }
 
@@ -143,14 +132,39 @@ public class DeliveryRouteServiceImpl implements DeliveryRouteService {
         return null;
     }
 
+    private DeliveryRoute findRouteByStreetKeywords(Integer provinceId, String detailedAddress) {
+        List<DeliveryRoute> allProvRoutes = routeRepository.findByProvinceIdAndIsActiveTrue(provinceId);
+        String lowerAddr = detailedAddress.toLowerCase();
+        for (DeliveryRoute route : allProvRoutes) {
+            if (matchesRouteKeywords(route.getStreetKeywords(), lowerAddr)) {
+                log.info("Khớp tuyến đường thành công theo từ khóa phố: {} cho địa chỉ: {}",
+                        route.getRouteName(), detailedAddress);
+                return route;
+            }
+        }
+        return null;
+    }
+
+    private boolean matchesRouteKeywords(String streetKeywords, String lowerAddr) {
+        if (streetKeywords == null || streetKeywords.isBlank()) {
+            return false;
+        }
+        for (String kw : streetKeywords.split("[,;]")) {
+            String cleanKw = kw.trim().toLowerCase();
+            if (!cleanKw.isEmpty() && lowerAddr.contains(cleanKw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void enrichPostOfficeAndShipper(DeliveryRoute route) {
         if (route.getRouteType() == null || route.getRouteType().isBlank()) {
             route.setRouteType("MOTORBIKE_DELIVERY");
         }
         if (route.getPostOfficeId() != null) {
-            warehouseRepository.findById(route.getPostOfficeId()).ifPresent(wh -> {
-                route.setPostOfficeName(wh.getName());
-            });
+            warehouseRepository.findById(route.getPostOfficeId())
+                    .ifPresent(wh -> route.setPostOfficeName(wh.getName()));
         }
         if (route.getAssignedShipperId() != null) {
             userRepository.findById(route.getAssignedShipperId()).ifPresent(shipper -> {

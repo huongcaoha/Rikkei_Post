@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.dto.voucher.*;
 import vn.rikkei.post.entity.PaymentVoucher;
+import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
 import vn.rikkei.post.entity.Warehouse;
 import vn.rikkei.post.repository.PaymentVoucherRepository;
@@ -23,12 +24,24 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
+import vn.rikkei.post.util.RandomCodeUtil;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class PaymentVoucherServiceImpl implements PaymentVoucherService {
+
+    private static final String TYPE_RECEIPT = "RECEIPT";
+    private static final String TYPE_PAYMENT = "PAYMENT";
+    private static final String LABEL_RECEIPT = "Phiếu thu";
+    private static final String LABEL_PAYMENT = "Phiếu chi (Đề xuất chi)";
+    private static final String TOPIC_VOUCHERS = "/topic/vouchers";
+    private static final String TOPIC_ACCOUNTANT_VOUCHERS = "/topic/accountant/vouchers";
+    private static final String WS_VOUCHER_WARN = "Không thể gửi thông báo WebSocket phiếu: {}";
+    private static final String STATUS_PENDING = "PENDING";
+    private static final String NOTIF_TYPE_VOUCHER = "VOUCHER";
+    private static final String FIELD_CREATED_AT = "createdAt";
+    private static final String ERR_VOUCHER_NOT_FOUND = "Không tìm thấy phiếu ID: ";
 
     private final PaymentVoucherRepository voucherRepository;
     private final UserRepository userRepository;
@@ -38,7 +51,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private final vn.rikkei.post.repository.WalletTransactionRepository walletTransactionRepository;
     private final vn.rikkei.post.service.WebSocketNotificationService webSocketNotificationService;
     private final vn.rikkei.post.service.RedisService redisService;
-    private final Random random = new Random();
 
     @Override
     @Transactional
@@ -52,17 +64,17 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         Integer provId = wh != null ? wh.getProvinceId() : user.getManagedProvinceId();
 
         String type = request.getVoucherType().trim().toUpperCase();
-        if (!"RECEIPT".equals(type) && !"PAYMENT".equals(type)) {
+        if (!TYPE_RECEIPT.equals(type) && !TYPE_PAYMENT.equals(type)) {
             throw new IllegalArgumentException("Loại phiếu không hợp lệ! Chỉ chấp nhận RECEIPT (Phiếu thu) hoặc PAYMENT (Phiếu chi).");
         }
 
         String code = generateUniqueVoucherCode(type);
         String roleTitle = user.getRoles().stream()
-                .map(r -> r.getRoleName())
+                .map(Role::getRoleName)
                 .filter(r -> !r.equals("ROLE_MERCHANT"))
                 .findFirst().orElse("ROLE_STAFF");
 
-        boolean isProposal = Boolean.TRUE.equals(request.getIsExpenseProposal()) || "PAYMENT".equals(type);
+        boolean isProposal = Boolean.TRUE.equals(request.getIsExpenseProposal()) || TYPE_PAYMENT.equals(type);
 
         PaymentVoucher voucher = PaymentVoucher.builder()
                 .voucherCode(code)
@@ -79,7 +91,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .warehouseName(whName)
                 .provinceId(provId)
                 .isExpenseProposal(isProposal)
-                .status("PENDING")
+                .status(STATUS_PENDING)
                 .build();
 
         PaymentVoucher saved = voucherRepository.save(voucher);
@@ -88,19 +100,14 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 user.getFullName(), type, code, request.getAmount());
 
         // Gửi thông báo tới bộ phận Kế toán (ROLE_ACCOUNTANT & ROLE_ADMIN)
-        String typeLabel = "RECEIPT".equals(type) ? "Phiếu thu" : "Phiếu chi (Đề xuất chi)";
+        String typeLabel = resolveTypeLabel(type);
         String notifMsg = String.format("%s [%s] số tiền %,d đ được tạo bởi %s (%s). Vui lòng xét duyệt!",
                 typeLabel, code, request.getAmount().longValue(), user.getFullName(), whName);
-        notificationService.notifyUsersByRole("ROLE_ACCOUNTANT", "Yêu cầu duyệt " + typeLabel + " mới", notifMsg, "VOUCHER", "/accountant/vouchers");
-        notificationService.notifyUsersByRole("ROLE_ADMIN", "Yêu cầu duyệt " + typeLabel + " mới", notifMsg, "VOUCHER", "/accountant/vouchers");
+        notificationService.notifyUsersByRole("ROLE_ACCOUNTANT", "Yêu cầu duyệt " + typeLabel + " mới", notifMsg, NOTIF_TYPE_VOUCHER, "/accountant/vouchers");
+        notificationService.notifyUsersByRole("ROLE_ADMIN", "Yêu cầu duyệt " + typeLabel + " mới", notifMsg, NOTIF_TYPE_VOUCHER, "/accountant/vouchers");
 
         PaymentVoucherResponse response = mapToResponse(saved);
-        try {
-            webSocketNotificationService.notifyGeneric("/topic/vouchers", response);
-            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", response);
-        } catch (Exception ex) {
-            log.warn("Không thể gửi thông báo WebSocket phiếu: {}", ex.getMessage());
-        }
+        broadcastVoucherUpdate(response);
 
         return response;
     }
@@ -119,13 +126,13 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 predicates.add(cb.equal(root.get("status"), status.trim().toUpperCase()));
             }
             if (startDate != null) {
-                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
+                predicates.add(cb.greaterThanOrEqualTo(root.get(FIELD_CREATED_AT), startDate.atStartOfDay()));
             }
             if (endDate != null) {
-                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(23, 59, 59)));
+                predicates.add(cb.lessThanOrEqualTo(root.get(FIELD_CREATED_AT), endDate.atTime(23, 59, 59)));
             }
 
-            query.orderBy(cb.desc(root.get("createdAt")));
+            query.orderBy(cb.desc(root.get(FIELD_CREATED_AT)));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
@@ -157,13 +164,13 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 predicates.add(cb.equal(root.get("status"), status.trim().toUpperCase()));
             }
             if (startDate != null) {
-                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
+                predicates.add(cb.greaterThanOrEqualTo(root.get(FIELD_CREATED_AT), startDate.atStartOfDay()));
             }
             if (endDate != null) {
-                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(23, 59, 59)));
+                predicates.add(cb.lessThanOrEqualTo(root.get(FIELD_CREATED_AT), endDate.atTime(23, 59, 59)));
             }
 
-            query.orderBy(cb.desc(root.get("createdAt")));
+            query.orderBy(cb.desc(root.get(FIELD_CREATED_AT)));
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
@@ -174,9 +181,9 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     @Transactional
     public PaymentVoucherResponse approveVoucher(Long id, ApproveVoucherRequest request, CustomUserDetails currentUser) {
         PaymentVoucher voucher = voucherRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_VOUCHER_NOT_FOUND + id));
 
-        if (!"PENDING".equalsIgnoreCase(voucher.getStatus())) {
+        if (!STATUS_PENDING.equalsIgnoreCase(voucher.getStatus())) {
             throw new IllegalStateException("Phiếu [" + voucher.getVoucherCode() + "] hiện đang ở trạng thái: " + voucher.getStatus() + ", không thể duyệt!");
         }
 
@@ -193,73 +200,79 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         log.info("Kế toán {} đã duyệt & giải ngân phiếu {} [{}] số tiền: {}",
                 currentUser.getFullName(), saved.getVoucherType(), saved.getVoucherCode(), saved.getAmount());
 
-        // LƯU Ý THEO YÊU CẦU: Nếu phê duyệt đơn đề xuất chi thì sẽ cộng số tiền trong đơn đề xuất chi vào tài khoản của người đề xuất
-        if ("PAYMENT".equalsIgnoreCase(saved.getVoucherType())) {
-            vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(saved.getCreatedByUserId())
-                    .orElseGet(() -> {
-                        User creator = userRepository.findById(saved.getCreatedByUserId()).orElse(null);
-                        vn.rikkei.post.entity.MerchantWallet newWallet = vn.rikkei.post.entity.MerchantWallet.builder()
-                                .merchantId(saved.getCreatedByUserId())
-                                .availableBalance(BigDecimal.ZERO)
-                                .holdingCodBalance(BigDecimal.ZERO)
-                                .totalWithdrawn(BigDecimal.ZERO)
-                                .bankName("Ví nội bộ Rikkei Post")
-                                .bankAccountNumber(creator != null && creator.getPhoneNumber() != null ? creator.getPhoneNumber() : "RKP" + saved.getCreatedByUserId())
-                                .bankAccountHolder(creator != null && creator.getFullName() != null ? creator.getFullName() : saved.getCreatedByUserName())
-                                .build();
-                        return walletRepository.save(newWallet);
-                    });
-
-            wallet.setAvailableBalance(wallet.getAvailableBalance().add(saved.getAmount()));
-            walletRepository.save(wallet);
-
-            vn.rikkei.post.entity.WalletTransaction tx = vn.rikkei.post.entity.WalletTransaction.builder()
-                    .merchantId(saved.getCreatedByUserId())
-                    .walletId(wallet.getId())
-                    .transactionCode("DXC-" + System.currentTimeMillis() + "-" + (100 + random.nextInt(900)))
-                    .transactionType("EXPENSE_REIMBURSEMENT")
-                    .amount(saved.getAmount())
-                    .balanceAfter(wallet.getAvailableBalance())
-                    .status("COMPLETED")
-                    .referenceCode(saved.getVoucherCode())
-                    .description("Giải ngân đề xuất chi: " + saved.getTitle())
-                    .build();
-            walletTransactionRepository.save(tx);
-
-            log.info("Đã cộng {} đ vào tài khoản người đề xuất ID {} (Số dư mới: {} đ)",
-                    saved.getAmount(), saved.getCreatedByUserId(), wallet.getAvailableBalance());
-
-            try {
-                webSocketNotificationService.notifyGeneric("/topic/wallet/" + saved.getCreatedByUserId(), wallet);
-            } catch (Exception ex) {
-                log.warn("Không thể gửi thông báo WebSocket ví: {}", ex.getMessage());
-            }
+        if (TYPE_PAYMENT.equalsIgnoreCase(saved.getVoucherType())) {
+            creditExpenseReimbursementWallet(saved);
         }
 
         // Gửi thông báo tới người tạo phiếu
-        String typeLabel = "RECEIPT".equals(saved.getVoucherType()) ? "Phiếu thu" : "Phiếu chi (Đề xuất chi)";
+        String typeLabel = resolveTypeLabel(saved.getVoucherType());
         String msg = String.format("Chúc mừng! %s [%s] số tiền %,d đ của bạn đã được Kế toán %s phê duyệt và tiền đã được cộng vào tài khoản thành công.",
                 typeLabel, saved.getVoucherCode(), saved.getAmount().longValue(), currentUser.getFullName());
-        notificationService.createNotification(saved.getCreatedByUserId(), typeLabel + " đã được giải ngân", msg, "VOUCHER", "/vouchers/my");
+        notificationService.createNotification(saved.getCreatedByUserId(), typeLabel + " đã được giải ngân", msg, NOTIF_TYPE_VOUCHER, "/vouchers/my");
 
         PaymentVoucherResponse response = mapToResponse(saved);
-        try {
-            webSocketNotificationService.notifyGeneric("/topic/vouchers", response);
-            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", response);
-        } catch (Exception ex) {
-            log.warn("Không thể gửi thông báo WebSocket phiếu: {}", ex.getMessage());
-        }
+        broadcastVoucherUpdate(response);
 
         return response;
+    }
+
+    private void creditExpenseReimbursementWallet(PaymentVoucher saved) {
+        vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(saved.getCreatedByUserId())
+                .orElseGet(() -> createInternalEmployeeWallet(saved));
+
+        wallet.setAvailableBalance(wallet.getAvailableBalance().add(saved.getAmount()));
+        walletRepository.save(wallet);
+
+        vn.rikkei.post.entity.WalletTransaction tx = vn.rikkei.post.entity.WalletTransaction.builder()
+                .merchantId(saved.getCreatedByUserId())
+                .walletId(wallet.getId())
+                .transactionCode("DXC-" + System.currentTimeMillis() + "-" + RandomCodeUtil.nextInt(100, 1000))
+                .transactionType("EXPENSE_REIMBURSEMENT")
+                .amount(saved.getAmount())
+                .balanceAfter(wallet.getAvailableBalance())
+                .status("COMPLETED")
+                .referenceCode(saved.getVoucherCode())
+                .description("Giải ngân đề xuất chi: " + saved.getTitle())
+                .build();
+        walletTransactionRepository.save(tx);
+
+        log.info("Đã cộng {} đ vào tài khoản người đề xuất ID {} (Số dư mới: {} đ)",
+                saved.getAmount(), saved.getCreatedByUserId(), wallet.getAvailableBalance());
+
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/wallet/" + saved.getCreatedByUserId(), wallet);
+        } catch (Exception ex) {
+            log.warn("Không thể gửi thông báo WebSocket ví: {}", ex.getMessage());
+        }
+    }
+
+    private vn.rikkei.post.entity.MerchantWallet createInternalEmployeeWallet(PaymentVoucher saved) {
+        User creator = userRepository.findById(saved.getCreatedByUserId()).orElse(null);
+        String fallbackAcc = (creator != null && creator.getPhoneNumber() != null)
+                ? creator.getPhoneNumber()
+                : "RKP" + saved.getCreatedByUserId();
+        String fallbackHolder = (creator != null && creator.getFullName() != null)
+                ? creator.getFullName()
+                : saved.getCreatedByUserName();
+        vn.rikkei.post.entity.MerchantWallet newWallet = vn.rikkei.post.entity.MerchantWallet.builder()
+                .merchantId(saved.getCreatedByUserId())
+                .availableBalance(BigDecimal.ZERO)
+                .holdingCodBalance(BigDecimal.ZERO)
+                .totalWithdrawn(BigDecimal.ZERO)
+                .bankName("Ví nội bộ Rikkei Post")
+                .bankAccountNumber(fallbackAcc)
+                .bankAccountHolder(fallbackHolder)
+                .build();
+        return walletRepository.save(newWallet);
     }
 
     @Override
     @Transactional
     public PaymentVoucherResponse rejectVoucher(Long id, RejectVoucherRequest request, CustomUserDetails currentUser) {
         PaymentVoucher voucher = voucherRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_VOUCHER_NOT_FOUND + id));
 
-        if (!"PENDING".equalsIgnoreCase(voucher.getStatus())) {
+        if (!STATUS_PENDING.equalsIgnoreCase(voucher.getStatus())) {
             throw new IllegalStateException("Phiếu [" + voucher.getVoucherCode() + "] hiện đang ở trạng thái: " + voucher.getStatus() + ", không thể từ chối!");
         }
 
@@ -275,18 +288,13 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 currentUser.getFullName(), saved.getVoucherType(), saved.getVoucherCode(), request.getRejectionReason());
 
         // Gửi thông báo tới người tạo phiếu
-        String typeLabel = "RECEIPT".equals(saved.getVoucherType()) ? "Phiếu thu" : "Phiếu chi (Đề xuất chi)";
+        String typeLabel = resolveTypeLabel(saved.getVoucherType());
         String msg = String.format("%s [%s] số tiền %,d đ của bạn bị Kế toán từ chối. Lý do: %s",
                 typeLabel, saved.getVoucherCode(), saved.getAmount().longValue(), request.getRejectionReason());
-        notificationService.createNotification(saved.getCreatedByUserId(), typeLabel + " bị từ chối", msg, "VOUCHER", "/vouchers/my");
+        notificationService.createNotification(saved.getCreatedByUserId(), typeLabel + " bị từ chối", msg, NOTIF_TYPE_VOUCHER, "/vouchers/my");
 
         PaymentVoucherResponse response = mapToResponse(saved);
-        try {
-            webSocketNotificationService.notifyGeneric("/topic/vouchers", response);
-            webSocketNotificationService.notifyGeneric("/topic/accountant/vouchers", response);
-        } catch (Exception ex) {
-            log.warn("Không thể gửi thông báo WebSocket phiếu: {}", ex.getMessage());
-        }
+        broadcastVoucherUpdate(response);
 
         return response;
     }
@@ -295,16 +303,29 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     @Transactional(readOnly = true)
     public PaymentVoucherResponse getVoucherById(Long id, CustomUserDetails currentUser) {
         PaymentVoucher voucher = voucherRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phiếu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_VOUCHER_NOT_FOUND + id));
         return mapToResponse(voucher);
     }
 
+    private String resolveTypeLabel(String voucherType) {
+        return TYPE_RECEIPT.equals(voucherType) ? LABEL_RECEIPT : LABEL_PAYMENT;
+    }
+
+    private void broadcastVoucherUpdate(PaymentVoucherResponse response) {
+        try {
+            webSocketNotificationService.notifyGeneric(TOPIC_VOUCHERS, response);
+            webSocketNotificationService.notifyGeneric(TOPIC_ACCOUNTANT_VOUCHERS, response);
+        } catch (Exception ex) {
+            log.warn(WS_VOUCHER_WARN, ex.getMessage());
+        }
+    }
+
     private String generateUniqueVoucherCode(String type) {
-        String prefix = "RECEIPT".equals(type) ? "PT" : "PC";
+        String prefix = TYPE_RECEIPT.equals(type) ? "PT" : "PC";
         String monthStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"));
         String code;
         do {
-            int rand = 1000 + random.nextInt(9000);
+            int rand = RandomCodeUtil.nextInt(1000, 10000);
             code = prefix + monthStr + "-" + rand;
         } while (voucherRepository.findByVoucherCode(code).isPresent());
         return code;

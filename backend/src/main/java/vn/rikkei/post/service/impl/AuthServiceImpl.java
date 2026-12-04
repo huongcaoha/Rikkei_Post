@@ -3,6 +3,7 @@ package vn.rikkei.post.service.impl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -245,51 +246,21 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public AuthResponse processOAuth2Login(LoginOAuth2Request request) {
         String type = request.getType() != null ? request.getType().toLowerCase() : "";
-        Map<String, Object> userInfo = null;
-
-        try {
-            if ("google".equalsIgnoreCase(type)) {
-                userInfo = handleGoogleLogin(request.getAccessToken());
-            } else if ("facebook".equalsIgnoreCase(type)) {
-                userInfo = handleFacebookLogin(request.getAccessToken());
-            } else if ("github".equalsIgnoreCase(type)) {
-                userInfo = handleGithubLogin(request.getAccessToken());
-            } else {
-                throw new IllegalArgumentException("Nhà cung cấp OAuth2 không được hỗ trợ: " + type);
-            }
-        } catch (Exception e) {
-            log.error("Lỗi xác thực OAuth2 từ {}: {}", type, e.getMessage());
-            throw new IllegalArgumentException("Lỗi xác thực với " + type + ": " + e.getMessage());
-        }
-
+        Map<String, Object> userInfo = fetchOAuth2UserInfo(type, request.getAccessToken());
         if (userInfo == null) {
             throw new IllegalArgumentException("Không thể lấy thông tin người dùng từ " + type);
         }
 
-        String email = (String) userInfo.get("email");
-        if (email == null || email.trim().isEmpty()) {
-            if ("github".equalsIgnoreCase(type)) {
-                String login = (String) userInfo.get("login");
-                email = login != null ? login + "@github.com" : null;
-            } else if ("facebook".equalsIgnoreCase(type)) {
-                String id = (String) userInfo.get("id");
-                email = id != null ? id + "@facebook.com" : null;
-            }
-        }
-
+        String email = resolveOAuth2Email(type, userInfo);
         if (email == null || email.trim().isEmpty()) {
             throw new IllegalArgumentException("Tài khoản " + type + " của bạn không có Email công khai. Vui lòng cập nhật email hoặc đăng nhập bằng tài khoản thông thường.");
         }
 
-        // KIỂM TRA ĐIỀU KIỆN TIÊN QUYẾT THEO YÊU CẦU:
-        // Đăng nhập bên thứ 3 chỉ dùng để xác thực lấy email và kiểm tra nếu người dùng đã đăng ký thì mới cho vào,
-        // nếu chưa đăng ký thì thông báo tài khoản chưa đăng ký.
-        User user = userRepository.findByEmail(email).orElse(null);
-
-        if (user == null) {
-            log.warn("OAuth2 Login từ chối: Email [{}] chưa đăng ký trong hệ thống", email);
-            throw new IllegalArgumentException("Tài khoản với email [" + email + "] chưa được đăng ký trong hệ thống Rikkei Post! Vui lòng thực hiện đăng ký tài khoản trước.");
-        }
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> {
+                    log.warn("OAuth2 Login từ chối: Email [{}] chưa đăng ký trong hệ thống", email);
+                    return new IllegalArgumentException("Tài khoản với email [" + email + "] chưa được đăng ký trong hệ thống Rikkei Post! Vui lòng thực hiện đăng ký tài khoản trước.");
+                });
 
         if (Boolean.FALSE.equals(user.getIsActive())) {
             log.warn("OAuth2 Login từ chối: Tài khoản [{}] chưa kích hoạt OTP", email);
@@ -298,7 +269,6 @@ public class AuthServiceImpl implements AuthService {
 
         log.info("OAuth2 đăng nhập thành công cho người dùng: {} qua {}", user.getEmail(), type);
 
-        // Sinh JWT token và trả về thông tin đăng nhập
         String jwt = tokenProvider.generateTokenForUser(user);
         Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
 
@@ -320,71 +290,103 @@ public class AuthServiceImpl implements AuthService {
         headers.setBearerAuth(token);
         HttpEntity<String> entity = new HttpEntity<>("", headers);
 
-        ResponseEntity<Map> response = restTemplate.exchange(url, HttpMethod.GET, entity, Map.class);
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                url, HttpMethod.GET, entity, new ParameterizedTypeReference<>() {});
         return response.getBody();
     }
 
     private Map<String, Object> handleFacebookLogin(String token) {
         String url = "https://graph.facebook.com/me?fields=id,name,email,picture&access_token=" + token;
-        ResponseEntity<Map> response = restTemplate.getForEntity(url, Map.class);
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                url, HttpMethod.GET, null, new ParameterizedTypeReference<>() {});
         return response.getBody();
     }
 
-    private Map<String, Object> handleGithubLogin(String codeOrToken) {
-        String accessToken = codeOrToken;
-
-        // Nếu chuỗi truyền vào là Auth Code (độ dài ngắn và không bắt đầu bằng 'gh')
-        if (!codeOrToken.startsWith("gh") && codeOrToken.length() < 40) {
-            String tokenUrl = "https://github.com/login/oauth/access_token";
-            Map<String, String> request = new HashMap<>();
-            request.put("client_id", githubClientId);
-            request.put("client_secret", githubClientSecret);
-            request.put("code", codeOrToken);
-
-            HttpHeaders tokenHeaders = new HttpHeaders();
-            tokenHeaders.set("Accept", "application/json");
-            tokenHeaders.setContentType(MediaType.APPLICATION_JSON);
-            HttpEntity<Map<String, String>> tokenEntity = new HttpEntity<>(request, tokenHeaders);
-
-            ResponseEntity<Map> tokenResponse = restTemplate.postForEntity(tokenUrl, tokenEntity, Map.class);
-            Map<String, Object> tokenBody = tokenResponse.getBody();
-            if (tokenBody != null && tokenBody.containsKey("access_token")) {
-                accessToken = (String) tokenBody.get("access_token");
-            } else {
-                throw new IllegalArgumentException("Không thể lấy access token từ GitHub authorization code");
-            }
+    private Map<String, Object> fetchOAuth2UserInfo(String type, String token) {
+        try {
+            return switch (type.toLowerCase()) {
+                case "google" -> handleGoogleLogin(token);
+                case "facebook" -> handleFacebookLogin(token);
+                case "github" -> handleGithubLogin(token);
+                default -> throw new IllegalArgumentException("Nhà cung cấp OAuth2 không được hỗ trợ: " + type);
+            };
+        } catch (Exception e) {
+            log.error("Lỗi xác thực OAuth2 từ {}: {}", type, e.getMessage());
+            throw new IllegalArgumentException("Lỗi xác thực với " + type + ": " + e.getMessage());
         }
+    }
+
+    private String resolveOAuth2Email(String type, Map<String, Object> userInfo) {
+        String email = (String) userInfo.get("email");
+        if (email != null && !email.trim().isEmpty()) {
+            return email;
+        }
+        if ("github".equalsIgnoreCase(type)) {
+            String login = (String) userInfo.get("login");
+            return login != null ? login + "@github.com" : null;
+        }
+        if ("facebook".equalsIgnoreCase(type)) {
+            String id = (String) userInfo.get("id");
+            return id != null ? id + "@facebook.com" : null;
+        }
+        return null;
+    }
+
+    private Map<String, Object> handleGithubLogin(String codeOrToken) {
+        String accessToken = (!codeOrToken.startsWith("gh") && codeOrToken.length() < 40)
+                ? exchangeGithubCodeForToken(codeOrToken)
+                : codeOrToken;
 
         String url = "https://api.github.com/user";
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(accessToken);
         HttpEntity<String> entity = new HttpEntity<>("", headers);
 
-        ResponseEntity<Map> response = restTemplate.exchange(url, HttpMethod.GET, entity, Map.class);
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                url, HttpMethod.GET, entity, new ParameterizedTypeReference<>() {});
         Map<String, Object> body = response.getBody();
-
-        if (body != null && (body.get("email") == null || ((String) body.get("email")).isEmpty())) {
-            // Lấy email phụ / riêng tư từ GitHub API
-            try {
-                String emailsUrl = "https://api.github.com/user/emails";
-                ResponseEntity<List> emailsResponse = restTemplate.exchange(emailsUrl, HttpMethod.GET, entity, List.class);
-                if (emailsResponse.getBody() != null) {
-                    for (Object item : emailsResponse.getBody()) {
-                        if (item instanceof Map) {
-                            Map emailItem = (Map) item;
-                            if (Boolean.TRUE.equals(emailItem.get("primary"))) {
-                                body.put("email", emailItem.get("email"));
-                                break;
-                            }
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("Không thể lấy email phụ từ GitHub: {}", e.getMessage());
-            }
-        }
-
+        enrichGithubPrimaryEmailIfMissing(body, entity);
         return body;
+    }
+
+    private String exchangeGithubCodeForToken(String code) {
+        String tokenUrl = "https://github.com/login/oauth/access_token";
+        Map<String, String> request = Map.of(
+                "client_id", githubClientId,
+                "client_secret", githubClientSecret,
+                "code", code
+        );
+        HttpHeaders tokenHeaders = new HttpHeaders();
+        tokenHeaders.set("Accept", "application/json");
+        tokenHeaders.setContentType(MediaType.APPLICATION_JSON);
+
+        ResponseEntity<Map<String, Object>> tokenResponse = restTemplate.exchange(
+                tokenUrl, HttpMethod.POST, new HttpEntity<>(request, tokenHeaders), new ParameterizedTypeReference<>() {});
+        Map<String, Object> tokenBody = tokenResponse.getBody();
+        if (tokenBody != null && tokenBody.containsKey("access_token")) {
+            return (String) tokenBody.get("access_token");
+        }
+        throw new IllegalArgumentException("Không thể lấy access token từ GitHub authorization code");
+    }
+
+    private void enrichGithubPrimaryEmailIfMissing(Map<String, Object> body, HttpEntity<String> entity) {
+        if (body == null || (body.get("email") != null && !((String) body.get("email")).isEmpty())) {
+            return;
+        }
+        try {
+            ResponseEntity<List<Map<String, Object>>> emailsResponse = restTemplate.exchange(
+                    "https://api.github.com/user/emails", HttpMethod.GET, entity, new ParameterizedTypeReference<>() {});
+            List<Map<String, Object>> emails = emailsResponse.getBody();
+            if (emails == null) {
+                return;
+            }
+            emails.stream()
+                    .filter(emailItem -> Boolean.TRUE.equals(emailItem.get("primary")))
+                    .findFirst()
+                    .ifPresent(primary -> body.put("email", primary.get("email")));
+        } catch (Exception e) {
+            log.warn("Không thể lấy email phụ từ GitHub: {}", e.getMessage());
+        }
     }
 
     @Override

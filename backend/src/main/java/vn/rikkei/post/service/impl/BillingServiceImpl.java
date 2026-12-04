@@ -13,10 +13,13 @@ import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.BillingService;
 import vn.rikkei.post.service.EmailService;
 import vn.rikkei.post.service.WebSocketNotificationService;
+import vn.rikkei.post.util.RandomCodeUtil;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -25,6 +28,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class BillingServiceImpl implements BillingService {
+
+    private static final String STATUS_PENDING = "PENDING";
+    private static final String STATUS_COMPLETED = "COMPLETED";
+    private static final String STATUS_REJECTED = "REJECTED";
+    private static final String STATUS_FAILED = "FAILED";
+    private static final String TX_TYPE_WITHDRAWAL = "WITHDRAWAL";
 
     private final MerchantWalletRepository walletRepository;
     private final ReconciliationSheetRepository sheetRepository;
@@ -68,17 +77,7 @@ public class BillingServiceImpl implements BillingService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Shop ID: " + targetMerchantId));
 
         // Lấy các đơn hàng DELIVERED chưa đối soát
-        List<Order> eligibleOrders;
-        if (request.getTrackingCodes() != null && !request.getTrackingCodes().isEmpty()) {
-            eligibleOrders = orderRepository.findByTrackingCodeIn(request.getTrackingCodes()).stream()
-                    .filter(o -> targetMerchantId.equals(o.getMerchantId()))
-                    .filter(o -> "DELIVERED".equalsIgnoreCase(o.getCurrentStatus()))
-                    .filter(o -> !Boolean.TRUE.equals(o.getIsReconciled()))
-                    .collect(Collectors.toList());
-        } else {
-            eligibleOrders = orderRepository.findByMerchantIdAndCurrentStatusAndIsReconciledFalse(targetMerchantId, "DELIVERED");
-        }
-
+        List<Order> eligibleOrders = resolveEligibleOrders(request, targetMerchantId);
         if (eligibleOrders.isEmpty()) {
             throw new IllegalStateException("Không có đơn hàng 'Giao thành công' nào chưa đối soát để tạo bảng kê!");
         }
@@ -86,24 +85,15 @@ public class BillingServiceImpl implements BillingService {
         LocalDate startDate = request.getStartDate() != null ? request.getStartDate() : LocalDate.now().minusDays(7);
         LocalDate endDate = request.getEndDate() != null ? request.getEndDate() : LocalDate.now();
 
-        // Tạo mã bảng kê: REC-YYYYMMDD-XXXX
         String datePart = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String randomSuffix = String.format("%04d", new Random().nextInt(10000));
-        String sheetCode = "REC-" + datePart + "-" + randomSuffix;
+        String sheetCode = "REC-" + datePart + "-" + RandomCodeUtil.nextFourDigits();
 
-        BigDecimal totalCod = BigDecimal.ZERO;
-        BigDecimal totalShippingFee = BigDecimal.ZERO;
-        BigDecimal totalInsuranceFee = BigDecimal.ZERO;
-
-        for (Order o : eligibleOrders) {
-            if (o.getCodAmount() != null) totalCod = totalCod.add(o.getCodAmount());
-            if (o.getShippingFee() != null) totalShippingFee = totalShippingFee.add(o.getShippingFee());
-            if (o.getInsuranceFee() != null) totalInsuranceFee = totalInsuranceFee.add(o.getInsuranceFee());
-        }
-
+        BigDecimal totalCod = sumOrderField(eligibleOrders, Order::getCodAmount);
+        BigDecimal totalShippingFee = sumOrderField(eligibleOrders, Order::getShippingFee);
+        BigDecimal totalInsuranceFee = sumOrderField(eligibleOrders, Order::getInsuranceFee);
         BigDecimal netPayout = totalCod.subtract(totalShippingFee).subtract(totalInsuranceFee);
 
-        ReconciliationSheet sheet = ReconciliationSheet.builder()
+        ReconciliationSheet savedSheet = sheetRepository.save(ReconciliationSheet.builder()
                 .sheetCode(sheetCode)
                 .merchantId(targetMerchantId)
                 .startDate(startDate)
@@ -113,46 +103,60 @@ public class BillingServiceImpl implements BillingService {
                 .totalShippingFee(totalShippingFee)
                 .totalInsuranceFee(totalInsuranceFee)
                 .netPayout(netPayout)
-                .status("PENDING")
-                .build();
+                .status(STATUS_PENDING)
+                .build());
 
-        ReconciliationSheet savedSheet = sheetRepository.save(sheet);
+        persistReconciliationItems(eligibleOrders, savedSheet.getId(), sheetCode);
 
-        // Lưu từng item và cập nhật Order
-        List<ReconciliationItem> items = new ArrayList<>();
-        for (Order o : eligibleOrders) {
-            BigDecimal cod = o.getCodAmount() != null ? o.getCodAmount() : BigDecimal.ZERO;
-            BigDecimal ship = o.getShippingFee() != null ? o.getShippingFee() : BigDecimal.ZERO;
-            BigDecimal ins = o.getInsuranceFee() != null ? o.getInsuranceFee() : BigDecimal.ZERO;
-            BigDecimal net = cod.subtract(ship).subtract(ins);
-
-            ReconciliationItem item = ReconciliationItem.builder()
-                    .sheetId(savedSheet.getId())
-                    .orderId(o.getId())
-                    .trackingCode(o.getTrackingCode())
-                    .receiverName(o.getReceiverName())
-                    .codAmount(cod)
-                    .shippingFee(ship)
-                    .insuranceFee(ins)
-                    .netAmount(net)
-                    .deliveredAt(o.getDeliveredAt())
-                    .build();
-            items.add(item);
-
-            // Cập nhật Order đã vào bảng kê
-            o.setIsReconciled(true);
-            o.setReconciliationSheetCode(sheetCode);
-            orderRepository.save(o);
-        }
-        itemRepository.saveAll(items);
-
-        // Cập nhật ví merchant (tiền đang chờ đối soát)
         MerchantWallet wallet = getOrCreateWallet(targetMerchantId);
         wallet.setHoldingCodBalance(wallet.getHoldingCodBalance().add(netPayout));
         walletRepository.save(wallet);
 
         log.info("Đã tạo Bảng kê Đối soát COD #{}: {} đơn hàng, Net Payout: {} đ", sheetCode, eligibleOrders.size(), netPayout);
         return mapToSheetResponse(savedSheet, merchant);
+    }
+
+    private List<Order> resolveEligibleOrders(CreateReconciliationRequest request, Long targetMerchantId) {
+        if (request.getTrackingCodes() != null && !request.getTrackingCodes().isEmpty()) {
+            return orderRepository.findByTrackingCodeIn(request.getTrackingCodes()).stream()
+                    .filter(o -> targetMerchantId.equals(o.getMerchantId()))
+                    .filter(o -> "DELIVERED".equalsIgnoreCase(o.getCurrentStatus()))
+                    .filter(o -> !Boolean.TRUE.equals(o.getIsReconciled()))
+                    .toList();
+        }
+        return orderRepository.findByMerchantIdAndCurrentStatusAndIsReconciledFalse(targetMerchantId, "DELIVERED");
+    }
+
+    private BigDecimal sumOrderField(List<Order> orders, java.util.function.Function<Order, BigDecimal> extractor) {
+        return orders.stream()
+                .map(extractor)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private void persistReconciliationItems(List<Order> eligibleOrders, Long sheetId, String sheetCode) {
+        List<ReconciliationItem> items = new ArrayList<>();
+        for (Order o : eligibleOrders) {
+            BigDecimal cod = o.getCodAmount() != null ? o.getCodAmount() : BigDecimal.ZERO;
+            BigDecimal ship = o.getShippingFee() != null ? o.getShippingFee() : BigDecimal.ZERO;
+            BigDecimal ins = o.getInsuranceFee() != null ? o.getInsuranceFee() : BigDecimal.ZERO;
+            items.add(ReconciliationItem.builder()
+                    .sheetId(sheetId)
+                    .orderId(o.getId())
+                    .trackingCode(o.getTrackingCode())
+                    .receiverName(o.getReceiverName())
+                    .codAmount(cod)
+                    .shippingFee(ship)
+                    .insuranceFee(ins)
+                    .netAmount(cod.subtract(ship).subtract(ins))
+                    .deliveredAt(o.getDeliveredAt())
+                    .build());
+
+            o.setIsReconciled(true);
+            o.setReconciliationSheetCode(sheetCode);
+            orderRepository.save(o);
+        }
+        itemRepository.saveAll(items);
     }
 
     @Override
@@ -187,7 +191,7 @@ public class BillingServiceImpl implements BillingService {
                         .netAmount(i.getNetAmount())
                         .deliveredAt(i.getDeliveredAt())
                         .build())
-                .collect(Collectors.toList());
+                .toList();
 
         return ReconciliationDetailResponse.builder()
                 .sheet(sheetRes)
@@ -219,7 +223,7 @@ public class BillingServiceImpl implements BillingService {
         List<ReconciliationSheetResponse> dtoList = sheets.getContent().stream().map(s -> {
             User m = userCache.computeIfAbsent(s.getMerchantId(), id -> userRepository.findById(id).orElse(null));
             return mapToSheetResponse(s, m);
-        }).collect(Collectors.toList());
+        }).toList();
 
         return new PageImpl<>(dtoList, pageable, sheets.getTotalElements());
     }
@@ -230,7 +234,7 @@ public class BillingServiceImpl implements BillingService {
         ReconciliationSheet sheet = sheetRepository.findById(sheetId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng kê với ID: " + sheetId));
 
-        if (!"PENDING".equalsIgnoreCase(sheet.getStatus())) {
+        if (!STATUS_PENDING.equalsIgnoreCase(sheet.getStatus())) {
             throw new IllegalStateException("Bảng kê này đã được duyệt hoặc hoàn tất thanh toán trước đó (trạng thái: " + sheet.getStatus() + ")!");
         }
 
@@ -256,7 +260,7 @@ public class BillingServiceImpl implements BillingService {
                 .transactionType("COD_PAYOUT")
                 .amount(net)
                 .balanceAfter(wallet.getAvailableBalance())
-                .status("COMPLETED")
+                .status(STATUS_COMPLETED)
                 .referenceCode(sheet.getSheetCode())
                 .description("Quyết toán tiền COD & Doanh thu theo bảng kê: " + sheet.getSheetCode())
                 .build();
@@ -295,10 +299,10 @@ public class BillingServiceImpl implements BillingService {
                 .merchantId(merchantId)
                 .walletId(wallet.getId())
                 .transactionCode(txCode)
-                .transactionType("WITHDRAWAL")
+                .transactionType(TX_TYPE_WITHDRAWAL)
                 .amount(request.getAmount())
                 .balanceAfter(wallet.getAvailableBalance())
-                .status("COMPLETED")
+                .status(STATUS_COMPLETED)
                 .referenceCode(request.getBankAccountNumber() != null ? request.getBankAccountNumber() : wallet.getBankAccountNumber())
                 .description("Rút tiền về tài khoản ngân hàng " + (request.getBankName() != null ? request.getBankName() : wallet.getBankName())
                         + " - STK: " + (request.getBankAccountNumber() != null ? request.getBankAccountNumber() : wallet.getBankAccountNumber()))
@@ -319,7 +323,7 @@ public class BillingServiceImpl implements BillingService {
         }
         List<WalletTransactionResponse> list = page.getContent().stream()
                 .map(this::mapToTransactionResponse)
-                .collect(Collectors.toList());
+                .toList();
         return new PageImpl<>(list, pageable, page.getTotalElements());
     }
 
@@ -382,7 +386,7 @@ public class BillingServiceImpl implements BillingService {
         }
 
         String prefix = "SALARY_PAYOUT".equalsIgnoreCase(transactionType) ? "TX-SAL-" : "TX-CRD-";
-        String txCode = prefix + System.currentTimeMillis() + "-" + (100 + new Random().nextInt(900));
+        String txCode = prefix + System.currentTimeMillis() + "-" + RandomCodeUtil.nextInt(100, 1000);
         WalletTransaction tx = WalletTransaction.builder()
                 .merchantId(userId)
                 .walletId(wallet.getId())
@@ -462,6 +466,342 @@ public class BillingServiceImpl implements BillingService {
                 .build();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Page<AccountantWithdrawalItemResponse> getAccountantWithdrawals(
+            LocalDate day,
+            Integer month,
+            Integer year,
+            LocalDate startDate,
+            LocalDate endDate,
+            String status,
+            String search,
+            Pageable pageable
+    ) {
+        List<AccountantWithdrawalItemResponse> filtered = filterWithdrawals(day, month, year, startDate, endDate, status, search);
+        int start = (int) pageable.getOffset();
+        int end = Math.min(start + pageable.getPageSize(), filtered.size());
+        List<AccountantWithdrawalItemResponse> slice = start >= filtered.size() ? Collections.emptyList() : filtered.subList(start, end);
+        return new PageImpl<>(slice, pageable, filtered.size());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public WithdrawalStatsResponse getAccountantWithdrawalStats(LocalDate day, Integer month, Integer year) {
+        LocalDate effectiveDay = day != null ? day : LocalDate.now();
+        int effectiveMonth = month != null ? month : effectiveDay.getMonthValue();
+        int effectiveYear = year != null ? year : effectiveDay.getYear();
+
+        List<WalletTransaction> all = transactionRepository.findByTransactionTypeOrderByCreatedAtDesc(TX_TYPE_WITHDRAWAL);
+        List<WalletTransaction> valid = all.stream()
+                .filter(tx -> !isRejectedOrFailed(tx.getStatus()))
+                .toList();
+
+        int daysInMonth = YearMonth.of(effectiveYear, effectiveMonth).lengthOfMonth();
+        WithdrawalAggregator agg = aggregateWithdrawalMetrics(valid, effectiveDay, effectiveMonth, effectiveYear);
+
+        List<WithdrawalStatsResponse.PeriodBucket> dailyBreakdown = buildNumericBuckets(
+                daysInMonth, d -> String.format("%04d-%02d-%02d", effectiveYear, effectiveMonth, d),
+                d -> String.format("%02d/%02d", d, effectiveMonth), agg.dayBucketCounts, agg.dayBucketSums);
+        List<WithdrawalStatsResponse.PeriodBucket> monthlyBreakdown = buildNumericBuckets(
+                12, m -> String.format("%04d-%02d", effectiveYear, m),
+                m -> "Tháng " + m, agg.monthBucketCounts, agg.monthBucketSums);
+        List<WithdrawalStatsResponse.PeriodBucket> yearlyBreakdown = agg.yearBucketSums.entrySet().stream()
+                .sorted(Map.Entry.<Integer, BigDecimal>comparingByKey().reversed())
+                .map(e -> WithdrawalStatsResponse.PeriodBucket.builder()
+                        .key(String.valueOf(e.getKey()))
+                        .label("Năm " + e.getKey())
+                        .count(agg.yearBucketCounts.getOrDefault(e.getKey(), 0L))
+                        .totalAmount(e.getValue())
+                        .build())
+                .toList();
+
+        long validCnt = valid.size();
+        BigDecimal avgAmt = validCnt > 0 ? agg.allSum.divide(BigDecimal.valueOf(validCnt), 0, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+
+        long completedCnt = all.stream().filter(t -> STATUS_COMPLETED.equalsIgnoreCase(t.getStatus())).count();
+        long pendingCnt = all.stream().filter(t -> STATUS_PENDING.equalsIgnoreCase(t.getStatus())).count();
+        long rejectedCnt = all.stream().filter(t -> isRejectedOrFailed(t.getStatus())).count();
+
+        return WithdrawalStatsResponse.builder()
+                .selectedDate(effectiveDay)
+                .dayTotalAmount(agg.daySum)
+                .dayCount(agg.dayCnt)
+                .selectedMonth(effectiveMonth)
+                .selectedYear(effectiveYear)
+                .monthTotalAmount(agg.monthSum)
+                .monthCount(agg.monthCnt)
+                .yearTotalAmount(agg.yearSum)
+                .yearCount(agg.yearCnt)
+                .allTimeTotalAmount(agg.allSum)
+                .allTimeCount(validCnt)
+                .avgWithdrawalAmount(avgAmt)
+                .maxWithdrawalAmount(agg.maxAmt)
+                .uniqueUsersCount(agg.uniqueUsers.size())
+                .completedCount(completedCnt)
+                .pendingCount(pendingCnt)
+                .rejectedCount(rejectedCnt)
+                .dailyBreakdownInMonth(dailyBreakdown)
+                .monthlyBreakdownInYear(monthlyBreakdown)
+                .yearlyBreakdown(yearlyBreakdown)
+                .build();
+    }
+
+    private static final class WithdrawalAggregator {
+        BigDecimal daySum = BigDecimal.ZERO;
+        long dayCnt = 0;
+        BigDecimal monthSum = BigDecimal.ZERO;
+        long monthCnt = 0;
+        BigDecimal yearSum = BigDecimal.ZERO;
+        long yearCnt = 0;
+        BigDecimal allSum = BigDecimal.ZERO;
+        BigDecimal maxAmt = BigDecimal.ZERO;
+        final Set<Long> uniqueUsers = new HashSet<>();
+        final Map<Integer, BigDecimal> dayBucketSums = new HashMap<>();
+        final Map<Integer, Long> dayBucketCounts = new HashMap<>();
+        final Map<Integer, BigDecimal> monthBucketSums = new HashMap<>();
+        final Map<Integer, Long> monthBucketCounts = new HashMap<>();
+        final Map<Integer, BigDecimal> yearBucketSums = new TreeMap<>();
+        final Map<Integer, Long> yearBucketCounts = new TreeMap<>();
+    }
+
+    private WithdrawalAggregator aggregateWithdrawalMetrics(
+            List<WalletTransaction> valid, LocalDate effectiveDay, int effectiveMonth, int effectiveYear) {
+        WithdrawalAggregator agg = new WithdrawalAggregator();
+        agg.yearBucketSums.put(effectiveYear, BigDecimal.ZERO);
+        agg.yearBucketCounts.put(effectiveYear, 0L);
+        for (WalletTransaction tx : valid) {
+            accumulateSingleWithdrawal(agg, tx, effectiveDay, effectiveMonth, effectiveYear);
+        }
+        return agg;
+    }
+
+    private void accumulateSingleWithdrawal(
+            WithdrawalAggregator agg, WalletTransaction tx,
+            LocalDate effectiveDay, int effectiveMonth, int effectiveYear) {
+        BigDecimal amt = tx.getAmount() != null ? tx.getAmount() : BigDecimal.ZERO;
+        agg.allSum = agg.allSum.add(amt);
+        if (amt.compareTo(agg.maxAmt) > 0) {
+            agg.maxAmt = amt;
+        }
+        if (tx.getMerchantId() != null) {
+            agg.uniqueUsers.add(tx.getMerchantId());
+        }
+        if (tx.getCreatedAt() == null) {
+            return;
+        }
+        LocalDate txDate = tx.getCreatedAt().toLocalDate();
+        if (txDate.equals(effectiveDay)) {
+            agg.daySum = agg.daySum.add(amt);
+            agg.dayCnt++;
+        }
+        if (txDate.getYear() == effectiveYear && txDate.getMonthValue() == effectiveMonth) {
+            agg.monthSum = agg.monthSum.add(amt);
+            agg.monthCnt++;
+            agg.dayBucketSums.merge(txDate.getDayOfMonth(), amt, BigDecimal::add);
+            agg.dayBucketCounts.merge(txDate.getDayOfMonth(), 1L, Long::sum);
+        }
+        if (txDate.getYear() == effectiveYear) {
+            agg.yearSum = agg.yearSum.add(amt);
+            agg.yearCnt++;
+            agg.monthBucketSums.merge(txDate.getMonthValue(), amt, BigDecimal::add);
+            agg.monthBucketCounts.merge(txDate.getMonthValue(), 1L, Long::sum);
+        }
+        agg.yearBucketSums.merge(txDate.getYear(), amt, BigDecimal::add);
+        agg.yearBucketCounts.merge(txDate.getYear(), 1L, Long::sum);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String exportAccountantWithdrawalsCsv(
+            LocalDate day,
+            Integer month,
+            Integer year,
+            LocalDate startDate,
+            LocalDate endDate,
+            String status,
+            String search
+    ) {
+        List<AccountantWithdrawalItemResponse> rows = filterWithdrawals(day, month, year, startDate, endDate, status, search);
+        DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("STT,Mã giao dịch,Chủ tài khoản,Username,Số điện thoại,Ngân hàng,Số tài khoản,Số tiền rút (VNĐ),Số dư sau rút (VNĐ),Trạng thái,Thời gian,Ghi chú kế toán\n");
+        int idx = 1;
+        for (AccountantWithdrawalItemResponse r : rows) {
+            sb.append(idx++).append(",")
+                    .append(csvEscape(r.getTransactionCode())).append(",")
+                    .append(csvEscape(r.getOwnerName())).append(",")
+                    .append(csvEscape(r.getOwnerUsername())).append(",")
+                    .append(csvEscape(r.getOwnerPhone())).append(",")
+                    .append(csvEscape(r.getBankName())).append(",")
+                    .append(csvEscape(r.getBankAccountNumber())).append(",")
+                    .append(r.getAmount() != null ? r.getAmount() : BigDecimal.ZERO).append(",")
+                    .append(r.getBalanceAfter() != null ? r.getBalanceAfter() : BigDecimal.ZERO).append(",")
+                    .append(csvEscape(r.getStatus())).append(",")
+                    .append(csvEscape(r.getCreatedAt() != null ? r.getCreatedAt().format(fmt) : "")).append(",")
+                    .append(csvEscape(r.getAuditNote())).append("\n");
+        }
+        return sb.toString();
+    }
+
+    @Override
+    @Transactional
+    public AccountantWithdrawalItemResponse updateWithdrawalStatus(Long transactionId, String status, String auditNote, String reviewerName) {
+        WalletTransaction tx = transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy giao dịch rút tiền ID: " + transactionId));
+        if (!TX_TYPE_WITHDRAWAL.equalsIgnoreCase(tx.getTransactionType())) {
+            throw new IllegalArgumentException("Giao dịch không phải loại rút tiền (WITHDRAWAL)");
+        }
+        String normalizedTarget = status != null ? status.trim().toUpperCase() : tx.getStatus();
+        boolean wasRejected = isRejectedOrFailed(tx.getStatus());
+        boolean willReject = isRejectedOrFailed(normalizedTarget);
+
+        if (wasRejected && willReject) {
+            throw new IllegalStateException("Giao dịch rút tiền này đã bị từ chối/hoàn tiền trước đó!");
+        }
+        if (willReject) {
+            MerchantWallet wallet = walletRepository.findByMerchantId(tx.getMerchantId())
+                    .orElseThrow(() -> new IllegalStateException("Không tìm thấy ví để hoàn tiền cho giao dịch: " + tx.getTransactionCode()));
+            BigDecimal refund = tx.getAmount() != null ? tx.getAmount() : BigDecimal.ZERO;
+            wallet.setAvailableBalance(wallet.getAvailableBalance().add(refund));
+            BigDecimal newWithdrawn = wallet.getTotalWithdrawn().subtract(refund);
+            wallet.setTotalWithdrawn(newWithdrawn.compareTo(BigDecimal.ZERO) > 0 ? newWithdrawn : BigDecimal.ZERO);
+            walletRepository.save(wallet);
+            tx.setBalanceAfter(wallet.getAvailableBalance());
+        }
+
+        tx.setStatus(normalizedTarget);
+        if (auditNote != null) tx.setAuditNote(auditNote.trim());
+        tx.setReviewedByName(reviewerName);
+        tx.setReviewedAt(LocalDateTime.now());
+        WalletTransaction saved = transactionRepository.save(tx);
+
+        User owner = userRepository.findById(saved.getMerchantId()).orElse(null);
+        MerchantWallet wallet = walletRepository.findByMerchantId(saved.getMerchantId()).orElse(null);
+        return toAccountantWithdrawalItem(saved, owner, wallet);
+    }
+
+    private List<AccountantWithdrawalItemResponse> filterWithdrawals(
+            LocalDate day,
+            Integer month,
+            Integer year,
+            LocalDate startDate,
+            LocalDate endDate,
+            String status,
+            String search
+    ) {
+        List<WalletTransaction> raw = transactionRepository.findByTransactionTypeOrderByCreatedAtDesc(TX_TYPE_WITHDRAWAL);
+        Set<Long> userIds = raw.stream().map(WalletTransaction::getMerchantId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, User> userMap = userRepository.findAllById(userIds).stream().collect(Collectors.toMap(User::getId, u -> u));
+        Map<Long, MerchantWallet> walletMap = walletRepository.findByMerchantIdIn(userIds).stream()
+                .collect(Collectors.toMap(MerchantWallet::getMerchantId, w -> w, (a, b) -> a));
+
+        String kw = search != null ? search.trim().toLowerCase() : "";
+        String stFilter = status != null ? status.trim().toUpperCase() : "ALL";
+
+        return raw.stream()
+                .filter(tx -> matchesWithdrawalFilter(tx, day, month, year, startDate, endDate, stFilter))
+                .map(tx -> toAccountantWithdrawalItem(tx, userMap.get(tx.getMerchantId()), walletMap.get(tx.getMerchantId())))
+                .filter(item -> matchesWithdrawalSearch(item, kw))
+                .toList();
+    }
+
+    private boolean isRejectedOrFailed(String status) {
+        return STATUS_REJECTED.equalsIgnoreCase(status) || STATUS_FAILED.equalsIgnoreCase(status);
+    }
+
+    private List<WithdrawalStatsResponse.PeriodBucket> buildNumericBuckets(
+            int upperBound,
+            java.util.function.IntFunction<String> keyFn,
+            java.util.function.IntFunction<String> labelFn,
+            Map<Integer, Long> counts,
+            Map<Integer, BigDecimal> sums
+    ) {
+        List<WithdrawalStatsResponse.PeriodBucket> buckets = new ArrayList<>();
+        for (int i = 1; i <= upperBound; i++) {
+            buckets.add(WithdrawalStatsResponse.PeriodBucket.builder()
+                    .key(keyFn.apply(i))
+                    .label(labelFn.apply(i))
+                    .count(counts.getOrDefault(i, 0L))
+                    .totalAmount(sums.getOrDefault(i, BigDecimal.ZERO))
+                    .build());
+        }
+        return buckets;
+    }
+
+    private boolean matchesWithdrawalFilter(
+            WalletTransaction tx,
+            LocalDate day,
+            Integer month,
+            Integer year,
+            LocalDate startDate,
+            LocalDate endDate,
+            String stFilter
+    ) {
+        boolean hasDateFilter = day != null || month != null || year != null || startDate != null || endDate != null;
+        if (tx.getCreatedAt() == null) {
+            return !hasDateFilter && ("ALL".equals(stFilter) || stFilter.isBlank() || stFilter.equalsIgnoreCase(tx.getStatus()));
+        }
+        LocalDate txDate = tx.getCreatedAt().toLocalDate();
+        boolean dateOk = (day == null || txDate.equals(day))
+                && (month == null || txDate.getMonthValue() == month)
+                && (year == null || txDate.getYear() == year)
+                && (startDate == null || !txDate.isBefore(startDate))
+                && (endDate == null || !txDate.isAfter(endDate));
+        return dateOk && ("ALL".equals(stFilter) || stFilter.isBlank() || stFilter.equalsIgnoreCase(tx.getStatus()));
+    }
+
+    private boolean matchesWithdrawalSearch(AccountantWithdrawalItemResponse item, String kw) {
+        if (kw.isBlank()) {
+            return true;
+        }
+        return containsIgnoreCase(item.getTransactionCode(), kw)
+                || containsIgnoreCase(item.getOwnerName(), kw)
+                || containsIgnoreCase(item.getOwnerUsername(), kw)
+                || containsIgnoreCase(item.getOwnerPhone(), kw)
+                || containsIgnoreCase(item.getBankAccountNumber(), kw)
+                || containsIgnoreCase(item.getBankName(), kw)
+                || containsIgnoreCase(item.getDescription(), kw);
+    }
+
+    private AccountantWithdrawalItemResponse toAccountantWithdrawalItem(WalletTransaction tx, User owner, MerchantWallet wallet) {
+        List<String> roles = owner != null && owner.getRoles() != null
+                ? owner.getRoles().stream().map(Role::getRoleName).sorted().toList()
+                : Collections.emptyList();
+        String fallbackBankAccount = wallet != null ? wallet.getBankAccountNumber() : null;
+        return AccountantWithdrawalItemResponse.builder()
+                .id(tx.getId())
+                .merchantId(tx.getMerchantId())
+                .walletId(tx.getWalletId())
+                .ownerName(owner != null ? owner.getFullName() : "Người dùng #" + tx.getMerchantId())
+                .ownerUsername(owner != null ? owner.getUsername() : "")
+                .ownerPhone(owner != null ? owner.getPhoneNumber() : "")
+                .ownerRoles(roles)
+                .transactionCode(tx.getTransactionCode())
+                .amount(tx.getAmount())
+                .balanceAfter(tx.getBalanceAfter())
+                .status(tx.getStatus())
+                .referenceCode(tx.getReferenceCode())
+                .bankName(wallet != null ? wallet.getBankName() : null)
+                .bankAccountNumber(tx.getReferenceCode() != null ? tx.getReferenceCode() : fallbackBankAccount)
+                .bankAccountHolder(wallet != null ? wallet.getBankAccountHolder() : null)
+                .description(tx.getDescription())
+                .auditNote(tx.getAuditNote())
+                .reviewedByName(tx.getReviewedByName())
+                .reviewedAt(tx.getReviewedAt())
+                .createdAt(tx.getCreatedAt())
+                .build();
+    }
+
+    private boolean containsIgnoreCase(String value, String kw) {
+        return value != null && value.toLowerCase().contains(kw);
+    }
+
+    private String csvEscape(String s) {
+        if (s == null) return "\"\"";
+        return "\"" + s.replace("\"", "\"\"") + "\"";
+    }
+
     private WalletTransactionResponse mapToTransactionResponse(WalletTransaction tx) {
         return WalletTransactionResponse.builder()
                 .id(tx.getId())
@@ -473,6 +813,9 @@ public class BillingServiceImpl implements BillingService {
                 .status(tx.getStatus())
                 .referenceCode(tx.getReferenceCode())
                 .description(tx.getDescription())
+                .auditNote(tx.getAuditNote())
+                .reviewedByName(tx.getReviewedByName())
+                .reviewedAt(tx.getReviewedAt())
                 .createdAt(tx.getCreatedAt())
                 .build();
     }

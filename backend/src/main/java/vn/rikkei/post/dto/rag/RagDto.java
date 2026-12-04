@@ -7,6 +7,9 @@ import java.util.List;
 
 public class RagDto {
 
+    private RagDto() {
+    }
+
     @Getter
     @Setter
     @NoArgsConstructor

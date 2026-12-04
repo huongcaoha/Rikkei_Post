@@ -9,6 +9,9 @@ import java.util.List;
 
 public class PostDto {
 
+    private PostDto() {
+    }
+
     @Getter
     @Setter
     @NoArgsConstructor

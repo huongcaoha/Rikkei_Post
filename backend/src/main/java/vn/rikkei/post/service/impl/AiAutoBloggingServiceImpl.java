@@ -12,6 +12,7 @@ import vn.rikkei.post.repository.PostRepository;
 import vn.rikkei.post.service.AiAutoBloggingService;
 import vn.rikkei.post.service.LlmClientService;
 import vn.rikkei.post.service.RedisService;
+import vn.rikkei.post.util.RandomCodeUtil;
 
 import java.text.Normalizer;
 import java.time.LocalDate;
@@ -94,7 +95,7 @@ public class AiAutoBloggingServiceImpl implements AiAutoBloggingService {
                 .status("PUBLISHED")
                 .isFeatured(true)
                 .authorName("Trợ Lý Báo Chí & Truyền Thông AI Rikkei Post")
-                .viewCount((long) (100 + new Random().nextInt(500)))
+                .viewCount((long) RandomCodeUtil.nextInt(100, 600))
                 .publishedAt(LocalDateTime.now())
                 .build();
 
@@ -116,26 +117,29 @@ public class AiAutoBloggingServiceImpl implements AiAutoBloggingService {
         return savedLog;
     }
 
+    private static final Map<String, String> FIXED_SOLAR_HOLIDAYS = Map.of(
+            "01-01", "Tết Dương Lịch 2026: Chúc Mừng Năm Mới & Lịch Giao Nhận Xuyên Lễ",
+            "02-14", "Lễ Tình Nhân Valentine: Hỏa Tốc Gửi Trọn Yêu Thương Cùng Rikkei Post",
+            "03-08", "Ngày Quốc Tế Phụ Nữ 8/3: Tri Ân Phái Đẹp & Ưu Đãi Cước Vận Chuyển",
+            "04-30", "Kỷ Niệm 51 Năm Ngày Giải Phóng Miền Nam 30/4 & Quốc Tế Lao Động 1/5",
+            "09-02", "Kỷ Niệm 81 Năm Ngày Quốc Khánh 2/9: Tự Hào Kết Nối Mạng Lưới Bưu Chính 63 Tỉnh Thành",
+            "10-20", "Ngày Phụ Nữ Việt Nam 20/10: Trao Gửi Món Quà Yêu Thương",
+            "11-20", "Ngày Nhà Giáo Việt Nam 20/11: Tri Ân Thầy Cô Giáo",
+            "12-24", "Giáng Sinh Rực Rỡ: Giao Quà Đúng Giờ - Trọn Niềm Vui Cùng Rikkei Post",
+            "12-25", "Giáng Sinh Rực Rỡ: Giao Quà Đúng Giờ - Trọn Niềm Vui Cùng Rikkei Post"
+    );
+
     private String detectOccasionForToday() {
         LocalDate today = LocalDate.now();
         int month = today.getMonthValue();
-        int day = today.getDayOfMonth();
-
-        // 1. Kiểm tra ngày lễ dương lịch
-        if (month == 1 && day == 1) return "Tết Dương Lịch 2026: Chúc Mừng Năm Mới & Lịch Giao Nhận Xuyên Lễ";
-        if (month == 2 && day == 14) return "Lễ Tình Nhân Valentine: Hỏa Tốc Gửi Trọn Yêu Thương Cùng Rikkei Post";
-        if (month == 3 && day == 8) return "Ngày Quốc Tế Phụ Nữ 8/3: Tri Ân Phái Đẹp & Ưu Đãi Cước Vận Chuyển";
-        if (month == 4 && day == 30) return "Kỷ Niệm 51 Năm Ngày Giải Phóng Miền Nam 30/4 & Quốc Tế Lao Động 1/5";
-        if (month == 9 && day == 2) return "Kỷ Niệm 81 Năm Ngày Quốc Khánh 2/9: Tự Hào Kết Nối Mạng Lưới Bưu Chính 63 Tỉnh Thành";
-        if (month == 10 && day == 20) return "Ngày Phụ Nữ Việt Nam 20/10: Trao Gửi Món Quà Yêu Thương";
-        if (month == 11 && day == 20) return "Ngày Nhà Giáo Việt Nam 20/11: Tri Ân Thầy Cô Giáo";
-        if (month == 12 && day == 24 || (month == 12 && day == 25)) return "Giáng Sinh Rực Rỡ: Giao Quà Đúng Giờ - Trọn Niềm Vui Cùng Rikkei Post";
-
-        // 2. Mùa lễ hội theo tháng
+        String key = String.format("%02d-%02d", month, today.getDayOfMonth());
+        String holiday = FIXED_SOLAR_HOLIDAYS.get(key);
+        if (holiday != null) {
+            return holiday;
+        }
         if (month == 1 || month == 2) return "Xuân Bính Ngọ 2026: Cam Kết Chuyển Phát Hàng Tết Đúng Hẹn Toàn Quốc";
         if (month == 8 || month == 9) return "Tết Trung Thu 2026: Vận Chuyển Hỏa Tốc Bánh Trung Thu & Quà Tặng Đoàn Viên";
 
-        // 3. Tin tức thời sự chính phủ & phát triển ngành logistics
         List<String> governmentLogisticsTopics = List.of(
                 "Chính Phủ Ban Hành Chiến Lược Phát Triển Logistics Xanh & Giảm Phát Thải 2026",
                 "Bộ TT&TT Đẩy Mạnh Chuyển Đổi Số Hạ Tầng Bưu Chính Đa Phương Thức Quốc Gia",
@@ -209,7 +213,7 @@ public class AiAutoBloggingServiceImpl implements AiAutoBloggingService {
         String nowhitespace = WHITESPACE.matcher(input).replaceAll("-");
         String normalized = Normalizer.normalize(nowhitespace, Normalizer.Form.NFD);
         String slug = NONLATIN.matcher(normalized).replaceAll("");
-        return slug.toLowerCase(Locale.ENGLISH).replaceAll("-+", "-").replaceAll("^-|-$", "");
+        return slug.toLowerCase(Locale.ENGLISH).replaceAll("-+", "-").replaceAll("^-+", "").replaceAll("-+$", "");
     }
 
     private String makeSlugUnique(String baseSlug) {

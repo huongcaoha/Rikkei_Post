@@ -22,5 +22,8 @@ public class WalletTransactionResponse {
     private String status;
     private String referenceCode;
     private String description;
+    private String auditNote;
+    private String reviewedByName;
+    private LocalDateTime reviewedAt;
     private LocalDateTime createdAt;
 }

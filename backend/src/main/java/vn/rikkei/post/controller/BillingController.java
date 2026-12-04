@@ -16,6 +16,9 @@ import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.BillingService;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.Map;
+import org.springframework.format.annotation.DateTimeFormat;
 
 @RestController
 @RequestMapping("/api/v1/billing")
@@ -141,6 +144,69 @@ public class BillingController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=reconciliation-" + id + ".csv")
                 .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
                 .body(bytes);
+    }
+
+    @GetMapping("/accountant/withdrawals")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<Page<AccountantWithdrawalItemResponse>>> getAccountantWithdrawals(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate day,
+            @RequestParam(required = false) Integer month,
+            @RequestParam(required = false) Integer year,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false, defaultValue = "ALL") String status,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size
+    ) {
+        Page<AccountantWithdrawalItemResponse> res = billingService.getAccountantWithdrawals(
+                day, month, year, startDate, endDate, status, search, PageRequest.of(page, size)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Lấy danh sách lịch sử rút tiền toàn hệ thống thành công", res));
+    }
+
+    @GetMapping("/accountant/withdrawals/stats")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<WithdrawalStatsResponse>> getAccountantWithdrawalStats(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) Integer month,
+            @RequestParam(required = false) Integer year
+    ) {
+        WithdrawalStatsResponse stats = billingService.getAccountantWithdrawalStats(date, month, year);
+        return ResponseEntity.ok(ApiResponse.ok("Lấy thống kê rút tiền theo ngày/tháng/năm thành công", stats));
+    }
+
+    @GetMapping("/accountant/withdrawals/export-csv")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<byte[]> exportWithdrawalsCsv(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate day,
+            @RequestParam(required = false) Integer month,
+            @RequestParam(required = false) Integer year,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false, defaultValue = "ALL") String status,
+            @RequestParam(required = false) String search
+    ) {
+        String csv = billingService.exportAccountantWithdrawalsCsv(day, month, year, startDate, endDate, status, search);
+        byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=withdrawals-history.csv")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(bytes);
+    }
+
+    @PatchMapping("/accountant/withdrawals/{id}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT')")
+    public ResponseEntity<ApiResponse<AccountantWithdrawalItemResponse>> updateWithdrawalStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> payload,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        String reviewer = userDetails != null ? userDetails.getFullName() : "Kế toán viên";
+        AccountantWithdrawalItemResponse res = billingService.updateWithdrawalStatus(
+                id, payload.get("status"), payload.get("auditNote"), reviewer
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Cập nhật kiểm duyệt giao dịch rút tiền thành công", res));
     }
 
     private boolean isAdminOrStaff(CustomUserDetails userDetails) {

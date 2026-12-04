@@ -109,7 +109,7 @@ public class LocationServiceImpl implements LocationService {
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .capacityPackages(request.getCapacityPackages() != null ? request.getCapacityPackages() : 50000)
-                .isActive(request.getIsActive() != null ? request.getIsActive() : true)
+                .isActive(!Boolean.FALSE.equals(request.getIsActive()))
                 .build();
 
         Warehouse saved = warehouseRepository.save(warehouse);
@@ -186,10 +186,9 @@ public class LocationServiceImpl implements LocationService {
             throw new AccessDeniedException("Chỉ Quản trị viên (Admin) hoặc Quản lý chi nhánh mới có quyền " + actionName + "!");
         }
 
-        if (isBranchManager && !isAdmin) {
-            if (currentUser.getManagedProvinceId() == null || !currentUser.getManagedProvinceId().equals(targetProvinceId)) {
-                throw new AccessDeniedException("Quản lý chi nhánh chỉ có quyền " + actionName + " thuộc tỉnh/thành phố chi nhánh mình được phân công quản lý!");
-            }
+        if (isBranchManager && !isAdmin
+                && (currentUser.getManagedProvinceId() == null || !currentUser.getManagedProvinceId().equals(targetProvinceId))) {
+            throw new AccessDeniedException("Quản lý chi nhánh chỉ có quyền " + actionName + " thuộc tỉnh/thành phố chi nhánh mình được phân công quản lý!");
         }
     }
 }

@@ -69,9 +69,7 @@ public class DatabaseDumpService {
         compressToGzip(sqlFile, gzFile);
 
         // Xóa file thô để tiết kiệm dung lượng
-        if (sqlFile.exists()) {
-            sqlFile.delete();
-        }
+        deleteFileQuietly(sqlFile);
 
         log.info("Trích xuất và nén database hoàn tất: {} (dung lượng: {} bytes)", gzFile.getName(), gzFile.length());
         return gzFile;
@@ -100,9 +98,16 @@ public class DatabaseDumpService {
 
             log.info("Khôi phục cơ sở dữ liệu thành công từ file {}", gzFile.getName());
         } finally {
-            if (tempSqlFile.exists()) {
-                tempSqlFile.delete();
-            }
+            deleteFileQuietly(tempSqlFile);
+        }
+    }
+
+    private void deleteFileQuietly(File file) {
+        if (file == null) return;
+        try {
+            java.nio.file.Files.deleteIfExists(file.toPath());
+        } catch (IOException ex) {
+            log.warn("Không thể xóa tệp tạm {}: {}", file.getName(), ex.getMessage());
         }
     }
 
@@ -165,6 +170,9 @@ public class DatabaseDumpService {
             }
             int exitCode = process.waitFor();
             return exitCode == 0 && outputFile.exists() && outputFile.length() > 0;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (Exception e) {
             return false;
         }
@@ -197,6 +205,9 @@ public class DatabaseDumpService {
             }
             int exitCode = process.waitFor();
             return exitCode == 0;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (Exception e) {
             return false;
         }
@@ -231,7 +242,7 @@ public class DatabaseDumpService {
         }
     }
 
-    private void exportTableData(Connection conn, String table, BufferedWriter writer) throws Exception {
+    private void exportTableData(Connection conn, String table, BufferedWriter writer) throws IOException, SQLException {
         writer.write("-- Table data for " + table + "\n");
         String query = "SELECT * FROM \"" + table + "\"";
 

@@ -69,24 +69,13 @@ public class TruckServiceImpl implements TruckService {
         Warehouse warehouse = warehouseRepository.findById(request.getCurrentWarehouseId())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Kho / HUB ID: " + request.getCurrentWarehouseId()));
 
-        if (userId != null) {
-            User user = userRepository.findById(userId).orElse(null);
-            if (user != null) {
-                boolean isAdmin = user.getRoles().stream().anyMatch(r -> "ROLE_ADMIN".equalsIgnoreCase(r.getRoleName()));
-                boolean isBranchManager = user.getRoles().stream().anyMatch(r -> "ROLE_BRANCH_MANAGER".equalsIgnoreCase(r.getRoleName()));
-                if (!isAdmin && isBranchManager && user.getManagedProvinceId() != null) {
-                    if (!user.getManagedProvinceId().equals(warehouse.getProvinceId())) {
-                        throw new IllegalArgumentException("Quản lý chi nhánh chỉ được thêm xe tải vào các kho bưu cục trực thuộc tỉnh/thành phố mình quản lý!");
-                    }
-                }
-            }
-        }
+        validateBranchManagerWarehouseAccess(userId, warehouse.getProvinceId(),
+                "Quản lý chi nhánh chỉ được thêm xe tải vào các kho bưu cục trực thuộc tỉnh/thành phố mình quản lý!");
 
-        User driver = null;
-        if (request.getCurrentDriverId() != null) {
-            driver = userRepository.findById(request.getCurrentDriverId())
-                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài xế ID: " + request.getCurrentDriverId()));
-        }
+        User driver = request.getCurrentDriverId() != null
+                ? userRepository.findById(request.getCurrentDriverId())
+                        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài xế ID: " + request.getCurrentDriverId()))
+                : null;
 
         String status = (request.getStatus() != null && !request.getStatus().isBlank())
                 ? request.getStatus().trim().toUpperCase()
@@ -115,66 +104,84 @@ public class TruckServiceImpl implements TruckService {
         Truck truck = truckRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy xe tải ID: " + id));
 
-        if (userId != null) {
-            User user = userRepository.findById(userId).orElse(null);
-            if (user != null) {
-                boolean isAdmin = user.getRoles().stream().anyMatch(r -> "ROLE_ADMIN".equalsIgnoreCase(r.getRoleName()));
-                boolean isBranchManager = user.getRoles().stream().anyMatch(r -> "ROLE_BRANCH_MANAGER".equalsIgnoreCase(r.getRoleName()));
-                if (!isAdmin && isBranchManager && user.getManagedProvinceId() != null) {
-                    if (truck.getCurrentWarehouse() != null && !user.getManagedProvinceId().equals(truck.getCurrentWarehouse().getProvinceId())) {
-                        throw new IllegalArgumentException("Quản lý chi nhánh chỉ được chỉnh sửa thông tin xe tải thuộc khu vực tỉnh/thành phố mình quản lý!");
-                    }
-                }
-            }
-        }
+        Integer currentProvinceId = truck.getCurrentWarehouse() != null ? truck.getCurrentWarehouse().getProvinceId() : null;
+        validateBranchManagerWarehouseAccess(userId, currentProvinceId,
+                "Quản lý chi nhánh chỉ được chỉnh sửa thông tin xe tải thuộc khu vực tỉnh/thành phố mình quản lý!");
 
-        if (request.getLicensePlate() != null && !request.getLicensePlate().isBlank()) {
-            String cleanPlate = request.getLicensePlate().trim().toUpperCase();
-            if (!cleanPlate.equalsIgnoreCase(truck.getLicensePlate()) && truckRepository.existsByLicensePlate(cleanPlate)) {
-                throw new IllegalArgumentException("Biển số xe [" + cleanPlate + "] đã được sử dụng bởi xe khác!");
-            }
-            truck.setLicensePlate(cleanPlate);
-        }
+        updateTruckLicensePlate(truck, request.getLicensePlate());
+        applyOptionalTruckFields(truck, request);
 
+        Truck saved = truckRepository.save(truck);
+        log.info("Đã cập nhật thông tin xe tải {} ID {}", saved.getLicensePlate(), saved.getId());
+        return mapToResponse(saved);
+    }
+
+    private void validateBranchManagerWarehouseAccess(Long userId, Integer provinceId, String deniedMessage) {
+        if (userId == null || provinceId == null) {
+            return;
+        }
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null) {
+            return;
+        }
+        boolean isAdmin = hasRole(user, "ROLE_ADMIN");
+        boolean isBranchManager = hasRole(user, "ROLE_BRANCH_MANAGER");
+        if (!isAdmin && isBranchManager && user.getManagedProvinceId() != null
+                && !user.getManagedProvinceId().equals(provinceId)) {
+            throw new IllegalArgumentException(deniedMessage);
+        }
+    }
+
+    private boolean hasRole(User user, String roleName) {
+        return user.getRoles().stream().anyMatch(r -> roleName.equalsIgnoreCase(r.getRoleName()));
+    }
+
+    private void updateTruckLicensePlate(Truck truck, String newPlate) {
+        if (newPlate == null || newPlate.isBlank()) {
+            return;
+        }
+        String cleanPlate = newPlate.trim().toUpperCase();
+        if (!cleanPlate.equalsIgnoreCase(truck.getLicensePlate()) && truckRepository.existsByLicensePlate(cleanPlate)) {
+            throw new IllegalArgumentException("Biển số xe [" + cleanPlate + "] đã được sử dụng bởi xe khác!");
+        }
+        truck.setLicensePlate(cleanPlate);
+    }
+
+    private void applyOptionalTruckFields(Truck truck, UpdateTruckRequest request) {
         if (request.getTruckType() != null && !request.getTruckType().isBlank()) {
             truck.setTruckType(request.getTruckType().trim());
         }
-
         if (request.getPayloadKg() != null && request.getPayloadKg() > 0) {
             truck.setPayloadKg(request.getPayloadKg());
         }
-
         if (request.getCurrentWarehouseId() != null) {
             Warehouse warehouse = warehouseRepository.findById(request.getCurrentWarehouseId())
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Kho / HUB ID: " + request.getCurrentWarehouseId()));
             truck.setCurrentWarehouse(warehouse);
         }
-
         if (request.getStatus() != null && !request.getStatus().isBlank()) {
             truck.setStatus(request.getStatus().trim().toUpperCase());
         }
-
         if (request.getCurrentDriverId() != null) {
-            if (request.getCurrentDriverId() == 0L) {
-                truck.setCurrentDriverId(null);
-                truck.setCurrentDriverName(null);
-                truck.setCurrentDriverPhone(null);
-            } else {
-                User driver = userRepository.findById(request.getCurrentDriverId())
-                        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài xế ID: " + request.getCurrentDriverId()));
-                truck.setCurrentDriverId(driver.getId());
-                truck.setCurrentDriverName(driver.getFullName());
-                truck.setCurrentDriverPhone(driver.getPhoneNumber());
-            }
+            updateTruckDriverAssignment(truck, request.getCurrentDriverId());
         }
-
         if (request.getNotes() != null) {
             truck.setNotes(request.getNotes());
         }
+    }
 
-        Truck saved = truckRepository.save(truck);
-        log.info("Đã cập nhật thông tin xe tải {} ID {}", saved.getLicensePlate(), saved.getId());
-        return mapToResponse(saved);
+    private void updateTruckDriverAssignment(Truck truck, Long driverId) {
+        if (driverId == 0L) {
+            truck.setCurrentDriverId(null);
+            truck.setCurrentDriverName(null);
+            truck.setCurrentDriverPhone(null);
+            return;
+        }
+        User driver = userRepository.findById(driverId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài xế ID: " + driverId));
+        truck.setCurrentDriverId(driver.getId());
+        truck.setCurrentDriverName(driver.getFullName());
+        truck.setCurrentDriverPhone(driver.getPhoneNumber());
     }
 
     @Override
@@ -197,21 +204,7 @@ public class TruckServiceImpl implements TruckService {
         Truck truck = truckRepository.findById(truckId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy xe tải ID: " + truckId));
 
-        if (userId != null) {
-            User user = userRepository.findById(userId).orElse(null);
-            if (user != null) {
-                boolean isAdmin = user.getRoles().stream().anyMatch(r -> "ROLE_ADMIN".equalsIgnoreCase(r.getRoleName()));
-                boolean isBranchManager = user.getRoles().stream().anyMatch(r -> "ROLE_BRANCH_MANAGER".equalsIgnoreCase(r.getRoleName()));
-                // Quản lý kho / Nhân viên kho: chỉ được phân công xe thuộc kho trực thuộc của mình
-                if (!isAdmin && !isBranchManager) {
-                    if (user.getAssignedPostOfficeId() != null) {
-                        if (truck.getCurrentWarehouse() == null || !user.getAssignedPostOfficeId().equals(truck.getCurrentWarehouse().getId())) {
-                            throw new IllegalArgumentException("Bạn chỉ có quyền phân công tài xế cho xe tải thuộc kho bưu cục trực thuộc quản lý của bạn!");
-                        }
-                    }
-                }
-            }
-        }
+        validateWarehouseStaffTruckAccess(truck, userId);
 
         if (driverId == null || driverId == 0L) {
             truck.setCurrentDriverId(null);
@@ -220,7 +213,7 @@ public class TruckServiceImpl implements TruckService {
         } else {
             User driver = userRepository.findById(driverId)
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài xế ID: " + driverId));
-            boolean isDriver = driver.getRoles().stream().anyMatch(r -> "ROLE_TRUCK_DRIVER".equalsIgnoreCase(r.getRoleName()) || "ROLE_SHIPPER".equalsIgnoreCase(r.getRoleName()));
+            boolean isDriver = hasRole(driver, "ROLE_TRUCK_DRIVER") || hasRole(driver, "ROLE_SHIPPER");
             if (!isDriver) {
                 throw new IllegalArgumentException("Người dùng [" + driver.getFullName() + "] không có vai trò Tài xế xe tải (ROLE_TRUCK_DRIVER)!");
             }
@@ -232,6 +225,21 @@ public class TruckServiceImpl implements TruckService {
         Truck saved = truckRepository.save(truck);
         log.info("Đã gán tài xế {} cho xe tải {}", saved.getCurrentDriverName(), saved.getLicensePlate());
         return mapToResponse(saved);
+    }
+
+    private void validateWarehouseStaffTruckAccess(Truck truck, Long userId) {
+        if (userId == null) {
+            return;
+        }
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null) {
+            return;
+        }
+        boolean isAdminOrBranch = hasRole(user, "ROLE_ADMIN") || hasRole(user, "ROLE_BRANCH_MANAGER");
+        if (!isAdminOrBranch && user.getAssignedPostOfficeId() != null
+                && (truck.getCurrentWarehouse() == null || !user.getAssignedPostOfficeId().equals(truck.getCurrentWarehouse().getId()))) {
+            throw new IllegalArgumentException("Bạn chỉ có quyền phân công tài xế cho xe tải thuộc kho bưu cục trực thuộc quản lý của bạn!");
+        }
     }
 
     @Override

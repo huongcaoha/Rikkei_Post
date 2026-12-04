@@ -56,6 +56,15 @@ public class WalletTransaction {
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 
+    @Column(name = "audit_note", columnDefinition = "TEXT")
+    private String auditNote;
+
+    @Column(name = "reviewed_by_name", length = 100)
+    private String reviewedByName;
+
+    @Column(name = "reviewed_at")
+    private LocalDateTime reviewedAt;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

@@ -9,9 +9,9 @@ public interface KnowledgeBaseService {
 
     List<RagDto.DocumentResponse> getAllDocuments();
 
-    RagDto.DocumentResponse uploadAndIndexDocument(MultipartFile file, String title, String documentType, String uploaderName) throws Exception;
+    RagDto.DocumentResponse uploadAndIndexDocument(MultipartFile file, String title, String documentType, String uploaderName);
 
-    default RagDto.DocumentResponse uploadAndIndexPdf(MultipartFile file, String title, String documentType, String uploaderName) throws Exception {
+    default RagDto.DocumentResponse uploadAndIndexPdf(MultipartFile file, String title, String documentType, String uploaderName) {
         return uploadAndIndexDocument(file, title, documentType, uploaderName);
     }
 

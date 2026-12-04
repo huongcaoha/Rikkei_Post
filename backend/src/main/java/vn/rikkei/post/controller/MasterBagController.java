@@ -128,9 +128,14 @@ public class MasterBagController {
     ) {
         Long operatorId = userDetails != null ? userDetails.getId() : 1L;
         String bagCode = (String) payload.get("bagCode");
-        Long hubWarehouseId = payload.get("hubWarehouseId") != null
-                ? Long.valueOf(payload.get("hubWarehouseId").toString())
-                : (userDetails != null && userDetails.getAssignedPostOfficeId() != null ? userDetails.getAssignedPostOfficeId() : 1L);
+        Long hubWarehouseId;
+        if (payload.get("hubWarehouseId") != null) {
+            hubWarehouseId = Long.valueOf(payload.get("hubWarehouseId").toString());
+        } else if (userDetails != null && userDetails.getAssignedPostOfficeId() != null) {
+            hubWarehouseId = userDetails.getAssignedPostOfficeId();
+        } else {
+            hubWarehouseId = 1L;
+        }
 
         MasterBagResponse res = masterBagService.hubScanInbound(bagCode, hubWarehouseId, operatorId);
         return ResponseEntity.ok(ApiResponse.success(res, "Kho Hub đã quét tiếp nhận bao tải thành công! Toàn bộ đơn hàng đã chuyển về trạng thái đang ở kho Hub qua Kafka."));
@@ -141,7 +146,10 @@ public class MasterBagController {
             @RequestParam(required = false) Long driverId,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        Long effectiveDriverId = driverId != null ? driverId : (userDetails != null ? userDetails.getId() : 1L);
+        Long effectiveDriverId = driverId;
+        if (effectiveDriverId == null) {
+            effectiveDriverId = userDetails != null ? userDetails.getId() : 1L;
+        }
         List<MasterBagResponse> list = masterBagService.getDriverBags(effectiveDriverId);
         return ResponseEntity.ok(ApiResponse.success(list));
     }

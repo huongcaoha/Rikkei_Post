@@ -135,9 +135,9 @@ class DispatchServiceTest {
                 .driverId(10L)
                 .build();
 
-        assertThrows(AccessDeniedException.class, () -> {
-            dispatchService.createDispatchOrder(request, 10L, List.of("ROLE_TRUCK_DRIVER"));
-        });
+        List<String> driverRoles = List.of("ROLE_TRUCK_DRIVER");
+        assertThrows(AccessDeniedException.class, () ->
+                dispatchService.createDispatchOrder(request, 10L, driverRoles));
     }
 
     @Test
@@ -212,9 +212,9 @@ class DispatchServiceTest {
         UpdateDispatchStatusRequest req = new UpdateDispatchStatusRequest();
         req.setStatus("COMPLETED");
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> {
-            dispatchService.updateDispatchStatus(1L, req, 10L, List.of("ROLE_TRUCK_DRIVER"));
-        });
+        List<String> driverRoles = List.of("ROLE_TRUCK_DRIVER");
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                dispatchService.updateDispatchStatus(1L, req, 10L, driverRoles));
 
         assertTrue(ex.getMessage().contains("chưa được kho đích"));
     }

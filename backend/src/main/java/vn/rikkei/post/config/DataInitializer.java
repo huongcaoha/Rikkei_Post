@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +46,26 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Slf4j
 public class DataInitializer implements CommandLineRunner {
+
+    private static final String PROVINCE_HANOI = "Thành phố Hà Nội";
+    private static final String PO_CAU_GIAY_NAME = "Bưu cục Cầu Giấy";
+    private static final String STATUS_AT_WAREHOUSE = "AT_WAREHOUSE";
+    private static final String STATUS_PUBLISHED = "PUBLISHED";
+    private static final String WH_TYPE_HUB = "HUB";
+    private static final String WH_TYPE_SPOKE = "SPOKE_POST_OFFICE";
+    private static final String WH_TYPE_REGIONAL_HUB = "REGIONAL_HUB";
+    private static final String WH_CODE_HUB_DN = "HUB_DN_CENTRAL";
+    private static final String WH_CODE_HUB_SGN = "HUB_SGN_SOUTH";
+    private static final String WH_CODE_SPOKE_CG = "SPOKE_HN_CG";
+    private static final String WH_CODE_SPOKE_SGN_TB = "SPOKE_SGN_TB";
+    private static final String CAT_EQUIPMENT = "THIET_BI_MAY_MOC";
+    private static final String UNIT_PIECE = "Chiếc";
+    private static final String USERNAME_SHIPPER_DUYTAN = "shipper_duytan";
+    private static final String SERVICE_STANDARD = "STANDARD";
+    private static final String ITEM_CODE_PRINTER = "VT_PRINT_420";
+
+    @Value("${app.seed.demo-password:}")
+    private String configuredDemoPassword;
 
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
@@ -86,7 +107,7 @@ public class DataInitializer implements CommandLineRunner {
         Role roleMerchant = initRole("ROLE_MERCHANT", "Khách hàng / Chủ Shop tạo đơn bưu chính");
         Role roleShipper = initRole("ROLE_SHIPPER", "Bưu tá giao nhận hàng chặng cuối");
         Role roleWarehouse = initRole("ROLE_WAREHOUSE_STAFF", "Nhân viên kho và trung tâm khai thác chia chọn");
-        Role roleDispatcher = initRole("ROLE_DISPATCHER", "Điều phối viên vận tải đường trục");
+        initRole("ROLE_DISPATCHER", "Điều phối viên vận tải đường trục");
         Role roleAccountant = initRole("ROLE_ACCOUNTANT", "Kế toán đối soát công nợ & tiền COD");
         Role roleBranchManager = initRole("ROLE_BRANCH_MANAGER", "Quản lý chi nhánh Tỉnh / Thành phố");
         Role rolePostOfficeManager = initRole("ROLE_POST_OFFICE_MANAGER", "Quản lý bưu cục kho vận");
@@ -94,11 +115,13 @@ public class DataInitializer implements CommandLineRunner {
         Role roleInventoryManager = initRole("ROLE_INVENTORY_MANAGER", "Quản lý kho vật tư & trang thiết bị doanh nghiệp");
         Role roleAdmin = initRole("ROLE_ADMIN", "Quản trị viên toàn quyền hệ thống");
 
+        String encodedSeedPwd = resolveEncodedSeedPassword();
+
         // 2. Khởi tạo tài khoản Demo cho Chủ shop (merchant_demo)
         if (!userRepository.existsByUsername("merchant_demo")) {
             User demoMerchant = User.builder()
                     .username("merchant_demo")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Chủ Shop Thời Trang Demo")
                     .phoneNumber("0912345678")
                     .email("shop_demo@rikkeipost.vn")
@@ -106,14 +129,14 @@ public class DataInitializer implements CommandLineRunner {
                     .roles(new HashSet<>(Set.of(roleMerchant)))
                     .build();
             userRepository.save(demoMerchant);
-            log.info("Đã tạo tài khoản demo: merchant_demo / Password@123");
+            log.info("Đã tạo tài khoản demo: merchant_demo");
         }
 
         // 3. Khởi tạo tài khoản Quản trị viên (admin_rikkei) có NHIỀU VAI TRÒ
         if (!userRepository.existsByUsername("admin_rikkei")) {
             User admin = User.builder()
                     .username("admin_rikkei")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Nguyễn Công Hưởng (Admin)")
                     .phoneNumber("0900000000")
                     .email("admin@rikkeipost.vn")
@@ -121,31 +144,31 @@ public class DataInitializer implements CommandLineRunner {
                     .roles(new HashSet<>(Set.of(roleAdmin, roleMerchant, roleWarehouse)))
                     .build();
             userRepository.save(admin);
-            log.info("Đã tạo tài khoản quản trị: admin_rikkei / Password@123 (Đa vai trò)");
+            log.info("Đã tạo tài khoản quản trị: admin_rikkei (Đa vai trò)");
         }
 
         // 4. Khởi tạo tài khoản Quản lý chi nhánh Hà Nội (branch_hn)
         if (!userRepository.existsByUsername("branch_hn")) {
             User branchManager = User.builder()
                     .username("branch_hn")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Trần Văn Quản Lý (Chi Nhánh HN)")
                     .phoneNumber("0911223344")
                     .email("branch_hn@rikkeipost.vn")
                     .managedProvinceId(1)
-                    .managedProvinceName("Thành phố Hà Nội")
+                    .managedProvinceName(PROVINCE_HANOI)
                     .isActive(true)
                     .roles(new HashSet<>(Set.of(roleBranchManager)))
                     .build();
             userRepository.save(branchManager);
-            log.info("Đã tạo tài khoản demo: branch_hn / Password@123 (ROLE_BRANCH_MANAGER)");
+            log.info("Đã tạo tài khoản demo: branch_hn (ROLE_BRANCH_MANAGER)");
         }
 
         // 4.1. Khởi tạo tài khoản Kế toán trưởng hệ thống (accountant_rikkei)
         if (!userRepository.existsByUsername("accountant_rikkei")) {
             User accountant = User.builder()
                     .username("accountant_rikkei")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Lê Thị Thu Thủy (Kế Toán Trưởng)")
                     .phoneNumber("0909999999")
                     .email("accountant@rikkeipost.vn")
@@ -153,65 +176,65 @@ public class DataInitializer implements CommandLineRunner {
                     .roles(new HashSet<>(Set.of(roleAccountant)))
                     .build();
             userRepository.save(accountant);
-            log.info("Đã tạo tài khoản demo: accountant_rikkei / Password@123 (ROLE_ACCOUNTANT)");
+            log.info("Đã tạo tài khoản demo: accountant_rikkei (ROLE_ACCOUNTANT)");
         }
 
         // 5. Khởi tạo tài khoản Quản lý bưu cục Cầu Giấy (manager_cg)
-        Warehouse spokeCgWh = warehouseRepository.findByCode("SPOKE_HN_CG").orElse(null);
+        Warehouse spokeCgWh = warehouseRepository.findByCode(WH_CODE_SPOKE_CG).orElse(null);
         Long cgWarehouseId = spokeCgWh != null ? spokeCgWh.getId() : 4L;
         if (!userRepository.existsByUsername("manager_cg")) {
             User postManager = User.builder()
                     .username("manager_cg")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Phạm Trưởng Bưu Cục Cầu Giấy")
                     .phoneNumber("0933445566")
                     .email("manager_cg@rikkeipost.vn")
                     .managedProvinceId(1)
-                    .managedProvinceName("Thành phố Hà Nội")
+                    .managedProvinceName(PROVINCE_HANOI)
                     .assignedPostOfficeId(cgWarehouseId)
-                    .postOfficeName("Bưu cục Cầu Giấy")
+                    .postOfficeName(PO_CAU_GIAY_NAME)
                     .isActive(true)
                     .roles(new HashSet<>(Set.of(rolePostOfficeManager)))
                     .build();
             userRepository.save(postManager);
-            log.info("Đã tạo tài khoản demo: manager_cg / Password@123 (ROLE_POST_OFFICE_MANAGER)");
+            log.info("Đã tạo tài khoản demo: manager_cg (ROLE_POST_OFFICE_MANAGER)");
         }
 
         // 6. Khởi tạo tài khoản Shipper Cầu Giấy (shipper_duytan)
-        User shipperDuyTan = userRepository.findByUsername("shipper_duytan").orElse(null);
+        User shipperDuyTan = userRepository.findByUsername(USERNAME_SHIPPER_DUYTAN).orElse(null);
         if (shipperDuyTan == null) {
             shipperDuyTan = User.builder()
-                    .username("shipper_duytan")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .username(USERNAME_SHIPPER_DUYTAN)
+                    .password(encodedSeedPwd)
                     .fullName("Bưu tá Nguyễn Văn Ship")
                     .phoneNumber("0987111222")
                     .email("shipper_duytan@rikkeipost.vn")
                     .assignedPostOfficeId(cgWarehouseId)
-                    .postOfficeName("Bưu cục Cầu Giấy")
+                    .postOfficeName(PO_CAU_GIAY_NAME)
                     .isActive(true)
                     .roles(new HashSet<>(Set.of(roleShipper)))
                     .build();
-            shipperDuyTan = userRepository.save(shipperDuyTan);
-            log.info("Đã tạo tài khoản demo: shipper_duytan / Password@123 (ROLE_SHIPPER)");
+            userRepository.save(shipperDuyTan);
+            log.info("Đã tạo tài khoản demo: shipper_duytan (ROLE_SHIPPER)");
         }
 
         // 7. Khởi tạo tài khoản Nhân viên kho Cầu Giấy (staff_cg)
         if (!userRepository.existsByUsername("staff_cg")) {
             User staffCg = User.builder()
                     .username("staff_cg")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Nguyễn Văn Kho (Bưu Cục Cầu Giấy)")
                     .phoneNumber("0944556677")
                     .email("staff_cg@rikkeipost.vn")
                     .managedProvinceId(1)
-                    .managedProvinceName("Thành phố Hà Nội")
+                    .managedProvinceName(PROVINCE_HANOI)
                     .assignedPostOfficeId(cgWarehouseId)
-                    .postOfficeName("Bưu cục Cầu Giấy")
+                    .postOfficeName(PO_CAU_GIAY_NAME)
                     .isActive(true)
                     .roles(new HashSet<>(Set.of(roleWarehouse)))
                     .build();
             userRepository.save(staffCg);
-            log.info("Đã tạo tài khoản demo: staff_cg / Password@123 (ROLE_WAREHOUSE_STAFF)");
+            log.info("Đã tạo tài khoản demo: staff_cg (ROLE_WAREHOUSE_STAFF)");
         }
 
         // 8. Khởi tạo tài khoản Tài xế xe tải (driver_demo)
@@ -219,248 +242,22 @@ public class DataInitializer implements CommandLineRunner {
         if (driverDemo == null) {
             driverDemo = User.builder()
                     .username("driver_demo")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(encodedSeedPwd)
                     .fullName("Tài xế Nguyễn Văn Tải")
                     .phoneNumber("0988112233")
                     .email("driver_demo@rikkeipost.vn")
                     .assignedPostOfficeId(cgWarehouseId)
-                    .postOfficeName("Bưu cục Cầu Giấy")
+                    .postOfficeName(PO_CAU_GIAY_NAME)
                     .isActive(true)
                     .roles(new HashSet<>(Set.of(roleTruckDriver)))
                     .build();
             driverDemo = userRepository.save(driverDemo);
-            log.info("Đã tạo tài khoản demo: driver_demo / Password@123 (ROLE_TRUCK_DRIVER)");
+            log.info("Đã tạo tài khoản demo: driver_demo (ROLE_TRUCK_DRIVER)");
         }
 
-        // 9. Khởi tạo danh sách xe ô tô tải mẫu
-        if (truckRepository.count() == 0) {
-            Warehouse hubHn = warehouseRepository.findByCode("HUB_HN_NORTH").orElse(spokeCgWh);
-            Warehouse hubHd = warehouseRepository.findByCode("SPOKE_HN_HOAIDUC").orElse(spokeCgWh);
-
-            List<vn.rikkei.post.entity.Truck> sampleTrucks = List.of(
-                    vn.rikkei.post.entity.Truck.builder()
-                            .truckType("Xe tải 2.5 tấn thùng kín")
-                            .payloadKg(2500.0)
-                            .licensePlate("29C-888.88")
-                            .currentWarehouse(spokeCgWh != null ? spokeCgWh : hubHn)
-                            .status("AT_WAREHOUSE")
-                            .currentDriverId(driverDemo.getId())
-                            .currentDriverName(driverDemo.getFullName())
-                            .currentDriverPhone(driverDemo.getPhoneNumber())
-                            .notes("Xe trung chuyển tuyến Cầu Giấy - Hub Bắc Hà Nội")
-                            .build(),
-                    vn.rikkei.post.entity.Truck.builder()
-                            .truckType("Xe tải 5 tấn thùng bạt")
-                            .payloadKg(5000.0)
-                            .licensePlate("29C-999.99")
-                            .currentWarehouse(hubHn != null ? hubHn : spokeCgWh)
-                            .status("AT_WAREHOUSE")
-                            .notes("Xe tải đường trục chuyên tuyến Hub liên tỉnh")
-                            .build(),
-                    vn.rikkei.post.entity.Truck.builder()
-                            .truckType("Xe tải 1.25 tấn gọn nhẹ")
-                            .payloadKg(1250.0)
-                            .licensePlate("29D-123.45")
-                            .currentWarehouse(hubHd != null ? hubHd : spokeCgWh)
-                            .status("AT_WAREHOUSE")
-                            .notes("Xe trung chuyển bưu cục Hoài Đức - Cầu Giấy")
-                            .build()
-            );
-            truckRepository.saveAll(sampleTrucks);
-            log.info("Đã khởi tạo danh sách 3 xe tải mẫu thành công!");
-        }
-
-        // Khởi tạo thêm xe tải trung chuyển cho Miền Trung và Miền Nam nếu chưa có
-        if (!truckRepository.existsByLicensePlate("43C-777.77")) {
-            Warehouse hubDn = warehouseRepository.findByCode("HUB_DN_CENTRAL").orElse(null);
-            if (hubDn != null) {
-                truckRepository.save(vn.rikkei.post.entity.Truck.builder()
-                        .truckType("Xe tải 5 tấn đường trục")
-                        .payloadKg(5000.0)
-                        .licensePlate("43C-777.77")
-                        .currentWarehouse(hubDn)
-                        .status("AT_WAREHOUSE")
-                        .notes("Xe trung chuyển tuyến Hub Đà Nẵng - Miền Trung")
-                        .build());
-            }
-        }
-        if (!truckRepository.existsByLicensePlate("51D-666.66")) {
-            Warehouse hubSgn = warehouseRepository.findByCode("HUB_SGN_SOUTH").orElse(null);
-            if (hubSgn != null) {
-                truckRepository.save(vn.rikkei.post.entity.Truck.builder()
-                        .truckType("Xe tải 8 tấn đường trục Bắc Nam")
-                        .payloadKg(8000.0)
-                        .licensePlate("51D-666.66")
-                        .currentWarehouse(hubSgn)
-                        .status("IN_TRANSIT")
-                        .notes("Xe trung chuyển tuyến Mega Hub Nam Sài Gòn")
-                        .build());
-            }
-        }
-
-        // 4. Khởi tạo bảng giá cước chuẩn
-        if (pricingMatrixRepository.count() == 0) {
-            List<PricingMatrix> matrices = List.of(
-                    PricingMatrix.builder().serviceType("STANDARD").zoneType("INTRA_PROVINCE").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(16000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(3000)).estimatedDeliveryHours(24).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("STANDARD").zoneType("INTRA_REGION").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(26000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(5000)).estimatedDeliveryHours(48).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("STANDARD").zoneType("INTER_REGION_NEAR").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(32000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(6000)).estimatedDeliveryHours(72).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("STANDARD").zoneType("INTER_REGION_FAR").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(38000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(7000)).estimatedDeliveryHours(96).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("EXPRESS").zoneType("INTRA_PROVINCE").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(24000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(4500)).estimatedDeliveryHours(12).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("EXPRESS").zoneType("INTER_REGION_FAR").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(49000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(9500)).estimatedDeliveryHours(24).isActive(true).build());
-            pricingMatrixRepository.saveAll(matrices);
-            log.info("Đã khởi tạo ma trận giá cước tiêu chuẩn (Standard & Express)");
-        }
-
-        // 4.1 Khởi tạo chính sách phụ phí vận hành động
-        if (pricingPolicyRepository.count() == 0) {
-            vn.rikkei.post.entity.PricingPolicy defaultPolicy = vn.rikkei.post.entity.PricingPolicy.builder()
-                    .doorPickupBaseFee(BigDecimal.valueOf(15000))
-                    .freePickupOrderThreshold(5)
-                    .bulkyWeightThresholdGram(2000)
-                    .bulkyMaxDimensionCm(40)
-                    .bulkySumDimensionsCm(80)
-                    .bulkyExtraPricePerKg(BigDecimal.valueOf(5000))
-                    .oversizeDimensionFee(BigDecimal.valueOf(10000))
-                    .insuranceValueThreshold(BigDecimal.valueOf(1000000))
-                    .insurancePercentRate(BigDecimal.valueOf(0.005))
-                    .build();
-            pricingPolicyRepository.save(defaultPolicy);
-            log.info("Đã khởi tạo chính sách phụ phí vận hành tiêu chuẩn (PricingPolicy)");
-        }
-
-        // 5. Khởi tạo danh mục Bưu cục & Hub mẫu
-        if (warehouseRepository.count() == 0) {
-            List<Warehouse> hubs = List.of(
-                    Warehouse.builder().code("HUB_HN_NORTH").name("Trung tâm Khai thác Hub Bắc Hà Nội").type("HUB")
-                            .provinceId(1).districtId(1).address("Khu công nghiệp Quang Minh, Mê Linh, Hà Nội")
-                            .latitude(21.1833).longitude(105.7500).capacityPackages(100000).isActive(true).build(),
-                    Warehouse.builder().code("HUB_SGN_SOUTH").name("Trung tâm Khai thác Hub Nam Sài Gòn").type("HUB")
-                            .provinceId(79).districtId(760).address("Khu công nghiệp Tân Bình, Tân Phú, TP.HCM")
-                            .latitude(10.8010).longitude(106.6320).capacityPackages(100000).isActive(true).build(),
-                    Warehouse.builder().code("SPOKE_HN_HBT").name("Bưu cục Hai Bà Trưng").type("SPOKE_POST_OFFICE")
-                            .provinceId(1).districtId(5).address("Số 15 Phố Đại Cồ Việt, Hai Bà Trưng, Hà Nội")
-                            .latitude(21.0068).longitude(105.8432).capacityPackages(10000).isActive(true).build(),
-                    Warehouse.builder().code("SPOKE_HN_CG").name("Bưu cục Cầu Giấy").type("SPOKE_POST_OFFICE")
-                            .provinceId(1).districtId(3).address("Số 21 Phố Duy Tân, Cầu Giấy, Hà Nội")
-                            .latitude(21.0313).longitude(105.7831).capacityPackages(10000).isActive(true).build(),
-                    Warehouse.builder().code("SPOKE_SGN_TB").name("Bưu cục Tân Bình").type("SPOKE_POST_OFFICE")
-                            .provinceId(79).districtId(760).address("Số 150 Cộng Hòa, Phường 12, Tân Bình, TP.HCM")
-                            .latitude(10.8015).longitude(106.6521).capacityPackages(15000).isActive(true).build(),
-                    Warehouse.builder().code("HUB_DN_CENTRAL").name("Trung tâm Khai thác Hub Miền Trung Đà Nẵng").type("HUB")
-                            .provinceId(48).districtId(490).address("Khu công nghiệp Hòa Khánh, Liên Chiểu, Đà Nẵng")
-                            .latitude(16.0680).longitude(108.1500).capacityPackages(80000).isActive(true).build());
-            warehouseRepository.saveAll(hubs);
-            log.info("Đã khởi tạo danh sách Hub và Bưu cục mẫu");
-        }
-
-        // Khởi tạo các Tổng kho Trung chuyển Liên miền (Regional Hubs) nếu chưa có
-        if (!warehouseRepository.existsByCode("REGIONAL_HUB_NORTH")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("REGIONAL_HUB_NORTH")
-                    .name("Tổng kho Trung chuyển Liên miền Miền Bắc (Mega Regional Hub)")
-                    .type("REGIONAL_HUB")
-                    .provinceId(1).districtId(1)
-                    .address("Trung tâm Khai thác Logistics Sóc Sơn - Liên miền Bắc, Hà Nội")
-                    .latitude(21.2500).longitude(105.8000)
-                    .capacityPackages(300000).isActive(true).build());
-            log.info("Đã khởi tạo Tổng kho trung chuyển liên miền Miền Bắc (REGIONAL_HUB_NORTH)");
-        }
-        if (!warehouseRepository.existsByCode("REGIONAL_HUB_CENTRAL")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("REGIONAL_HUB_CENTRAL")
-                    .name("Tổng kho Trung chuyển Liên miền Miền Trung (Mega Regional Hub)")
-                    .type("REGIONAL_HUB")
-                    .provinceId(48).districtId(490)
-                    .address("Trung tâm Khai thác Logistics Hòa Khánh - Liên miền Trung, Đà Nẵng")
-                    .latitude(16.0300).longitude(108.1800)
-                    .capacityPackages(200000).isActive(true).build());
-            log.info("Đã khởi tạo Tổng kho trung chuyển liên miền Miền Trung (REGIONAL_HUB_CENTRAL)");
-        }
-        if (!warehouseRepository.existsByCode("REGIONAL_HUB_SOUTH")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("REGIONAL_HUB_SOUTH")
-                    .name("Tổng kho Trung chuyển Liên miền Miền Nam (Mega Regional Hub)")
-                    .type("REGIONAL_HUB")
-                    .provinceId(79).districtId(760)
-                    .address("Trung tâm Khai thác Logistics Liên miền Sóng Thần - Dĩ An / TP.HCM")
-                    .latitude(10.8900).longitude(106.7500)
-                    .capacityPackages(350000).isActive(true).build());
-            log.info("Đã khởi tạo Tổng kho trung chuyển liên miền Miền Nam (REGIONAL_HUB_SOUTH)");
-        }
-
-        // Bổ sung các Hub và Bưu cục phủ khắp dải đất hình chữ S (Bắc - Trung - Nam - Tây Nam Bộ)
-        if (!warehouseRepository.existsByCode("HUB_DN_CENTRAL")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("HUB_DN_CENTRAL")
-                    .name("Trung tâm Khai thác Hub Miền Trung Đà Nẵng")
-                    .type("HUB")
-                    .provinceId(48).districtId(490)
-                    .address("Khu công nghiệp Hòa Cầm, Cẩm Lệ, Đà Nẵng")
-                    .latitude(16.0180).longitude(108.1900)
-                    .capacityPackages(80000).isActive(true).build());
-        }
-        if (!warehouseRepository.existsByCode("SPOKE_DN_HC")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("SPOKE_DN_HC")
-                    .name("Bưu cục Hải Châu - Đà Nẵng")
-                    .type("SPOKE_POST_OFFICE")
-                    .provinceId(48).districtId(492)
-                    .address("Số 04 Bạch Đằng, Thạch Thang, Hải Châu, Đà Nẵng")
-                    .latitude(16.0750).longitude(108.2230)
-                    .capacityPackages(12000).isActive(true).build());
-        }
-        if (!warehouseRepository.existsByCode("SPOKE_SGN_Q1")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("SPOKE_SGN_Q1")
-                    .name("Bưu cục Bến Nghé - Quận 1")
-                    .type("SPOKE_POST_OFFICE")
-                    .provinceId(79).districtId(760)
-                    .address("Số 02 Công xã Paris, Bến Nghé, Quận 1, TP.HCM")
-                    .latitude(10.7798).longitude(106.6999)
-                    .capacityPackages(20000).isActive(true).build());
-        }
-        if (!warehouseRepository.existsByCode("SPOKE_SGN_TB")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("SPOKE_SGN_TB")
-                    .name("Bưu cục Tân Bình")
-                    .type("SPOKE_POST_OFFICE")
-                    .provinceId(79).districtId(766)
-                    .address("Số 150 Cộng Hòa, Phường 12, Tân Bình, TP.HCM")
-                    .latitude(10.8015).longitude(106.6521)
-                    .capacityPackages(15000).isActive(true).build());
-        }
-        if (!warehouseRepository.existsByCode("HUB_CANTHO_MEKONG")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("HUB_CANTHO_MEKONG")
-                    .name("Trung tâm Khai thác Hub Tây Nam Bộ - Cần Thơ")
-                    .type("HUB")
-                    .provinceId(92).districtId(916)
-                    .address("Khu công nghiệp Trà Nóc, Bình Thủy, Cần Thơ")
-                    .latitude(10.0850).longitude(105.7200)
-                    .capacityPackages(60000).isActive(true).build());
-        }
-        if (!warehouseRepository.existsByCode("SPOKE_CT_NK")) {
-            warehouseRepository.save(Warehouse.builder()
-                    .code("SPOKE_CT_NK")
-                    .name("Bưu cục Ninh Kiều - Cần Thơ")
-                    .type("SPOKE_POST_OFFICE")
-                    .provinceId(92).districtId(916)
-                    .address("Số 02 Hòa Bình, Tân An, Ninh Kiều, Cần Thơ")
-                    .latitude(10.0340).longitude(105.7830)
-                    .capacityPackages(10000).isActive(true).build());
-        }
+        initSampleTrucks(spokeCgWh, driverDemo);
+        initPricingData();
+        initWarehousesAndHubs();
 
         // 6. Khởi tạo danh mục 34 Tỉnh/Thành phố & 3321 Xã/Phường Việt Nam (quy chuẩn hành chính mới)
         if (provinceRepository.count() != 34 || wardRepository.count() != 3321) {
@@ -478,22 +275,195 @@ public class DataInitializer implements CommandLineRunner {
         log.info("Khởi tạo dữ liệu mẫu hoàn tất!");
     }
 
+    private void initSampleTrucks(Warehouse spokeCgWh, User driverDemo) {
+        if (truckRepository.count() == 0) {
+            Warehouse hubHn = warehouseRepository.findByCode("HUB_HN_NORTH").orElse(spokeCgWh);
+            Warehouse hubHd = warehouseRepository.findByCode("SPOKE_HN_HOAIDUC").orElse(spokeCgWh);
+
+            List<vn.rikkei.post.entity.Truck> sampleTrucks = List.of(
+                    vn.rikkei.post.entity.Truck.builder()
+                            .truckType("Xe tải 2.5 tấn thùng kín")
+                            .payloadKg(2500.0)
+                            .licensePlate("29C-888.88")
+                            .currentWarehouse(spokeCgWh != null ? spokeCgWh : hubHn)
+                            .status(STATUS_AT_WAREHOUSE)
+                            .currentDriverId(driverDemo.getId())
+                            .currentDriverName(driverDemo.getFullName())
+                            .currentDriverPhone(driverDemo.getPhoneNumber())
+                            .notes("Xe trung chuyển tuyến Cầu Giấy - Hub Bắc Hà Nội")
+                            .build(),
+                    vn.rikkei.post.entity.Truck.builder()
+                            .truckType("Xe tải 5 tấn thùng bạt")
+                            .payloadKg(5000.0)
+                            .licensePlate("29C-999.99")
+                            .currentWarehouse(hubHn != null ? hubHn : spokeCgWh)
+                            .status(STATUS_AT_WAREHOUSE)
+                            .notes("Xe tải đường trục chuyên tuyến Hub liên tỉnh")
+                            .build(),
+                    vn.rikkei.post.entity.Truck.builder()
+                            .truckType("Xe tải 1.25 tấn gọn nhẹ")
+                            .payloadKg(1250.0)
+                            .licensePlate("29D-123.45")
+                            .currentWarehouse(hubHd != null ? hubHd : spokeCgWh)
+                            .status(STATUS_AT_WAREHOUSE)
+                            .notes("Xe trung chuyển bưu cục Hoài Đức - Cầu Giấy")
+                            .build()
+            );
+            truckRepository.saveAll(sampleTrucks);
+            log.info("Đã khởi tạo danh sách 3 xe tải mẫu thành công!");
+        }
+
+        if (!truckRepository.existsByLicensePlate("43C-777.77")) {
+            warehouseRepository.findByCode(WH_CODE_HUB_DN).ifPresent(hubDn ->
+                    truckRepository.save(vn.rikkei.post.entity.Truck.builder()
+                            .truckType("Xe tải 5 tấn đường trục")
+                            .payloadKg(5000.0)
+                            .licensePlate("43C-777.77")
+                            .currentWarehouse(hubDn)
+                            .status(STATUS_AT_WAREHOUSE)
+                            .notes("Xe trung chuyển tuyến Hub Đà Nẵng - Miền Trung")
+                            .build()));
+        }
+        if (!truckRepository.existsByLicensePlate("51D-666.66")) {
+            warehouseRepository.findByCode(WH_CODE_HUB_SGN).ifPresent(hubSgn ->
+                    truckRepository.save(vn.rikkei.post.entity.Truck.builder()
+                            .truckType("Xe tải 8 tấn đường trục Bắc Nam")
+                            .payloadKg(8000.0)
+                            .licensePlate("51D-666.66")
+                            .currentWarehouse(hubSgn)
+                            .status("IN_TRANSIT")
+                            .notes("Xe trung chuyển tuyến Mega Hub Nam Sài Gòn")
+                            .build()));
+        }
+    }
+
+    private void initPricingData() {
+        if (pricingMatrixRepository.count() == 0) {
+            List<PricingMatrix> matrices = List.of(
+                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTRA_PROVINCE").baseWeightGram(500)
+                            .basePrice(BigDecimal.valueOf(16000)).stepWeightGram(500)
+                            .stepPrice(BigDecimal.valueOf(3000)).estimatedDeliveryHours(24).isActive(true).build(),
+                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTRA_REGION").baseWeightGram(500)
+                            .basePrice(BigDecimal.valueOf(26000)).stepWeightGram(500)
+                            .stepPrice(BigDecimal.valueOf(5000)).estimatedDeliveryHours(48).isActive(true).build(),
+                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTER_REGION_NEAR").baseWeightGram(500)
+                            .basePrice(BigDecimal.valueOf(32000)).stepWeightGram(500)
+                            .stepPrice(BigDecimal.valueOf(6000)).estimatedDeliveryHours(72).isActive(true).build(),
+                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTER_REGION_FAR").baseWeightGram(500)
+                            .basePrice(BigDecimal.valueOf(38000)).stepWeightGram(500)
+                            .stepPrice(BigDecimal.valueOf(7000)).estimatedDeliveryHours(96).isActive(true).build(),
+                    PricingMatrix.builder().serviceType("EXPRESS").zoneType("INTRA_PROVINCE").baseWeightGram(500)
+                            .basePrice(BigDecimal.valueOf(24000)).stepWeightGram(500)
+                            .stepPrice(BigDecimal.valueOf(4500)).estimatedDeliveryHours(12).isActive(true).build(),
+                    PricingMatrix.builder().serviceType("EXPRESS").zoneType("INTER_REGION_FAR").baseWeightGram(500)
+                            .basePrice(BigDecimal.valueOf(49000)).stepWeightGram(500)
+                            .stepPrice(BigDecimal.valueOf(9500)).estimatedDeliveryHours(24).isActive(true).build());
+            pricingMatrixRepository.saveAll(matrices);
+            log.info("Đã khởi tạo ma trận giá cước tiêu chuẩn (Standard & Express)");
+        }
+
+        if (pricingPolicyRepository.count() == 0) {
+            vn.rikkei.post.entity.PricingPolicy defaultPolicy = vn.rikkei.post.entity.PricingPolicy.builder()
+                    .doorPickupBaseFee(BigDecimal.valueOf(15000))
+                    .freePickupOrderThreshold(5)
+                    .bulkyWeightThresholdGram(2000)
+                    .bulkyMaxDimensionCm(40)
+                    .bulkySumDimensionsCm(80)
+                    .bulkyExtraPricePerKg(BigDecimal.valueOf(5000))
+                    .oversizeDimensionFee(BigDecimal.valueOf(10000))
+                    .insuranceValueThreshold(BigDecimal.valueOf(1000000))
+                    .insurancePercentRate(BigDecimal.valueOf(0.005))
+                    .build();
+            pricingPolicyRepository.save(defaultPolicy);
+            log.info("Đã khởi tạo chính sách phụ phí vận hành tiêu chuẩn (PricingPolicy)");
+        }
+    }
+
+    private void initWarehousesAndHubs() {
+        if (warehouseRepository.count() == 0) {
+            List<Warehouse> hubs = List.of(
+                    Warehouse.builder().code("HUB_HN_NORTH").name("Trung tâm Khai thác Hub Bắc Hà Nội").type(WH_TYPE_HUB)
+                            .provinceId(1).districtId(1).address("Khu công nghiệp Quang Minh, Mê Linh, Hà Nội")
+                            .latitude(21.1833).longitude(105.7500).capacityPackages(100000).isActive(true).build(),
+                    Warehouse.builder().code(WH_CODE_HUB_SGN).name("Trung tâm Khai thác Hub Nam Sài Gòn").type(WH_TYPE_HUB)
+                            .provinceId(79).districtId(760).address("Khu công nghiệp Tân Bình, Tân Phú, TP.HCM")
+                            .latitude(10.8010).longitude(106.6320).capacityPackages(100000).isActive(true).build(),
+                    Warehouse.builder().code("SPOKE_HN_HBT").name("Bưu cục Hai Bà Trưng").type(WH_TYPE_SPOKE)
+                            .provinceId(1).districtId(5).address("Số 15 Phố Đại Cồ Việt, Hai Bà Trưng, Hà Nội")
+                            .latitude(21.0068).longitude(105.8432).capacityPackages(10000).isActive(true).build(),
+                    Warehouse.builder().code(WH_CODE_SPOKE_CG).name(PO_CAU_GIAY_NAME).type(WH_TYPE_SPOKE)
+                            .provinceId(1).districtId(3).address("Số 21 Phố Duy Tân, Cầu Giấy, Hà Nội")
+                            .latitude(21.0313).longitude(105.7831).capacityPackages(10000).isActive(true).build(),
+                    Warehouse.builder().code(WH_CODE_SPOKE_SGN_TB).name("Bưu cục Tân Bình").type(WH_TYPE_SPOKE)
+                            .provinceId(79).districtId(760).address("Số 150 Cộng Hòa, Phường 12, Tân Bình, TP.HCM")
+                            .latitude(10.8015).longitude(106.6521).capacityPackages(15000).isActive(true).build(),
+                    Warehouse.builder().code(WH_CODE_HUB_DN).name("Trung tâm Khai thác Hub Miền Trung Đà Nẵng").type(WH_TYPE_HUB)
+                            .provinceId(48).districtId(490).address("Khu công nghiệp Hòa Khánh, Liên Chiểu, Đà Nẵng")
+                            .latitude(16.0680).longitude(108.1500).capacityPackages(80000).isActive(true).build());
+            warehouseRepository.saveAll(hubs);
+            log.info("Đã khởi tạo danh sách Hub và Bưu cục mẫu");
+        }
+
+        seedWarehouseIfMissing(Warehouse.builder().code("REGIONAL_HUB_NORTH")
+                .name("Tổng kho Trung chuyển Liên miền Miền Bắc (Mega Regional Hub)").type(WH_TYPE_REGIONAL_HUB)
+                .provinceId(1).districtId(1).address("Trung tâm Khai thác Logistics Sóc Sơn - Liên miền Bắc, Hà Nội")
+                .latitude(21.2500).longitude(105.8000).capacityPackages(300000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code("REGIONAL_HUB_CENTRAL")
+                .name("Tổng kho Trung chuyển Liên miền Miền Trung (Mega Regional Hub)").type(WH_TYPE_REGIONAL_HUB)
+                .provinceId(48).districtId(490).address("Trung tâm Khai thác Logistics Hòa Khánh - Liên miền Trung, Đà Nẵng")
+                .latitude(16.0300).longitude(108.1800).capacityPackages(200000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code("REGIONAL_HUB_SOUTH")
+                .name("Tổng kho Trung chuyển Liên miền Miền Nam (Mega Regional Hub)").type(WH_TYPE_REGIONAL_HUB)
+                .provinceId(79).districtId(760).address("Trung tâm Khai thác Logistics Liên miền Sóng Thần - Dĩ An / TP.HCM")
+                .latitude(10.8900).longitude(106.7500).capacityPackages(350000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code(WH_CODE_HUB_DN)
+                .name("Trung tâm Khai thác Hub Miền Trung Đà Nẵng").type(WH_TYPE_HUB)
+                .provinceId(48).districtId(490).address("Khu công nghiệp Hòa Cầm, Cẩm Lệ, Đà Nẵng")
+                .latitude(16.0180).longitude(108.1900).capacityPackages(80000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code("SPOKE_DN_HC")
+                .name("Bưu cục Hải Châu - Đà Nẵng").type(WH_TYPE_SPOKE)
+                .provinceId(48).districtId(492).address("Số 04 Bạch Đằng, Thạch Thang, Hải Châu, Đà Nẵng")
+                .latitude(16.0750).longitude(108.2230).capacityPackages(12000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code("SPOKE_SGN_Q1")
+                .name("Bưu cục Bến Nghé - Quận 1").type(WH_TYPE_SPOKE)
+                .provinceId(79).districtId(760).address("Số 02 Công xã Paris, Bến Nghé, Quận 1, TP.HCM")
+                .latitude(10.7798).longitude(106.6999).capacityPackages(20000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code(WH_CODE_SPOKE_SGN_TB)
+                .name("Bưu cục Tân Bình").type(WH_TYPE_SPOKE)
+                .provinceId(79).districtId(766).address("Số 150 Cộng Hòa, Phường 12, Tân Bình, TP.HCM")
+                .latitude(10.8015).longitude(106.6521).capacityPackages(15000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code("HUB_CANTHO_MEKONG")
+                .name("Trung tâm Khai thác Hub Tây Nam Bộ - Cần Thơ").type(WH_TYPE_HUB)
+                .provinceId(92).districtId(916).address("Khu công nghiệp Trà Nóc, Bình Thủy, Cần Thơ")
+                .latitude(10.0850).longitude(105.7200).capacityPackages(60000).isActive(true).build());
+        seedWarehouseIfMissing(Warehouse.builder().code("SPOKE_CT_NK")
+                .name("Bưu cục Ninh Kiều - Cần Thơ").type(WH_TYPE_SPOKE)
+                .provinceId(92).districtId(916).address("Số 02 Hòa Bình, Tân An, Ninh Kiều, Cần Thơ")
+                .latitude(10.0340).longitude(105.7830).capacityPackages(10000).isActive(true).build());
+    }
+
+    private void seedWarehouseIfMissing(Warehouse template) {
+        if (!warehouseRepository.existsByCode(template.getCode())) {
+            warehouseRepository.save(template);
+        }
+    }
+
     private void initDeliveryRoutes() {
-        Warehouse spokeCgWh = warehouseRepository.findByCode("SPOKE_HN_CG").orElse(null);
+        Warehouse spokeCgWh = warehouseRepository.findByCode(WH_CODE_SPOKE_CG).orElse(null);
         Warehouse spokeHbtWh = warehouseRepository.findByCode("SPOKE_HN_HBT").orElse(null);
-        Warehouse hubSgnWh = warehouseRepository.findByCode("HUB_SGN_SOUTH").orElse(null);
-        User shipperDuyTan = userRepository.findByUsername("shipper_duytan").orElse(null);
+        Warehouse hubSgnWh = warehouseRepository.findByCode(WH_CODE_HUB_SGN).orElse(null);
+        User shipperDuyTan = userRepository.findByUsername(USERNAME_SHIPPER_DUYTAN).orElse(null);
 
         List<DeliveryRoute> routes = List.of(
                 DeliveryRoute.builder()
                         .routeCode("ROUTE_HN_CG_DUYTAN")
                         .routeName("Tuyến Cầu Giấy - Duy Tân - Cầu Giấy")
                         .provinceId(1)
-                        .provinceName("Thành phố Hà Nội")
+                        .provinceName(PROVINCE_HANOI)
                         .districtName("Cầu Giấy")
                         .wardName("Phường Cầu Giấy")
                         .postOfficeId(spokeCgWh != null ? spokeCgWh.getId() : 4L)
-                        .postOfficeName(spokeCgWh != null ? spokeCgWh.getName() : "Bưu cục Cầu Giấy")
+                        .postOfficeName(spokeCgWh != null ? spokeCgWh.getName() : PO_CAU_GIAY_NAME)
                         .assignedShipperId(shipperDuyTan != null ? shipperDuyTan.getId() : null)
                         .assignedShipperName(shipperDuyTan != null ? shipperDuyTan.getFullName() : "Bưu tá Nguyễn Văn Ship")
                         .assignedShipperPhone(shipperDuyTan != null ? shipperDuyTan.getPhoneNumber() : "0987111222")
@@ -505,7 +475,7 @@ public class DataInitializer implements CommandLineRunner {
                         .routeCode("ROUTE_HN_HBT_DACOVIET")
                         .routeName("Tuyến Hai Bà Trưng - Đại Cồ Việt - Bạch Mai")
                         .provinceId(1)
-                        .provinceName("Thành phố Hà Nội")
+                        .provinceName(PROVINCE_HANOI)
                         .districtName("Hai Bà Trưng")
                         .wardName("Phường Hai Bà Trưng")
                         .postOfficeId(spokeHbtWh != null ? spokeHbtWh.getId() : 3L)
@@ -558,6 +528,13 @@ public class DataInitializer implements CommandLineRunner {
         }
     }
 
+    private String resolveEncodedSeedPassword() {
+        String raw = (configuredDemoPassword != null && !configuredDemoPassword.isBlank())
+                ? configuredDemoPassword
+                : java.util.UUID.randomUUID().toString();
+        return passwordEncoder.encode(raw);
+    }
+
     private Role initRole(String roleName, String desc) {
         return roleRepository.findByRoleName(roleName)
                 .orElseGet(() -> roleRepository.save(Role.builder()
@@ -572,7 +549,7 @@ public class DataInitializer implements CommandLineRunner {
         if (inventoryUser == null) {
             inventoryUser = User.builder()
                     .username("inventory_hn")
-                    .password(passwordEncoder.encode("Password@123"))
+                    .password(resolveEncodedSeedPassword())
                     .fullName("Trần Văn Quản Kho Vật Tư")
                     .phoneNumber("0988776655")
                     .email("inventory_hn@rikkeipost.vn")
@@ -580,7 +557,7 @@ public class DataInitializer implements CommandLineRunner {
                     .roles(new HashSet<>(Set.of(roleInventoryManager)))
                     .build();
             inventoryUser = userRepository.save(inventoryUser);
-            log.info("Đã tạo tài khoản demo: inventory_hn / Password@123 (ROLE_INVENTORY_MANAGER)");
+            log.info("Đã tạo tài khoản demo: inventory_hn (ROLE_INVENTORY_MANAGER)");
         }
 
         // Khởi tạo kho vật tư
@@ -622,10 +599,10 @@ public class DataInitializer implements CommandLineRunner {
         if (supplyItemRepository.count() == 0) {
             List<vn.rikkei.post.entity.SupplyItem> sampleItems = List.of(
                     vn.rikkei.post.entity.SupplyItem.builder()
-                            .itemCode("VT_PRINT_420")
+                            .itemCode(ITEM_CODE_PRINTER)
                             .itemName("Máy in đơn nhiệt Xprinter XP-420B")
-                            .category("THIET_BI_MAY_MOC")
-                            .unit("Chiếc")
+                            .category(CAT_EQUIPMENT)
+                            .unit(UNIT_PIECE)
                             .specifications("Khổ in 108mm, cổng kết nối USB + LAN, tốc độ 152mm/giây")
                             .standardPrice(BigDecimal.valueOf(1850000))
                             .minStockAlert(5)
@@ -634,8 +611,8 @@ public class DataInitializer implements CommandLineRunner {
                     vn.rikkei.post.entity.SupplyItem.builder()
                             .itemCode("VT_SCAN_2D")
                             .itemName("Máy quét mã vạch 2D không dây Datalogic")
-                            .category("THIET_BI_MAY_MOC")
-                            .unit("Chiếc")
+                            .category(CAT_EQUIPMENT)
+                            .unit(UNIT_PIECE)
                             .specifications("Quét mã QR và barcode 1D/2D, kết nối Bluetooth/Wireless 2.4Ghz")
                             .standardPrice(BigDecimal.valueOf(2450000))
                             .minStockAlert(5)
@@ -644,8 +621,8 @@ public class DataInitializer implements CommandLineRunner {
                     vn.rikkei.post.entity.SupplyItem.builder()
                             .itemCode("VT_CAN_100")
                             .itemName("Cân điện tử công nghiệp 100kg tải trọng cao")
-                            .category("THIET_BI_MAY_MOC")
-                            .unit("Chiếc")
+                            .category(CAT_EQUIPMENT)
+                            .unit(UNIT_PIECE)
                             .specifications("Độ chính xác 10g, mặt sàn inox 40x50cm, màn hình LED hiển thị rõ nét")
                             .standardPrice(BigDecimal.valueOf(1200000))
                             .minStockAlert(3)
@@ -675,7 +652,7 @@ public class DataInitializer implements CommandLineRunner {
                             .itemCode("VT_AOKHOAC")
                             .itemName("Áo khoác gió đồng phục bưu tá Rikkei (Size L)")
                             .category("DONG_PHUC")
-                            .unit("Chiếc")
+                            .unit(UNIT_PIECE)
                             .specifications("Chất liệu vải dù 2 lớp chống gió nước, viền phản quang ban đêm")
                             .standardPrice(BigDecimal.valueOf(280000))
                             .minStockAlert(20)
@@ -685,7 +662,7 @@ public class DataInitializer implements CommandLineRunner {
                             .itemCode("VT_XE_DAY")
                             .itemName("Xe đẩy hàng 4 bánh sàn thép gấp gọn 300kg")
                             .category("DUNG_CU_KHO")
-                            .unit("Chiếc")
+                            .unit(UNIT_PIECE)
                             .specifications("Tải trọng 300kg, bánh xe bọc cao su giảm tiếng ồn, tay gập")
                             .standardPrice(BigDecimal.valueOf(950000))
                             .minStockAlert(4)
@@ -697,7 +674,7 @@ public class DataInitializer implements CommandLineRunner {
             // Nạp tồn kho cho Kho Tổng KVT_HN_01
             for (vn.rikkei.post.entity.SupplyItem it : savedItems) {
                 int initialQty = switch (it.getItemCode()) {
-                    case "VT_PRINT_420" -> 25;
+                    case ITEM_CODE_PRINTER -> 25;
                     case "VT_SCAN_2D" -> 35;
                     case "VT_CAN_100" -> 12;
                     case "VT_BAO_50" -> 600;
@@ -705,7 +682,7 @@ public class DataInitializer implements CommandLineRunner {
                     case "VT_AOKHOAC" -> 80;
                     default -> 15;
                 };
-                int damagedQty = "VT_PRINT_420".equals(it.getItemCode()) ? 2 : 0;
+                int damagedQty = ITEM_CODE_PRINTER.equals(it.getItemCode()) ? 2 : 0;
 
                 supplyInventoryRepository.save(vn.rikkei.post.entity.SupplyInventory.builder()
                         .warehouse(wh1)
@@ -722,7 +699,7 @@ public class DataInitializer implements CommandLineRunner {
             recallTicketRepository.save(vn.rikkei.post.entity.EquipmentRecallTicket.builder()
                     .ticketCode("TH_241126_1001")
                     .postOfficeId(4L)
-                    .postOfficeName("Bưu cục Cầu Giấy")
+                    .postOfficeName(PO_CAU_GIAY_NAME)
                     .equipmentName("Máy in đơn nhiệt Xprinter XP-420B (Cháy adapter nguồn)")
                     .quantity(1)
                     .serialNumber("XP420B-CG-9988")
@@ -748,7 +725,7 @@ public class DataInitializer implements CommandLineRunner {
                     .summary("Rikkei Post chính thức hoàn tất phủ sóng mạng lưới bưu cục và trung tâm chia chọn tự động tại 63 tỉnh thành toàn quốc, ứng dụng AI dự báo lộ trình thông minh.")
                     .content("<h3>1. Khẳng định vị thế chuyển phát công nghệ cao</h3><p>Rikkei Post tự hào là đơn vị tiên phong ứng dụng công nghệ trí tuệ nhân tạo (AI) và hệ thống phân loại bưu gửi tự động hóa tại các Hub trung chuyển lớn miền Bắc, miền Trung và miền Nam.</p><h3>2. Mạng lưới 500+ bưu cục thông minh</h3><p>Với hơn 500 bưu cục trải dài từ thành thị đến nông thôn, đội ngũ 3.000 bưu tá chuyên nghiệp và hệ thống xe tải chuyên dụng kết nối liên tục 24/7, Rikkei Post cam kết thời gian giao nhận tối ưu, đáp ứng mọi nhu cầu gửi hàng hỏa tốc và thương mại điện tử.</p>")
                     .category("NEWS")
-                    .status("PUBLISHED")
+                    .status(STATUS_PUBLISHED)
                     .isFeatured(true)
                     .authorName("Ban Truyền Thông Rikkei Post")
                     .viewCount(1250L)
@@ -762,7 +739,7 @@ public class DataInitializer implements CommandLineRunner {
                     .summary("Quy định rõ ràng, minh bạch về quyền lợi của khách hàng và chủ shop khi gửi hàng tại Rikkei Post. Bồi thường lên đến 100% giá trị bưu gửi có khai giá.")
                     .content("<h3>Chính Sách Bồi Thường & Bảo Hiểm Toàn Diện</h3><p>Nhằm đảm bảo tối đa quyền lợi cho quý đối tác kinh doanh và khách hàng, Rikkei Post ban hành quy chế bồi thường chi tiết:</p><ul><li><b>Bưu gửi mất mát/hư hỏng hoàn toàn có sử dụng dịch vụ khai giá:</b> Bồi thường 100% giá trị khai báo của bưu gửi.</li><li><b>Bưu gửi không sử dụng khai giá:</b> Bồi thường tối đa 04 lần cước chuyển phát bưu gửi tương ứng.</li><li><b>Thời gian xử lý khiếu nại:</b> Cam kết phản hồi và giải quyết bồi thường trong vòng 03 ngày làm việc kể từ khi xác minh nguyên nhân.</li></ul>")
                     .category("POLICY")
-                    .status("PUBLISHED")
+                    .status(STATUS_PUBLISHED)
                     .isFeatured(true)
                     .authorName("Phòng Pháp Chế & Dịch Vụ Khách Hàng")
                     .viewCount(2840L)
@@ -776,7 +753,7 @@ public class DataInitializer implements CommandLineRunner {
                     .summary("Danh mục chi tiết các mặt hàng cấm lưu thông, hàng dễ cháy nổ, pin lithium và hóa chất độc hại theo quy định của Bộ Thông tin & Truyền thông và Cục Hàng không Việt Nam.")
                     .content("<h3>Quy Định Về An Toàn Bưu Chính & Hàng Hóa Cấm Gửi</h3><p>Rikkei Post tuân thủ nghiêm ngặt Luật Bưu chính Việt Nam và các tiêu chuẩn an toàn hàng không IATA:</p><ol><li>Chất ma túy, chất kích thích thần kinh, vũ khí quân dụng, trang thiết bị quân sự.</li><li>Vật hoặc chất dễ nổ, dễ cháy và các chất gây nguy hiểm hoặc làm mất vệ sinh, gây ô nhiễm môi trường.</li><li>Các loại tài liệu, ấn phẩm phản động, đồi trụy nhằm phá hoại an ninh trật tự.</li><li>Sinh vật sống, tiền Việt Nam, tiền nước ngoài và các giấy tờ có giá trị như tiền.</li></ol>")
                     .category("POLICY")
-                    .status("PUBLISHED")
+                    .status(STATUS_PUBLISHED)
                     .isFeatured(false)
                     .authorName("Ban An Ninh Mạng Lưới Rikkei Post")
                     .viewCount(1520L)
@@ -790,7 +767,7 @@ public class DataInitializer implements CommandLineRunner {
                     .summary("Chương trình tri ân quý khách hàng và các chủ shop online đồng hành cùng Rikkei Post trong năm 2026 với gói cước siêu tiết kiệm và cam kết giao đúng hẹn.")
                     .content("<h3>Đón Xuân Bính Ngọ 2026 - Gửi Trọn Niềm Tin Cùng Rikkei Post</h3><p>Từ ngày 01/12 đến hết 28 Tết, tất cả các đơn hàng tạo qua cổng thông tin Rikkei Post hoặc kết nối API sàn TMĐT đều được áp dụng mức chiết khấu 20% cho dịch vụ Chuyển phát Hỏa tốc liên tỉnh.</p>")
                     .category("PROMOTION")
-                    .status("PUBLISHED")
+                    .status(STATUS_PUBLISHED)
                     .isFeatured(true)
                     .authorName("Phòng Phát Triển Kinh Doanh")
                     .viewCount(3410L)
@@ -804,7 +781,7 @@ public class DataInitializer implements CommandLineRunner {
                     .summary("Bí quyết đóng gói đồ gốm sứ, đồ điện tử công nghệ và mỹ phẩm an toàn khi gửi bưu chính cùng cách tương tác với Trợ lý ảo AI CSKH 24/7.")
                     .content("<h3>1. Nguyên tắc đóng gói 3 lớp bảo vệ</h3><p>Đối với các mặt hàng chai lọ thủy tinh, nước hoa hoặc đồ điện tử: Cần sử dụng tối thiểu 2-3 lớp xốp bóng khí (bubble wrap), cố định các góc cạnh bằng mút xốp định hình và chèn chặt khoảng trống trong thùng carton bằng giấy hạt nở.</p><h3>2. Tra cứu tức thời qua Trợ lý AI</h3><p>Khách hàng chỉ cần nhập mã vận đơn hoặc hỏi trực tiếp Trợ lý AI ngay tại góc dưới màn hình, hệ thống sẽ phân tích dữ liệu GPS thực tế của xe tải và bưu tá để cung cấp thời gian giao hàng dự kiến (ETA) chính xác từng phút.</p>")
                     .category("GUIDE")
-                    .status("PUBLISHED")
+                    .status(STATUS_PUBLISHED)
                     .isFeatured(false)
                     .authorName("Ban Đào Tạo & Tiêu Chuẩn Vận Hành")
                     .viewCount(980L)

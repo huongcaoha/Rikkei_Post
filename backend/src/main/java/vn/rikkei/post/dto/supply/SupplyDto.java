@@ -10,6 +10,9 @@ import java.util.List;
 
 public class SupplyDto {
 
+    private SupplyDto() {
+    }
+
     @Getter
     @Setter
     @NoArgsConstructor

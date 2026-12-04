@@ -5,6 +5,7 @@ import org.springframework.data.domain.Pageable;
 import vn.rikkei.post.dto.billing.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 public interface BillingService {
 
@@ -29,4 +30,29 @@ public interface BillingService {
     String exportReconciliationCsv(Long sheetId);
 
     WalletTransactionResponse creditWallet(Long userId, BigDecimal amount, String transactionType, String referenceCode, String description);
+
+    Page<AccountantWithdrawalItemResponse> getAccountantWithdrawals(
+            LocalDate day,
+            Integer month,
+            Integer year,
+            LocalDate startDate,
+            LocalDate endDate,
+            String status,
+            String search,
+            Pageable pageable
+    );
+
+    WithdrawalStatsResponse getAccountantWithdrawalStats(LocalDate day, Integer month, Integer year);
+
+    String exportAccountantWithdrawalsCsv(
+            LocalDate day,
+            Integer month,
+            Integer year,
+            LocalDate startDate,
+            LocalDate endDate,
+            String status,
+            String search
+    );
+
+    AccountantWithdrawalItemResponse updateWithdrawalStatus(Long transactionId, String status, String auditNote, String reviewerName);
 }

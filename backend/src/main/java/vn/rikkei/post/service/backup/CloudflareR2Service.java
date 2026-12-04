@@ -3,6 +3,7 @@ package vn.rikkei.post.service.backup;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import vn.rikkei.post.exception.ServiceOperationException;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -12,6 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -20,6 +22,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -42,6 +45,7 @@ public class CloudflareR2Service {
             DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
     private static final String EMPTY_SHA256 =
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    private static final String HTTPS_SCHEME = "https://";
 
     @Value("${cloudflare.r2.account-id:}")
     private String accountId;
@@ -88,30 +92,36 @@ public class CloudflareR2Service {
             String msg = ok
                     ? "Kết nối thành công tới bucket '" + bucketName + "'"
                     : "Cloudflare R2 trả về HTTP " + resp.statusCode();
-            return new R2ConnectionStatus(true, ok, bucketName, "https://" + host, msg);
+            return new R2ConnectionStatus(true, ok, bucketName, HTTPS_SCHEME + host, msg);
         } catch (Exception e) {
-            return new R2ConnectionStatus(true, false, bucketName, "https://" + host, e.getMessage());
+            return new R2ConnectionStatus(true, false, bucketName, HTTPS_SCHEME + host, e.getMessage());
         }
     }
 
-    public R2UploadResult uploadFile(String objectKey, File file, String contentType) throws Exception {
+    public R2UploadResult uploadFile(String objectKey, File file, String contentType) {
         ensureConfigured();
         if (file == null || !file.exists()) {
             throw new IllegalArgumentException("Không tìm thấy tệp cục bộ để đẩy lên Cloudflare R2.");
         }
         String sha256Hex = computeSha256Hex(file);
         String ct = (contentType != null && !contentType.isBlank()) ? contentType : "application/gzip";
+        HttpRequest.BodyPublisher bodyPublisher;
+        try {
+            bodyPublisher = HttpRequest.BodyPublishers.ofFile(file.toPath());
+        } catch (IOException e) {
+            throw new ServiceOperationException("Không thể đọc file để tải lên Cloudflare R2", e);
+        }
         HttpResponse<byte[]> resp = sendSignedRequest(
                 "PUT",
                 objectKey,
                 "",
-                HttpRequest.BodyPublishers.ofFile(file.toPath()),
+                bodyPublisher,
                 sha256Hex,
                 ct
         );
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             String errBody = new String(resp.body(), StandardCharsets.UTF_8);
-            throw new RuntimeException("Upload lên Cloudflare R2 thất bại (HTTP " + resp.statusCode() + "): " + errBody);
+            throw new ServiceOperationException("Upload lên Cloudflare R2 thất bại (HTTP " + resp.statusCode() + "): " + errBody);
         }
 
         String url = buildObjectUrl(objectKey);
@@ -137,7 +147,12 @@ public class CloudflareR2Service {
             }
 
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
             Document doc = factory.newDocumentBuilder().parse(new ByteArrayInputStream(resp.body()));
             NodeList contents = doc.getElementsByTagName("Contents");
 
@@ -159,22 +174,22 @@ public class CloudflareR2Service {
         }
     }
 
-    public byte[] downloadObject(String objectKey) throws Exception {
+    public byte[] downloadObject(String objectKey) {
         ensureConfigured();
         HttpResponse<byte[]> resp = sendSignedRequest("GET", objectKey, "",
                 HttpRequest.BodyPublishers.noBody(), EMPTY_SHA256, null);
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-            throw new RuntimeException("Tải tệp từ Cloudflare R2 thất bại (HTTP " + resp.statusCode() + ")");
+            throw new ServiceOperationException("Tải tệp từ Cloudflare R2 thất bại (HTTP " + resp.statusCode() + ")");
         }
         return resp.body();
     }
 
-    public void deleteObject(String objectKey) throws Exception {
+    public void deleteObject(String objectKey) {
         ensureConfigured();
         HttpResponse<byte[]> resp = sendSignedRequest("DELETE", objectKey, "",
                 HttpRequest.BodyPublishers.noBody(), EMPTY_SHA256, null);
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-            throw new RuntimeException("Xóa tệp trên Cloudflare R2 thất bại (HTTP " + resp.statusCode() + ")");
+            throw new ServiceOperationException("Xóa tệp trên Cloudflare R2 thất bại (HTTP " + resp.statusCode() + ")");
         }
         log.info("🗑️ Đã xóa bản backup trên Cloudflare R2: {}", objectKey);
     }
@@ -186,7 +201,7 @@ public class CloudflareR2Service {
             HttpRequest.BodyPublisher bodyPublisher,
             String payloadSha256,
             String contentType
-    ) throws Exception {
+    ) {
         String host = resolveHost();
         String encodedPath = encodeObjectPath(objectKey);
         String canonicalUri = "/" + bucketName.trim() + (encodedPath.isEmpty() ? "" : "/" + encodedPath);
@@ -226,7 +241,7 @@ public class CloudflareR2Service {
                 + ", SignedHeaders=" + signedHeaders
                 + ", Signature=" + signature;
 
-        String fullUrl = "https://" + host + canonicalUri
+        String fullUrl = HTTPS_SCHEME + host + canonicalUri
                 + (canonicalQueryString != null && !canonicalQueryString.isBlank() ? "?" + canonicalQueryString : "");
 
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
@@ -246,7 +261,14 @@ public class CloudflareR2Service {
             default -> reqBuilder.GET().build();
         };
 
-        return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        try {
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ServiceOperationException("Yêu cầu Cloudflare R2 bị gián đoạn", e);
+        } catch (IOException e) {
+            throw new ServiceOperationException("Lỗi kết nối tới Cloudflare R2", e);
+        }
     }
 
     private void ensureConfigured() {
@@ -262,7 +284,7 @@ public class CloudflareR2Service {
     private String buildObjectUrl(String objectKey) {
         String prefix = (publicUrlPrefix != null && !publicUrlPrefix.isBlank())
                 ? publicUrlPrefix.replaceAll("/+$", "")
-                : "https://" + resolveHost();
+                : HTTPS_SCHEME + resolveHost();
         if (prefix.endsWith("/" + bucketName.trim())) {
             return prefix + "/" + objectKey;
         }
@@ -284,7 +306,7 @@ public class CloudflareR2Service {
         return URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20").replace("*", "%2A").replace("%7E", "~");
     }
 
-    private byte[] getSignatureKey(String secret, String dateStamp, String region, String service) throws Exception {
+    private byte[] getSignatureKey(String secret, String dateStamp, String region, String service) {
         byte[] kSecret = ("AWS4" + secret).getBytes(StandardCharsets.UTF_8);
         byte[] kDate = hmacSha256(kSecret, dateStamp);
         byte[] kRegion = hmacSha256(kDate, region);
@@ -292,26 +314,36 @@ public class CloudflareR2Service {
         return hmacSha256(kService, "aws4_request");
     }
 
-    private byte[] hmacSha256(byte[] key, String data) throws Exception {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(key, "HmacSHA256"));
-        return mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+    private byte[] hmacSha256(byte[] key, String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            return mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new ServiceOperationException("Lỗi ký HMAC-SHA256 cho Cloudflare R2", e);
+        }
     }
 
-    private String computeSha256Hex(File file) throws Exception {
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
+    private String computeSha256Hex(File file) {
         try (InputStream is = Files.newInputStream(file.toPath())) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] buf = new byte[8192];
             int n;
             while ((n = is.read(buf)) != -1) {
                 md.update(buf, 0, n);
             }
+            return toHex(md.digest());
+        } catch (IOException | GeneralSecurityException e) {
+            throw new ServiceOperationException("Không thể tính SHA-256 cho file sao lưu", e);
         }
-        return toHex(md.digest());
     }
 
-    private String sha256Hex(byte[] data) throws Exception {
-        return toHex(MessageDigest.getInstance("SHA-256").digest(data));
+    private String sha256Hex(byte[] data) {
+        try {
+            return toHex(MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (GeneralSecurityException e) {
+            throw new ServiceOperationException("Không thể tính SHA-256 cho yêu cầu R2", e);
+        }
     }
 
     private String toHex(byte[] bytes) {

@@ -21,12 +21,14 @@ import vn.rikkei.post.dto.rag.RagDto;
 import vn.rikkei.post.entity.KnowledgeChunk;
 import vn.rikkei.post.entity.KnowledgeDocument;
 import vn.rikkei.post.exception.ResourceNotFoundException;
+import vn.rikkei.post.exception.ServiceOperationException;
 import vn.rikkei.post.repository.KnowledgeChunkRepository;
 import vn.rikkei.post.repository.KnowledgeDocumentRepository;
 import vn.rikkei.post.service.KnowledgeBaseService;
 import vn.rikkei.post.service.LlmClientService;
 import vn.rikkei.post.service.RedisService;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -63,85 +65,124 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Override
     @Transactional
-    public RagDto.DocumentResponse uploadAndIndexDocument(MultipartFile file, String title, String documentType, String uploaderName) throws Exception {
+    public RagDto.DocumentResponse uploadAndIndexDocument(MultipartFile file, String title, String documentType, String uploaderName) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Vui lòng tải lên tài liệu hợp lệ!");
         }
 
-        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "document.txt";
+        String rawFilename = file.getOriginalFilename();
+        String originalFilename = (rawFilename != null && !rawFilename.isBlank()) ? rawFilename : "document.txt";
         String lowerFilename = originalFilename.toLowerCase();
 
         log.info("📄 Đang xử lý file RAG đa định dạng: '{}' ({} bytes)", originalFilename, file.getSize());
 
-        // 1. Trích xuất text bằng Apache Tika (Spring AI Tika Document Reader core)
-        // Hỗ trợ tự động nhận diện DOCX, XLSX, SHEET, TEXT, MD, PDF, PPTX, HTML, CSV...
-        String extractedText = null;
-        try {
-            Tika tika = new Tika();
-            tika.setMaxStringLength(20 * 1024 * 1024); // 20MB buffer
-            Metadata metadata = new Metadata();
-            metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, originalFilename);
-            try (InputStream is = file.getInputStream()) {
-                extractedText = tika.parseToString(is, metadata);
-            }
-        } catch (Exception | LinkageError ex) {
-            log.warn("⚠️ Tika parse gặp cảnh báo với file '{}': {}", originalFilename, ex.getMessage());
-        }
-
-        // Dự phòng (Fallback) chuyên sâu cho PDF (PDFBox 2.0.x tương thích đồng bộ với Tika 2.9.2)
-        if ((extractedText == null || extractedText.isBlank()) && lowerFilename.endsWith(".pdf")) {
-            try (PDDocument document = PDDocument.load(file.getBytes())) {
-                PDFTextStripper stripper = new PDFTextStripper();
-                extractedText = stripper.getText(document);
-            } catch (Exception e) {
-                log.error("Lỗi khi fallback PDFBox: ", e);
-            }
-        }
-
-        // Dự phòng cho Plain Text / Markdown / CSV
-        if ((extractedText == null || extractedText.isBlank()) &&
-                (lowerFilename.endsWith(".txt") || lowerFilename.endsWith(".md") || lowerFilename.endsWith(".csv") || lowerFilename.endsWith(".json"))) {
-            extractedText = new String(file.getBytes(), StandardCharsets.UTF_8);
-        }
-
-        if (extractedText == null || extractedText.isBlank()) {
-            throw new IllegalArgumentException("Không thể trích xuất nội dung văn bản từ tệp tin này!");
-        }
-
-        // Xác định loại tài liệu
-        String derivedType = documentType;
-        if (derivedType == null || derivedType.isBlank()) {
-            if (lowerFilename.endsWith(".pdf")) derivedType = "PDF";
-            else if (lowerFilename.endsWith(".docx") || lowerFilename.endsWith(".doc")) derivedType = "WORD";
-            else if (lowerFilename.endsWith(".xlsx") || lowerFilename.endsWith(".xls") || lowerFilename.endsWith(".csv")) derivedType = "SHEET";
-            else if (lowerFilename.endsWith(".md")) derivedType = "MARKDOWN";
-            else derivedType = "TEXT";
-        }
+        // 1. Trích xuất text bằng Apache Tika + PDFBox + Plain text fallback
+        String extractedText = extractDocumentText(file, originalFilename, lowerFilename);
+        String derivedType = resolveDocumentType(documentType, lowerFilename);
 
         // 2. Lưu thông tin Document
         String cleanTitle = (title != null && !title.isBlank())
                 ? title.trim()
                 : originalFilename.replaceAll("\\.[^.]+$", "");
 
-        KnowledgeDocument doc = KnowledgeDocument.builder()
+        KnowledgeDocument savedDoc = documentRepository.save(KnowledgeDocument.builder()
                 .fileName(originalFilename)
                 .title(cleanTitle)
                 .documentType(derivedType.toUpperCase())
                 .fileSize(file.getSize())
                 .status("PROCESSING")
                 .uploadedBy(uploaderName != null ? uploaderName : "Admin")
-                .build();
-        KnowledgeDocument savedDoc = documentRepository.save(doc);
+                .build());
 
         // 3. Phân đoạn văn bản (Chunking) ~ 600 ký tự với 100 ký tự overlap
+        List<KnowledgeChunk> chunksToSave = buildAndEmbedChunks(savedDoc, extractedText);
+        chunkRepository.saveAll(chunksToSave);
+
+        savedDoc.setChunkCount(chunksToSave.size());
+        savedDoc.setStatus("INDEXED");
+        documentRepository.save(savedDoc);
+
+        redisService.evictRagCache();
+        log.info("✅ Đã lập chỉ mục Vector RAG thành công cho tài liệu '{}' ({} đoạn)", savedDoc.getTitle(), chunksToSave.size());
+        return mapDocToResponse(savedDoc);
+    }
+
+    private String extractDocumentText(MultipartFile file, String originalFilename, String lowerFilename) {
+        String extractedText = parseWithTika(file, originalFilename);
+        if ((extractedText == null || extractedText.isBlank()) && lowerFilename.endsWith(".pdf")) {
+            extractedText = parseWithPdfBox(file);
+        }
+        if ((extractedText == null || extractedText.isBlank()) && isPlainTextExtension(lowerFilename)) {
+            extractedText = readUtf8Bytes(file);
+        }
+        if (extractedText == null || extractedText.isBlank()) {
+            throw new IllegalArgumentException("Không thể trích xuất nội dung văn bản từ tệp tin này!");
+        }
+        return extractedText;
+    }
+
+    private String parseWithTika(MultipartFile file, String originalFilename) {
+        try {
+            Tika tika = new Tika();
+            tika.setMaxStringLength(20 * 1024 * 1024);
+            Metadata metadata = new Metadata();
+            metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, originalFilename);
+            try (InputStream is = file.getInputStream()) {
+                return tika.parseToString(is, metadata);
+            }
+        } catch (Exception | LinkageError ex) {
+            log.warn("⚠️ Tika parse gặp cảnh báo với file '{}': {}", originalFilename, ex.getMessage());
+            return null;
+        }
+    }
+
+    private String parseWithPdfBox(MultipartFile file) {
+        try (PDDocument document = PDDocument.load(file.getBytes())) {
+            return new PDFTextStripper().getText(document);
+        } catch (Exception e) {
+            log.error("Lỗi khi fallback PDFBox: ", e);
+            return null;
+        }
+    }
+
+    private boolean isPlainTextExtension(String lowerFilename) {
+        return lowerFilename.endsWith(".txt")
+                || lowerFilename.endsWith(".md")
+                || lowerFilename.endsWith(".csv")
+                || lowerFilename.endsWith(".json");
+    }
+
+    private String readUtf8Bytes(MultipartFile file) {
+        try {
+            return new String(file.getBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ServiceOperationException("Không thể đọc nội dung tệp văn bản", e);
+        }
+    }
+
+    private String resolveDocumentType(String documentType, String lowerFilename) {
+        if (documentType != null && !documentType.isBlank()) {
+            return documentType;
+        }
+        if (lowerFilename.endsWith(".pdf")) return "PDF";
+        if (lowerFilename.endsWith(".docx") || lowerFilename.endsWith(".doc")) return "WORD";
+        if (lowerFilename.endsWith(".xlsx") || lowerFilename.endsWith(".xls") || lowerFilename.endsWith(".csv")) return "SHEET";
+        if (lowerFilename.endsWith(".md")) return "MARKDOWN";
+        return "TEXT";
+    }
+
+    private List<KnowledgeChunk> buildAndEmbedChunks(KnowledgeDocument savedDoc, String extractedText) {
         List<String> textChunks = chunkText(extractedText, 600, 100);
         List<KnowledgeChunk> chunksToSave = new ArrayList<>();
-
         for (int i = 0; i < textChunks.size(); i++) {
             String chunk = textChunks.get(i);
             float[] embedding = llmClientService.generateEmbedding(chunk);
-            String embeddingJson = objectMapper.writeValueAsString(embedding);
-
+            String embeddingJson;
+            try {
+                embeddingJson = objectMapper.writeValueAsString(embedding);
+            } catch (IOException e) {
+                throw new ServiceOperationException("Lỗi serialize vector embedding", e);
+            }
             chunksToSave.add(KnowledgeChunk.builder()
                     .documentId(savedDoc.getId())
                     .chunkIndex(i + 1)
@@ -151,16 +192,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     .tokenCount(chunk.split("\\s+").length)
                     .build());
         }
-
-        chunkRepository.saveAll(chunksToSave);
-
-        savedDoc.setChunkCount(chunksToSave.size());
-        savedDoc.setStatus("INDEXED");
-        documentRepository.save(savedDoc);
-        redisService.evictRagCache();
-
-        log.info("✅ Hoàn tất index tài liệu '{}' ({}): Đã tạo {} vector chunks.", savedDoc.getTitle(), derivedType, chunksToSave.size());
-        return mapDocToResponse(savedDoc);
+        return chunksToSave;
     }
 
     @Override
@@ -245,6 +277,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     @Transactional(readOnly = true)
     public List<RagDto.ChunkResponse> searchSimilarChunks(String query, int topK) {
+        return findSimilarChunksInternal(query, topK);
+    }
+
+    private List<RagDto.ChunkResponse> findSimilarChunksInternal(String query, int topK) {
         if (query == null || query.isBlank()) return Collections.emptyList();
 
         float[] queryEmbedding = llmClientService.generateEmbedding(query);
@@ -296,7 +332,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     public RagDto.QueryTestResponse testQuery(String query, int topK) {
         long start = System.currentTimeMillis();
-        List<RagDto.ChunkResponse> chunks = searchSimilarChunks(query, topK);
+        List<RagDto.ChunkResponse> chunks = findSimilarChunksInternal(query, topK);
         long latency = System.currentTimeMillis() - start;
 
         // Xây dựng ngữ cảnh RAG
@@ -433,7 +469,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         List<String> chunks = new ArrayList<>();
         if (text == null || text.isBlank()) return chunks;
 
-        String clean = text.replaceAll("\r\n", "\n").trim();
+        String clean = text.replace("\r\n", "\n").trim();
         int length = clean.length();
         int start = 0;
 

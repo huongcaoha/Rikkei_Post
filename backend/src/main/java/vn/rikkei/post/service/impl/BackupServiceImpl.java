@@ -3,6 +3,7 @@ package vn.rikkei.post.service.impl;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import vn.rikkei.post.exception.ServiceOperationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -33,6 +34,8 @@ import java.util.UUID;
 public class BackupServiceImpl implements BackupService {
 
     private static final String R2_BACKUP_PREFIX = "backups/postgres/";
+    private static final String STORAGE_LOCAL_ONLY = "LOCAL_ONLY";
+    private static final String ERR_BACKUP_NOT_FOUND = "Không tìm thấy bản sao lưu ID: ";
 
     private final BackupHistoryRepository backupHistoryRepository;
     private final DatabaseDumpService databaseDumpService;
@@ -97,7 +100,7 @@ public class BackupServiceImpl implements BackupService {
             history.setStatus("SUCCESS");
             history.setDurationMs(duration);
             history.setSha256Checksum(sha256);
-            history.setStorageLocation("LOCAL_ONLY");
+            history.setStorageLocation(STORAGE_LOCAL_ONLY);
 
             uploadToR2IfConfigured(history, backupFile);
             history = backupHistoryRepository.save(history);
@@ -116,7 +119,7 @@ public class BackupServiceImpl implements BackupService {
             history.setDurationMs(duration);
             backupHistoryRepository.save(history);
             log.error("❌ Sao lưu database thất bại: {}", e.getMessage(), e);
-            throw new RuntimeException("Tiến trình sao lưu thất bại: " + e.getMessage(), e);
+            throw new ServiceOperationException("Tiến trình sao lưu thất bại: " + e.getMessage(), e);
         } finally {
             if (redisService != null && hasLock) {
                 redisService.releaseLock(lockKey, lockValue);
@@ -128,7 +131,7 @@ public class BackupServiceImpl implements BackupService {
     @Transactional
     public BackupHistoryResponse syncBackupToR2(Long id) {
         BackupHistory history = backupHistoryRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_BACKUP_NOT_FOUND + id));
         if (cloudflareR2Service == null || !cloudflareR2Service.isConfigured()) {
             throw new IllegalStateException("Chưa cấu hình Cloudflare R2 / S3 trong application.yml");
         }
@@ -204,7 +207,7 @@ public class BackupServiceImpl implements BackupService {
     @Transactional(readOnly = true)
     public File getBackupFileById(Long id) {
         BackupHistory history = backupHistoryRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_BACKUP_NOT_FOUND + id));
 
         File file = history.getFilePath() != null ? new File(history.getFilePath()) : null;
         if (file == null || !file.exists()) {
@@ -217,7 +220,7 @@ public class BackupServiceImpl implements BackupService {
     @Transactional(readOnly = true)
     public byte[] downloadBackupBytesById(Long id) {
         BackupHistory history = backupHistoryRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_BACKUP_NOT_FOUND + id));
         try {
             if (history.getFilePath() != null) {
                 File local = new File(history.getFilePath());
@@ -232,7 +235,7 @@ public class BackupServiceImpl implements BackupService {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            throw new RuntimeException("Không thể tải tệp sao lưu: " + e.getMessage(), e);
+            throw new ServiceOperationException("Không thể tải tệp sao lưu: " + e.getMessage(), e);
         }
     }
 
@@ -240,7 +243,7 @@ public class BackupServiceImpl implements BackupService {
     @Transactional
     public void restoreFromHistory(Long id) {
         BackupHistory history = backupHistoryRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bản sao lưu ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_BACKUP_NOT_FOUND + id));
 
         File localFile = history.getFilePath() != null ? new File(history.getFilePath()) : null;
         if (localFile != null && localFile.exists()) {
@@ -250,7 +253,7 @@ public class BackupServiceImpl implements BackupService {
                 return;
             } catch (Exception e) {
                 log.error("❌ Lỗi khôi phục CSDL từ backup #{}: {}", id, e.getMessage(), e);
-                throw new RuntimeException("Khôi phục CSDL thất bại: " + e.getMessage(), e);
+                throw new ServiceOperationException("Khôi phục CSDL thất bại: " + e.getMessage(), e);
             }
         }
 
@@ -273,7 +276,8 @@ public class BackupServiceImpl implements BackupService {
 
         File tempFile = null;
         try {
-            tempFile = File.createTempFile("restore_", originalName != null && originalName.endsWith(".gz") ? ".sql.gz" : ".sql");
+            String suffix = originalName != null && originalName.endsWith(".gz") ? ".sql.gz" : ".sql";
+            tempFile = Files.createTempFile("restore_", suffix).toFile();
             try (FileOutputStream fos = new FileOutputStream(tempFile)) {
                 fos.write(multipartFile.getBytes());
             }
@@ -282,11 +286,9 @@ public class BackupServiceImpl implements BackupService {
             log.info("✅ Khôi phục thành công từ file {}", originalName);
         } catch (Exception e) {
             log.error("❌ Lỗi khôi phục CSDL từ file tải lên: {}", e.getMessage(), e);
-            throw new RuntimeException("Khôi phục CSDL từ file thất bại: " + e.getMessage(), e);
+            throw new ServiceOperationException("Khôi phục CSDL từ file thất bại: " + e.getMessage(), e);
         } finally {
-            if (tempFile != null && tempFile.exists()) {
-                tempFile.delete();
-            }
+            deleteQuietly(tempFile);
         }
     }
 
@@ -304,7 +306,7 @@ public class BackupServiceImpl implements BackupService {
         try {
             return cloudflareR2Service.downloadObject(objectKey);
         } catch (Exception e) {
-            throw new RuntimeException("Tải bản backup từ Cloudflare R2 thất bại: " + e.getMessage(), e);
+            throw new ServiceOperationException("Tải bản backup từ Cloudflare R2 thất bại: " + e.getMessage(), e);
         }
     }
 
@@ -316,17 +318,15 @@ public class BackupServiceImpl implements BackupService {
         File tempFile = null;
         try {
             byte[] bytes = cloudflareR2Service.downloadObject(objectKey);
-            tempFile = File.createTempFile("restore_r2_", objectKey.endsWith(".gz") ? ".sql.gz" : ".sql");
+            tempFile = Files.createTempFile("restore_r2_", objectKey.endsWith(".gz") ? ".sql.gz" : ".sql").toFile();
             Files.write(tempFile.toPath(), bytes);
             databaseDumpService.restoreDatabase(tempFile);
             log.info("✅ Khôi phục CSDL thành công từ Cloudflare R2: {}", objectKey);
         } catch (Exception e) {
             log.error("❌ Khôi phục CSDL từ Cloudflare R2 thất bại: {}", e.getMessage(), e);
-            throw new RuntimeException("Khôi phục từ Cloudflare R2 thất bại: " + e.getMessage(), e);
+            throw new ServiceOperationException("Khôi phục từ Cloudflare R2 thất bại: " + e.getMessage(), e);
         } finally {
-            if (tempFile != null && tempFile.exists()) {
-                tempFile.delete();
-            }
+            deleteQuietly(tempFile);
         }
     }
 
@@ -342,11 +342,11 @@ public class BackupServiceImpl implements BackupService {
             for (BackupHistory h : matching) {
                 h.setR2ObjectKey(null);
                 h.setR2Url(null);
-                h.setStorageLocation("LOCAL_ONLY");
+                h.setStorageLocation(STORAGE_LOCAL_ONLY);
                 backupHistoryRepository.save(h);
             }
         } catch (Exception e) {
-            throw new RuntimeException("Xóa bản sao lưu trên Cloudflare R2 thất bại: " + e.getMessage(), e);
+            throw new ServiceOperationException("Xóa bản sao lưu trên Cloudflare R2 thất bại: " + e.getMessage(), e);
         }
     }
 
@@ -368,7 +368,7 @@ public class BackupServiceImpl implements BackupService {
         } catch (Exception e) {
             log.warn("⚠️ Không thể tải backup '{}' lên Cloudflare R2 (bản cục bộ vẫn an toàn): {}",
                     backupFile.getName(), e.getMessage());
-            history.setStorageLocation("LOCAL_ONLY");
+            history.setStorageLocation(STORAGE_LOCAL_ONLY);
             history.setR2ErrorMessage(e.getMessage());
         }
     }
@@ -382,7 +382,7 @@ public class BackupServiceImpl implements BackupService {
             history.setStorageLocation("LOCAL_AND_R2");
             history.setR2ErrorMessage(null);
         } catch (Exception e) {
-            throw new RuntimeException("Đồng bộ lên Cloudflare R2 thất bại: " + e.getMessage(), e);
+            throw new ServiceOperationException("Đồng bộ lên Cloudflare R2 thất bại: " + e.getMessage(), e);
         }
     }
 
@@ -426,16 +426,24 @@ public class BackupServiceImpl implements BackupService {
                     .toList();
 
             for (BackupHistory old : oldList) {
-                if (old.getFilePath() != null) {
-                    File f = new File(old.getFilePath());
-                    if (f.exists()) {
-                        f.delete();
-                        log.info("Đã xóa file backup cục bộ cũ quá hạn: {}", old.getFileName());
-                    }
+                if (old.getFilePath() != null && deleteQuietly(new File(old.getFilePath()))) {
+                    log.info("Đã xóa file backup cục bộ cũ quá hạn: {}", old.getFileName());
                 }
             }
         } catch (Exception e) {
             log.warn("Lỗi trong quá trình dọn dẹp backup cũ: {}", e.getMessage());
+        }
+    }
+
+    private boolean deleteQuietly(File file) {
+        if (file == null) {
+            return false;
+        }
+        try {
+            return Files.deleteIfExists(file.toPath());
+        } catch (Exception e) {
+            log.warn("Không thể xóa tệp tạm/cũ {}: {}", file.getName(), e.getMessage());
+            return false;
         }
     }
 

@@ -54,7 +54,7 @@ public class PricingServiceImpl implements PricingService {
         int height = request.getHeightCm() != null && request.getHeightCm() > 0 ? request.getHeightCm() : 10;
 
         // Tính trọng lượng quy đổi thể tích: (Dài x Rộng x Cao) / 6000 * 1000 ra gram
-        double volWeightKg = (double) (length * width * height) / 6000.0;
+        double volWeightKg = (length * width * height) / 6000.0;
         int volumetricWeightGram = (int) Math.ceil(volWeightKg * 1000.0);
 
         int actualWeightGram = request.getActualWeightGram() != null ? request.getActualWeightGram() : 100;
@@ -86,63 +86,10 @@ public class PricingServiceImpl implements PricingService {
                     RoundingMode.HALF_UP);
         }
 
-        // 2. Tính phí phương thức lấy hàng động (Shop tự mang ra bưu cục vs Bưu tá đến
-        // lấy)
         String pickupType = request.getPickupType() != null ? request.getPickupType() : "DROP_OFF";
-        BigDecimal pickupFee = BigDecimal.ZERO;
-        boolean isPickupFree = false;
-        String pickupFeeNote = "Shop tự mang hàng ra bưu cục gửi (0 đ)";
+        PickupFeeResult pickupResult = computePickupFee(request, policy, pickupType, billableWeightGram, length, width, height);
 
-        if ("DOOR_PICKUP".equalsIgnoreCase(pickupType)) {
-            // Kiểm tra số lượng đơn của shop: Nếu > freePickupOrderThreshold thì MIỄN PHÍ
-            // lấy hàng
-            long totalOrders = 0;
-            if (request.getMerchantTotalOrders() != null) {
-                totalOrders = request.getMerchantTotalOrders();
-            } else if (request.getMerchantId() != null) {
-                try {
-                    totalOrders = orderRepository.countByMerchantId(request.getMerchantId());
-                } catch (Exception e) {
-                    log.warn("Không thể đếm số lượng đơn của merchant {}: {}", request.getMerchantId(), e.getMessage());
-                }
-            }
-
-            if (totalOrders > policy.getFreePickupOrderThreshold()) {
-                isPickupFree = true;
-                pickupFee = BigDecimal.ZERO;
-                pickupFeeNote = String.format("🎉 Miễn phí lấy hàng tận nơi (Ưu đãi Shop thân thiết > %d đơn hàng)",
-                        policy.getFreePickupOrderThreshold());
-            } else {
-                // Kiểm tra hàng nhỏ hay cồng kềnh
-                int maxDim = Math.max(length, Math.max(width, height));
-                int sumDim = length + width + height;
-                boolean isBulky = billableWeightGram > policy.getBulkyWeightThresholdGram()
-                        || maxDim > policy.getBulkyMaxDimensionCm()
-                        || sumDim > policy.getBulkySumDimensionsCm();
-
-                if (!isBulky) {
-                    pickupFee = policy.getDoorPickupBaseFee();
-                    pickupFeeNote = String.format("Phí bưu tá đến lấy (Đơn hàng nhỏ: %,d đ/lần)", pickupFee.intValue());
-                } else {
-                    // Đơn hàng to, cồng kềnh: Phí cơ sở + phụ phí theo cân nặng & kích thước
-                    BigDecimal basePickup = policy.getDoorPickupBaseFee();
-                    int extraWeightGram = Math.max(0, billableWeightGram - policy.getBulkyWeightThresholdGram());
-                    int extraKg = (int) Math.ceil((double) extraWeightGram / 1000.0);
-                    BigDecimal extraWeightFee = policy.getBulkyExtraPricePerKg().multiply(BigDecimal.valueOf(extraKg));
-
-                    BigDecimal dimensionFee = BigDecimal.ZERO;
-                    if (maxDim > 50 || sumDim > 100) {
-                        dimensionFee = policy.getOversizeDimensionFee();
-                    }
-
-                    pickupFee = basePickup.add(extraWeightFee).add(dimensionFee);
-                    pickupFeeNote = String.format("Phí bưu tá đến lấy (Đơn to/cồng kềnh: %,d đ cơ sở + %,d đ phụ phí)",
-                            basePickup.intValue(), extraWeightFee.add(dimensionFee).intValue());
-                }
-            }
-        }
-
-        BigDecimal totalFee = shippingFee.add(insuranceFee).add(pickupFee);
+        BigDecimal totalFee = shippingFee.add(insuranceFee).add(pickupResult.fee());
 
         return PriceEstimateResponse.builder()
                 .actualWeightGram(actualWeightGram)
@@ -152,12 +99,69 @@ public class PricingServiceImpl implements PricingService {
                 .shippingFee(shippingFee)
                 .insuranceFee(insuranceFee)
                 .pickupType(pickupType)
-                .pickupFee(pickupFee)
-                .isPickupFree(isPickupFree)
-                .pickupFeeNote(pickupFeeNote)
+                .pickupFee(pickupResult.fee())
+                .isPickupFree(pickupResult.free())
+                .pickupFeeNote(pickupResult.note())
                 .totalFee(totalFee)
                 .estimatedDeliveryHours(matrix.getEstimatedDeliveryHours())
                 .build();
+    }
+
+    private record PickupFeeResult(BigDecimal fee, boolean free, String note) {}
+
+    private PickupFeeResult computePickupFee(
+            CalculatePriceRequest request,
+            PricingPolicy policy,
+            String pickupType,
+            int billableWeightGram,
+            int length,
+            int width,
+            int height
+    ) {
+        if (!"DOOR_PICKUP".equalsIgnoreCase(pickupType)) {
+            return new PickupFeeResult(BigDecimal.ZERO, false, "Shop tự mang hàng ra bưu cục gửi (0 đ)");
+        }
+        long totalOrders = resolveMerchantTotalOrders(request);
+        if (totalOrders > policy.getFreePickupOrderThreshold()) {
+            return new PickupFeeResult(
+                    BigDecimal.ZERO,
+                    true,
+                    String.format("🎉 Miễn phí lấy hàng tận nơi (Ưu đãi Shop thân thiết > %d đơn hàng)",
+                            policy.getFreePickupOrderThreshold()));
+        }
+        int maxDim = Math.max(length, Math.max(width, height));
+        int sumDim = length + width + height;
+        boolean isBulky = billableWeightGram > policy.getBulkyWeightThresholdGram()
+                || maxDim > policy.getBulkyMaxDimensionCm()
+                || sumDim > policy.getBulkySumDimensionsCm();
+        if (!isBulky) {
+            BigDecimal fee = policy.getDoorPickupBaseFee();
+            return new PickupFeeResult(fee, false, String.format("Phí bưu tá đến lấy (Đơn hàng nhỏ: %,d đ/lần)", fee.intValue()));
+        }
+        BigDecimal basePickup = policy.getDoorPickupBaseFee();
+        int extraWeightGram = Math.max(0, billableWeightGram - policy.getBulkyWeightThresholdGram());
+        int extraKg = (int) Math.ceil(extraWeightGram / 1000.0);
+        BigDecimal extraWeightFee = policy.getBulkyExtraPricePerKg().multiply(BigDecimal.valueOf(extraKg));
+        BigDecimal dimensionFee = (maxDim > 50 || sumDim > 100) ? policy.getOversizeDimensionFee() : BigDecimal.ZERO;
+        BigDecimal total = basePickup.add(extraWeightFee).add(dimensionFee);
+        String note = String.format("Phí bưu tá đến lấy (Đơn to/cồng kềnh: %,d đ cơ sở + %,d đ phụ phí)",
+                basePickup.intValue(), extraWeightFee.add(dimensionFee).intValue());
+        return new PickupFeeResult(total, false, note);
+    }
+
+    private long resolveMerchantTotalOrders(CalculatePriceRequest request) {
+        if (request.getMerchantTotalOrders() != null) {
+            return request.getMerchantTotalOrders();
+        }
+        if (request.getMerchantId() == null) {
+            return 0;
+        }
+        try {
+            return orderRepository.countByMerchantId(request.getMerchantId());
+        } catch (Exception e) {
+            log.warn("Không thể đếm số lượng đơn của merchant {}: {}", request.getMerchantId(), e.getMessage());
+            return 0;
+        }
     }
 
     @Override
@@ -211,6 +215,9 @@ public class PricingServiceImpl implements PricingService {
                 base = BigDecimal.valueOf(38000);
                 step = BigDecimal.valueOf(7000);
                 hours = 96;
+            }
+            default -> {
+                // Giữ mặc định INTRA_PROVINCE (16.000đ, bước 3.000đ, 24h)
             }
         }
 
@@ -267,7 +274,7 @@ public class PricingServiceImpl implements PricingService {
                 .stepWeightGram(request.getStepWeightGram())
                 .stepPrice(request.getStepPrice())
                 .estimatedDeliveryHours(request.getEstimatedDeliveryHours())
-                .isActive(request.getIsActive() != null ? request.getIsActive() : true)
+                .isActive(!Boolean.FALSE.equals(request.getIsActive()))
                 .build();
 
         PricingMatrix saved = pricingMatrixRepository.save(matrix);

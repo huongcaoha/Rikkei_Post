@@ -37,6 +37,8 @@ import java.util.*;
 @Slf4j
 public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
 
+    private static final String PLATFORM_FACEBOOK_CODE = "FACEBOOK";
+    private static final String PLATFORM_FACEBOOK_LABEL = "Facebook";
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final List<String> DEFAULT_TOPICS = List.of(
             "tìm đơn vị giao hàng uy tín",
@@ -72,26 +74,70 @@ public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
         List<DiscoveredPost> candidates = new ArrayList<>();
         Set<String> seenUrls = new HashSet<>();
 
-        // 1. Nguồn 1: Serper Google Search API (chỉ quét site:facebook.com trong 24h qua)
+        collectSerperFacebookCandidates(topic, candidates, seenUrls);
+        collectGeminiFacebookCandidates(topic, today, candidates, seenUrls);
+        collectRssFacebookCandidates(customTopic, topic, today, candidates, seenUrls);
+
+        List<AiSocialLead> savedLeads = candidates.stream()
+                .filter(this::isEligibleFacebookCandidate)
+                .limit(12)
+                .map(post -> leadRepository.save(buildLeadEntity(post)))
+                .toList();
+
+        log.info("✅ [AI Social Discovery - Facebook] Hoàn tất quét ngày {}: tìm thấy {} ứng viên Facebook, lưu mới {} bài đăng.",
+                today, candidates.size(), savedLeads.size());
+        return savedLeads;
+    }
+
+    private AiSocialLead buildLeadEntity(DiscoveredPost post) {
+        Optional<String> aiReply = tryGenerateAiComment(post);
+        String authorName = (post.sourceContext != null && !post.sourceContext.isBlank())
+                ? post.sourceContext
+                : PLATFORM_FACEBOOK_LABEL;
+        String inquiry = (post.snippet != null && !post.snippet.isBlank()) ? post.snippet : post.postTitle;
+        return AiSocialLead.builder()
+                .platform(PLATFORM_FACEBOOK_CODE)
+                .authorName(authorName)
+                .postTitle(truncate(post.postTitle, 480))
+                .postUrl(truncate(post.postUrl, 990))
+                .sourceContext(truncate(post.sourceContext, 240))
+                .inquiryContent(inquiry)
+                .aiComment(aiReply.orElse(null))
+                .status(aiReply.isPresent() ? "AI_DRAFTED" : "DISCOVERED")
+                .potentialScore(computeRelevanceScore(post.postTitle + " " + post.snippet))
+                .publishedAt(post.publishedAt != null ? post.publishedAt : LocalDateTime.now(VN_ZONE))
+                .build();
+    }
+
+    private boolean isEligibleFacebookCandidate(DiscoveredPost post) {
+        return post.postUrl != null && !post.postUrl.isBlank()
+                && PLATFORM_FACEBOOK_CODE.equalsIgnoreCase(post.platform)
+                && isRelevantDeliveryPost(post.postTitle, post.snippet)
+                && !leadRepository.existsByPostUrl(post.postUrl);
+    }
+
+    private void collectSerperFacebookCandidates(String topic, List<DiscoveredPost> candidates, Set<String> seenUrls) {
         List<String> serperQueries = List.of(
                 "site:facebook.com (\"" + topic + "\" OR \"tìm đơn vị giao hàng uy tín\" OR \"giao hàng nào uy tín\")",
                 "site:facebook.com (\"đơn vị vận chuyển\" OR \"chuyển phát nhanh\" OR \"shipper\")"
         );
         for (String sq : serperQueries) {
             for (LlmClientService.WebSearchHit hit : llmClientService.searchWithSerper(sq, 10)) {
-                if (!isFacebookPost(hit.source(), hit.link(), hit.title())) continue;
-                collectCandidate(candidates, seenUrls, new DiscoveredPost(
-                        "FACEBOOK",
-                        hit.source() != null && !hit.source().isBlank() ? hit.source() : "Facebook",
-                        hit.title(),
-                        hit.link(),
-                        hit.snippet(),
-                        LocalDateTime.now(VN_ZONE)
-                ));
+                if (isFacebookPost(hit.source(), hit.link(), hit.title())) {
+                    collectCandidate(candidates, seenUrls, new DiscoveredPost(
+                            "FACEBOOK",
+                            hit.source() != null && !hit.source().isBlank() ? hit.source() : "Facebook",
+                            hit.title(),
+                            hit.link(),
+                            hit.snippet(),
+                            LocalDateTime.now(VN_ZONE)
+                    ));
+                }
             }
         }
+    }
 
-        // 2. Nguồn 2: Gemini Google Search Grounding (chỉ quét site:facebook.com hôm nay)
+    private void collectGeminiFacebookCandidates(String topic, LocalDate today, List<DiscoveredPost> candidates, Set<String> seenUrls) {
         String geminiPrompt = String.format(
                 "Tìm các bài viết công khai trên Facebook (site:facebook.com) đăng trong ngày hôm nay (%s) tại Việt Nam về chủ đề '%s' (tìm đơn vị giao hàng uy tín, chuyển phát nhanh, vận chuyển cho shop). Chỉ lấy nguồn Facebook.",
                 today.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),
@@ -99,18 +145,20 @@ public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
         );
         LlmClientService.GroundedSearchResult grounded = llmClientService.searchWebWithGemini(geminiPrompt);
         for (LlmClientService.WebSearchHit hit : grounded.groundedHits()) {
-            if (!isFacebookPost(hit.source(), hit.link(), hit.title())) continue;
-            collectCandidate(candidates, seenUrls, new DiscoveredPost(
-                    "FACEBOOK",
-                    "Facebook (Google Grounding)",
-                    hit.title(),
-                    hit.link(),
-                    hit.title(),
-                    LocalDateTime.now(VN_ZONE)
-            ));
+            if (isFacebookPost(hit.source(), hit.link(), hit.title())) {
+                collectCandidate(candidates, seenUrls, new DiscoveredPost(
+                        "FACEBOOK",
+                        "Facebook (Google Grounding)",
+                        hit.title(),
+                        hit.link(),
+                        hit.title(),
+                        LocalDateTime.now(VN_ZONE)
+                ));
+            }
         }
+    }
 
-        // 3. Nguồn 3: Live Google RSS site:facebook.com trong ngày hôm nay (lọc đúng pubDate == hôm nay & nguồn Facebook)
+    private void collectRssFacebookCandidates(String customTopic, String topic, LocalDate today, List<DiscoveredPost> candidates, Set<String> seenUrls) {
         List<String> rssQueries = (customTopic != null && !customTopic.isBlank())
                 ? List.of(
                         "site:facebook.com \"" + topic + "\" when:1d",
@@ -126,36 +174,6 @@ public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
                 collectCandidate(candidates, seenUrls, rssPost);
             }
         }
-
-        List<AiSocialLead> savedLeads = new ArrayList<>();
-        int maxPerScan = 12;
-        for (DiscoveredPost post : candidates) {
-            if (savedLeads.size() >= maxPerScan) break;
-            if (post.postUrl == null || post.postUrl.isBlank()) continue;
-            if (!"FACEBOOK".equalsIgnoreCase(post.platform)) continue;
-            if (!isRelevantDeliveryPost(post.postTitle, post.snippet)) continue;
-            if (leadRepository.existsByPostUrl(post.postUrl)) continue;
-
-            Optional<String> aiReply = tryGenerateAiComment(post);
-            AiSocialLead entity = AiSocialLead.builder()
-                    .platform("FACEBOOK")
-                    .authorName(post.sourceContext != null && !post.sourceContext.isBlank() ? post.sourceContext : "Facebook")
-                    .postTitle(truncate(post.postTitle, 480))
-                    .postUrl(truncate(post.postUrl, 990))
-                    .sourceContext(truncate(post.sourceContext, 240))
-                    .inquiryContent(post.snippet != null && !post.snippet.isBlank() ? post.snippet : post.postTitle)
-                    .aiComment(aiReply.orElse(null))
-                    .status(aiReply.isPresent() ? "AI_DRAFTED" : "DISCOVERED")
-                    .potentialScore(computeRelevanceScore(post.postTitle + " " + post.snippet))
-                    .publishedAt(post.publishedAt != null ? post.publishedAt : LocalDateTime.now(VN_ZONE))
-                    .build();
-
-            savedLeads.add(leadRepository.save(entity));
-        }
-
-        log.info("✅ [AI Social Discovery - Facebook] Hoàn tất quét ngày {}: tìm thấy {} ứng viên Facebook, lưu mới {} bài đăng.",
-                today, candidates.size(), savedLeads.size());
-        return savedLeads;
     }
 
     @Override
@@ -221,7 +239,12 @@ public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
             }
 
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
             Document doc = factory.newDocumentBuilder().parse(new ByteArrayInputStream(response.body()));
             NodeList items = doc.getElementsByTagName("item");
 
@@ -234,22 +257,21 @@ public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
                 String source = getTagText(el, "source");
 
                 LocalDateTime publishedAt = parseRfc1123ToVn(pubDateStr);
-                if (publishedAt == null || !publishedAt.toLocalDate().equals(today)) {
-                    continue;
+                if (publishedAt != null && publishedAt.toLocalDate().equals(today)
+                        && isFacebookPost(source, link, title)) {
+                    results.add(new DiscoveredPost(
+                            "FACEBOOK",
+                            source.isBlank() ? "Facebook" : source,
+                            title,
+                            link,
+                            description.isBlank() ? title : description,
+                            publishedAt
+                    ));
                 }
-                if (!isFacebookPost(source, link, title)) {
-                    continue;
-                }
-
-                results.add(new DiscoveredPost(
-                        "FACEBOOK",
-                        source.isBlank() ? "Facebook" : source,
-                        title,
-                        link,
-                        description.isBlank() ? title : description,
-                        publishedAt
-                ));
             }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            log.warn("Tiến trình quét RSS '{}' bị gián đoạn", query);
         } catch (Exception e) {
             log.warn("Lỗi quét RSS thực tế cho '{}': {}", query, e.getMessage());
         }
@@ -327,7 +349,7 @@ public class AiSocialOutreachServiceImpl implements AiSocialOutreachService {
 
     private String stripHtml(String html) {
         if (html == null || html.isBlank()) return "";
-        return html.replaceAll("<[^>]+>", " ").replaceAll("&nbsp;", " ").replaceAll("\\s+", " ").trim();
+        return html.replaceAll("<[^>]+>", " ").replace("&nbsp;", " ").replaceAll("\\s+", " ").trim();
     }
 
     private String truncate(String val, int max) {

@@ -15,18 +15,20 @@ import vn.rikkei.post.repository.CarrierPartnerRepository;
 import vn.rikkei.post.repository.CarrierTripRepository;
 import vn.rikkei.post.repository.WarehouseRepository;
 import vn.rikkei.post.service.CarrierService;
+import vn.rikkei.post.util.RandomCodeUtil;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Random;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class CarrierServiceImpl implements CarrierService {
+
+    private static final String STATUS_COMPLETED_ON_TIME = "COMPLETED_ON_TIME";
+    private static final String STATUS_DELAYED = "DELAYED";
 
     private final CarrierPartnerRepository carrierRepository;
     private final CarrierTripRepository tripRepository;
@@ -90,7 +92,7 @@ public class CarrierServiceImpl implements CarrierService {
         } else {
             list = carrierRepository.findAll();
         }
-        return list.stream().map(this::mapToPartnerResponse).collect(Collectors.toList());
+        return list.stream().map(this::mapToPartnerResponse).toList();
     }
 
     @Override
@@ -120,7 +122,7 @@ public class CarrierServiceImpl implements CarrierService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy kho đích ID: " + request.getDestinationHubId()));
 
         String datePart = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String randomSuffix = String.format("%04d", new Random().nextInt(10000));
+        String randomSuffix = RandomCodeUtil.nextFourDigits();
         String tripCode = "TRIP-" + datePart + "-" + randomSuffix;
 
         BigDecimal tripCost = request.getTripCost();
@@ -168,16 +170,12 @@ public class CarrierServiceImpl implements CarrierService {
         }
 
         LocalDateTime arrivalTime = request.getActualArrivalTime() != null ? request.getActualArrivalTime() : LocalDateTime.now();
-        if ("COMPLETED_ON_TIME".equalsIgnoreCase(request.getStatus()) || "DELAYED".equalsIgnoreCase(request.getStatus())) {
+        if (STATUS_COMPLETED_ON_TIME.equalsIgnoreCase(request.getStatus()) || STATUS_DELAYED.equalsIgnoreCase(request.getStatus())) {
             trip.setActualArrivalTime(arrivalTime);
 
             boolean onTime = trip.getEstimatedArrivalTime() == null || !arrivalTime.isAfter(trip.getEstimatedArrivalTime());
             trip.setSlaCompliant(onTime);
-            if (!onTime) {
-                trip.setStatus("DELAYED");
-            } else {
-                trip.setStatus("COMPLETED_ON_TIME");
-            }
+            trip.setStatus(onTime ? STATUS_COMPLETED_ON_TIME : STATUS_DELAYED);
 
             // Tự động tính toán lại SLA On-time delivery % cho hãng vận tải
             recalculateCarrierSla(trip.getCarrierId());
@@ -190,12 +188,12 @@ public class CarrierServiceImpl implements CarrierService {
     private void recalculateCarrierSla(Long carrierId) {
         List<CarrierTrip> trips = tripRepository.findByCarrierId(carrierId);
         List<CarrierTrip> finishedTrips = trips.stream()
-                .filter(t -> "COMPLETED_ON_TIME".equalsIgnoreCase(t.getStatus()) || "DELAYED".equalsIgnoreCase(t.getStatus()))
-                .collect(Collectors.toList());
+                .filter(t -> STATUS_COMPLETED_ON_TIME.equalsIgnoreCase(t.getStatus()) || STATUS_DELAYED.equalsIgnoreCase(t.getStatus()))
+                .toList();
 
         if (!finishedTrips.isEmpty()) {
             long onTimeCount = finishedTrips.stream().filter(t -> Boolean.TRUE.equals(t.getSlaCompliant())).count();
-            double onTimeRate = (double) onTimeCount * 100.0 / finishedTrips.size();
+            double onTimeRate = onTimeCount * 100.0 / finishedTrips.size();
             double roundedRate = Math.round(onTimeRate * 10.0) / 10.0;
             double slaScore = Math.round((onTimeRate / 20.0) * 10.0) / 10.0; // thang điểm 5
 
@@ -225,7 +223,7 @@ public class CarrierServiceImpl implements CarrierService {
     public List<CarrierTripResponse> getTripsByCarrier(Long carrierId) {
         return tripRepository.findByCarrierId(carrierId).stream()
                 .map(this::mapToTripResponse)
-                .collect(Collectors.toList());
+                .toList();
     }
 
     private CarrierPartnerResponse mapToPartnerResponse(CarrierPartner p) {

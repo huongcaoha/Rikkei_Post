@@ -12,6 +12,7 @@ import vn.rikkei.post.entity.*;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.MasterBagService;
 import vn.rikkei.post.service.ShipmentManifestService;
+import vn.rikkei.post.util.RandomCodeUtil;
 import vn.rikkei.post.service.WebSocketNotificationService;
 
 import java.time.LocalDateTime;
@@ -342,10 +343,9 @@ public class ShipmentManifestServiceImpl implements ShipmentManifestService {
 
     private synchronized String generateUniqueManifestCode() {
         String datePrefix = "MNF" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyMMdd"));
-        Random random = new Random();
         String code;
         do {
-            int seq = 1000 + random.nextInt(9000);
+            int seq = RandomCodeUtil.nextInt(1000, 10000);
             code = datePrefix + seq;
         } while (manifestRepository.existsByManifestCode(code));
         return code;

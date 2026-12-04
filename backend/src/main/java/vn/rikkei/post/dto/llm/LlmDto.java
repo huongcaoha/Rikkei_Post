@@ -7,6 +7,9 @@ import java.time.LocalDateTime;
 
 public class LlmDto {
 
+    private LlmDto() {
+    }
+
     @Getter
     @Setter
     @NoArgsConstructor

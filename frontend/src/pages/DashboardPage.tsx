@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Button, Table, Tag, Input, Spin, message, DatePicker } from 'antd';
+import { Card, Button, Table, Tag, Input, Spin, message, DatePicker, Row, Col } from 'antd';
 import {
   Package,
   Truck,
   CheckCircle,
   AlertCircle,
-  TrendingUp,
   DollarSign,
   PlusCircle,
   Printer,
@@ -13,25 +12,72 @@ import {
   ArrowRight,
   Scan,
   Calendar,
+  Users,
+  Wallet,
+  Building2,
+  Boxes,
+  ShieldCheck,
+  Route as RouteIcon,
+  Layers,
+  ExternalLink,
 } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
-import { DashboardStats, Order } from '../types';
+import { Order, RoleOverviewCard, RoleOverviewResponse } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from '../components/ContinuousScannerModal';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
 
+const TONE_CLASSES: Record<string, { bg: string; text: string; border: string }> = {
+  blue: { bg: 'bg-blue-50', text: 'text-blue-600', border: 'border-blue-100' },
+  emerald: { bg: 'bg-emerald-50', text: 'text-emerald-600', border: 'border-emerald-100' },
+  amber: { bg: 'bg-amber-50', text: 'text-amber-600', border: 'border-amber-100' },
+  red: { bg: 'bg-red-50', text: 'text-red-600', border: 'border-red-100' },
+  purple: { bg: 'bg-purple-50', text: 'text-purple-600', border: 'border-purple-100' },
+  cyan: { bg: 'bg-cyan-50', text: 'text-cyan-600', border: 'border-cyan-100' },
+  indigo: { bg: 'bg-indigo-50', text: 'text-indigo-600', border: 'border-indigo-100' },
+  slate: { bg: 'bg-slate-100', text: 'text-slate-700', border: 'border-slate-200' },
+};
+
+const renderCardIcon = (icon: string, size = 22) => {
+  switch (icon) {
+    case 'users':
+      return <Users size={size} />;
+    case 'wallet':
+      return <Wallet size={size} />;
+    case 'building':
+      return <Building2 size={size} />;
+    case 'boxes':
+      return <Boxes size={size} />;
+    case 'truck':
+      return <Truck size={size} />;
+    case 'check':
+      return <CheckCircle size={size} />;
+    case 'alert':
+      return <AlertCircle size={size} />;
+    case 'dollar':
+      return <DollarSign size={size} />;
+    case 'shield':
+      return <ShieldCheck size={size} />;
+    case 'route':
+      return <RouteIcon size={size} />;
+    case 'layers':
+      return <Layers size={size} />;
+    default:
+      return <Package size={size} />;
+  }
+};
+
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [overview, setOverview] = useState<RoleOverviewResponse | null>(null);
   const [recentOrders, setRecentOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchCode, setSearchCode] = useState<string>('');
   const [quickScannerOpen, setQuickScannerOpen] = useState<boolean>(false);
   const navigate = useNavigate();
 
-  // Bộ lọc theo ngày (startDate, endDate) theo yêu cầu người dùng
   const [startDate, setStartDate] = useState<string | undefined>(undefined);
   const [endDate, setEndDate] = useState<string | undefined>(undefined);
   const [datePreset, setDatePreset] = useState<'today' | '7days' | '30days' | 'all'>('all');
@@ -41,37 +87,28 @@ export const DashboardPage: React.FC = () => {
   const isBranchManager = userRoles.includes('ROLE_BRANCH_MANAGER');
   const isPostOfficeManager = userRoles.includes('ROLE_POST_OFFICE_MANAGER');
   const isWarehouseStaff = userRoles.includes('ROLE_WAREHOUSE_STAFF');
+  const isShipper = userRoles.includes('ROLE_SHIPPER');
   const isStaffOrAdmin = userRoles.some((r) =>
-    ['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_SHIPPER', 'ROLE_WAREHOUSE_STAFF'].includes(r)
+    [
+      'ROLE_ADMIN',
+      'ROLE_BRANCH_MANAGER',
+      'ROLE_POST_OFFICE_MANAGER',
+      'ROLE_SHIPPER',
+      'ROLE_WAREHOUSE_STAFF',
+      'ROLE_TRUCK_DRIVER',
+      'ROLE_ACCOUNTANT',
+      'ROLE_INVENTORY_MANAGER',
+      'ROLE_DISPATCHER',
+      'ROLE_SECURITY_GUARD',
+    ].includes(r)
   );
-  // Chỉ tài khoản Shop / Khách hàng thuần túy mới có quyền tạo đơn hàng
   const canCreateOrder = userRoles.includes('ROLE_MERCHANT') && !isStaffOrAdmin;
   const canInboundWarehouse = isAdmin || isBranchManager || isPostOfficeManager || isWarehouseStaff;
-  const isShipper = userRoles.includes('ROLE_SHIPPER');
-  const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
-  const isInventoryManager = userRoles.includes('ROLE_INVENTORY_MANAGER');
-
-  useEffect(() => {
-    if (isAccountant && !isAdmin) {
-      navigate('/accountant/dashboard', { replace: true });
-    } else if (isInventoryManager && !isAdmin) {
-      navigate('/inventory/dashboard', { replace: true });
-    }
-  }, [isAccountant, isInventoryManager, isAdmin, navigate]);
-
-  const dashboardTitle = isAdmin
-    ? 'Tổng quan Hệ thống Toàn quốc'
-    : isBranchManager
-    ? `Tổng quan Chi nhánh ${user?.managedProvinceName || ''}`
-    : isPostOfficeManager
-    ? `Tổng quan Bưu cục ${user?.postOfficeName || ''}`
-    : 'Tổng quan Vận hành & Đơn hàng';
 
   useEffect(() => {
     fetchDashboardData(startDate, endDate);
   }, [startDate, endDate]);
 
-  // Lắng nghe cập nhật đơn hàng realtime qua WebSocket
   useOrderWebSocket({
     showNotification: false,
     onEvent: () => {
@@ -82,14 +119,14 @@ export const DashboardPage: React.FC = () => {
   const fetchDashboardData = async (sDate?: string, eDate?: string) => {
     setLoading(true);
     try {
-      const [statsData, ordersData] = await Promise.all([
-        orderApi.getDashboardStats(sDate, eDate),
-        orderApi.getMyOrders(0, 5),
+      const [overviewData, ordersData] = await Promise.all([
+        orderApi.getRoleOverview(sDate, eDate),
+        orderApi.getMyOrders(0, 6),
       ]);
-      setStats(statsData);
-      setRecentOrders(ordersData.content);
+      setOverview(overviewData);
+      setRecentOrders(ordersData.content || []);
     } catch (err: any) {
-      message.error('Không thể tải dữ liệu dashboard: ' + err.message);
+      message.error('Không thể tải dữ liệu tổng quan: ' + (err?.response?.data?.message || err.message));
     } finally {
       setLoading(false);
     }
@@ -141,6 +178,7 @@ export const DashboardPage: React.FC = () => {
       DELIVERED: { color: 'green', label: 'Giao thành công' },
       DELIVERY_FAILED: { color: 'red', label: 'Giao thất bại' },
       RETURNING: { color: 'volcano', label: 'Đang hoàn hàng' },
+      RETURNED: { color: 'magenta', label: 'Đã hoàn Shop' },
     };
     const s = map[status] || { color: 'default', label: status };
     return <Tag color={s.color}>{s.label}</Tag>;
@@ -184,9 +222,7 @@ export const DashboardPage: React.FC = () => {
       dataIndex: 'codAmount',
       key: 'codAmount',
       render: (val: number) => (
-        <span className="font-bold text-gray-800">
-          {Number(val).toLocaleString('vi-VN')} đ
-        </span>
+        <span className="font-bold text-gray-800">{Number(val || 0).toLocaleString('vi-VN')} đ</span>
       ),
     },
     {
@@ -194,9 +230,7 @@ export const DashboardPage: React.FC = () => {
       dataIndex: 'totalFee',
       key: 'totalFee',
       render: (val: number) => (
-        <span className="text-sm text-gray-600">
-          {Number(val).toLocaleString('vi-VN')} đ
-        </span>
+        <span className="text-sm text-gray-600">{Number(val || 0).toLocaleString('vi-VN')} đ</span>
       ),
     },
     {
@@ -232,24 +266,34 @@ export const DashboardPage: React.FC = () => {
     },
   ];
 
-  if (loading) {
+  if (loading && !overview) {
     return (
       <div className="h-96 flex items-center justify-center">
-        <Spin size="large" tip="Đang tải dữ liệu vận hành..." />
+        <Spin size="large" tip="Đang tổng hợp dữ liệu quản trị theo vai trò..." />
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Header section with CTA */}
+      {/* Header section */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-gray-200 shadow-xs">
-        <div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight">{dashboardTitle}</h1>
-          <p className="text-gray-500 text-sm mt-1">
-            Theo dõi dòng tiền COD, trạng thái đơn hàng và tỷ lệ giao thành công theo thời gian thực.
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-black text-gray-900 tracking-tight m-0">
+              {overview?.scopeTitle || 'Tổng quan Quản trị Vận hành'}
+            </h1>
+            {overview?.primaryRole && (
+              <Tag color="red" className="font-bold rounded-full px-3">
+                {overview.primaryRole.replace('ROLE_', '')}
+              </Tag>
+            )}
+          </div>
+          <p className="text-gray-500 text-sm m-0">
+            {overview?.scopeSubtitle || 'Theo dõi toàn diện các hạng mục thuộc phạm vi tài khoản quản lý.'}
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-3">
           {canInboundWarehouse && (
             <Button
@@ -287,67 +331,134 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Date Range Filter Bar theo yêu cầu người dùng */}
+      {/* Date Range Filter Bar */}
       <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center space-x-2 text-gray-700 font-semibold text-sm">
           <Calendar size={18} className="text-red-600" />
-          <span>Khoảng thời gian lọc thống kê:</span>
+          <span>Khoảng thời gian thống kê đơn hàng & dòng tiền:</span>
           {startDate && endDate ? (
             <Tag color="red" className="ml-2 font-mono">
               {dayjs(startDate).format('DD/MM/YYYY')} - {dayjs(endDate).format('DD/MM/YYYY')}
             </Tag>
           ) : (
-            <Tag color="default" className="ml-2">Tất cả thời gian</Tag>
+            <Tag color="default" className="ml-2">Toàn bộ đến hiện tại</Tag>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl bg-gray-100 p-1 text-xs">
-            <button
-              type="button"
-              onClick={() => handleApplyPreset('today')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition ${
-                datePreset === 'today' ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              Hôm nay
-            </button>
-            <button
-              type="button"
-              onClick={() => handleApplyPreset('7days')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition ${
-                datePreset === '7days' ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              7 ngày qua
-            </button>
-            <button
-              type="button"
-              onClick={() => handleApplyPreset('30days')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition ${
-                datePreset === '30days' ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              30 ngày qua
-            </button>
-            <button
-              type="button"
-              onClick={() => handleApplyPreset('all')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition ${
-                datePreset === 'all' ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              Tất cả
-            </button>
+            {(['today', '7days', '30days', 'all'] as const).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => handleApplyPreset(preset)}
+                className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                  datePreset === preset ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                {preset === 'today' ? 'Hôm nay' : preset === '7days' ? '7 ngày qua' : preset === '30days' ? '30 ngày qua' : 'Tất cả'}
+              </button>
+            ))}
           </div>
           <DatePicker.RangePicker
             format="DD/MM/YYYY"
             value={startDate && endDate ? [dayjs(startDate), dayjs(endDate)] : null}
             onChange={handleRangePickerChange}
             className="rounded-xl border-gray-300 h-9"
-            placeholder={['Từ ngày (start)', 'Đến ngày (end)']}
+            placeholder={['Từ ngày', 'Đến ngày']}
           />
         </div>
       </div>
+
+      {/* Role-Scoped Comprehensive KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {(overview?.cards || []).map((c: RoleOverviewCard) => {
+          const tone = TONE_CLASSES[c.tone] || TONE_CLASSES.blue;
+          return (
+            <Card
+              key={c.key}
+              hoverable={Boolean(c.route)}
+              onClick={() => c.route && navigate(c.route)}
+              className={`rounded-2xl border ${tone.border} shadow-xs hover:shadow-md transition cursor-pointer`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider truncate">
+                    {c.title}
+                  </div>
+                  <div className="text-2xl font-black text-gray-900 mt-1.5 truncate" title={c.value}>
+                    {c.value}
+                  </div>
+                  <div className={`text-xs font-medium mt-1.5 ${tone.text} leading-snug`}>
+                    {c.subtitle}
+                  </div>
+                </div>
+                <div className={`w-11 h-11 rounded-xl ${tone.bg} ${tone.text} flex items-center justify-center shrink-0`}>
+                  {renderCardIcon(c.icon)}
+                </div>
+              </div>
+              {c.route && (
+                <div className="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400">
+                  <span>Đơn vị: {c.unit}</span>
+                  <span className="flex items-center text-gray-500 font-medium">
+                    Xem chi tiết <ExternalLink size={11} className="ml-1" />
+                  </span>
+                </div>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+
+      {/* Role-Scoped Breakdown Sections */}
+      {overview?.sections && overview.sections.length > 0 && (
+        <Row gutter={[16, 16]}>
+          {overview.sections.map((section) => (
+            <Col xs={24} lg={overview.sections.length === 1 ? 24 : 12} key={section.key}>
+              <Card
+                title={
+                  <div>
+                    <div className="font-bold text-gray-900 text-base">{section.title}</div>
+                    {section.description && (
+                      <div className="text-xs font-normal text-gray-500 mt-0.5">{section.description}</div>
+                    )}
+                  </div>
+                }
+                className="rounded-2xl border-gray-200 shadow-xs h-full"
+              >
+                <div className="space-y-2.5">
+                  {section.items.map((item, idx) => {
+                    const tone = TONE_CLASSES[item.tone || 'blue'] || TONE_CLASSES.blue;
+                    return (
+                      <div
+                        key={idx}
+                        onClick={() => item.route && navigate(item.route)}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl border border-gray-100 bg-gray-50/70 hover:bg-gray-100/80 transition cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm text-gray-800 truncate">{item.label}</span>
+                            {item.badge && (
+                              <Tag color={item.tone === 'red' ? 'red' : item.tone === 'emerald' ? 'green' : item.tone === 'amber' ? 'gold' : 'blue'} className="text-[10px] font-bold m-0">
+                                {item.badge}
+                              </Tag>
+                            )}
+                          </div>
+                          {item.subtext && (
+                            <div className="text-xs text-gray-500 mt-0.5 truncate">{item.subtext}</div>
+                          )}
+                        </div>
+                        <div className={`font-bold text-sm ${tone.text} whitespace-nowrap`}>
+                          {item.value}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            </Col>
+          ))}
+        </Row>
+      )}
 
       {/* Quick tracking search bar */}
       <div className="bg-gradient-to-r from-red-600 to-red-700 p-6 rounded-2xl text-white shadow-md">
@@ -376,74 +487,11 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* KPI Cards Grid - Responsive 2 columns on mobile */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-        <Card className="rounded-2xl border-gray-200 shadow-xs hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Tổng số đơn hàng</div>
-              <div className="text-3xl font-black text-gray-900 mt-1">{stats?.totalOrders || 0}</div>
-              <div className="text-xs text-blue-600 font-medium mt-1">Tất cả các thời điểm</div>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Package size={24} />
-            </div>
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl border-gray-200 shadow-xs hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Đang giao & Luân chuyển</div>
-              <div className="text-3xl font-black text-orange-600 mt-1">
-                {(stats?.deliveringOrders || 0) + (stats?.inTransitOrders || 0)}
-              </div>
-              <div className="text-xs text-orange-500 font-medium mt-1">
-                {stats?.deliveringOrders || 0} đơn đang phát
-              </div>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center">
-              <Truck size={24} />
-            </div>
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl border-gray-200 shadow-xs hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Giao thành công</div>
-              <div className="text-3xl font-black text-green-600 mt-1">{stats?.deliveredOrders || 0}</div>
-              <div className="text-xs text-green-600 font-medium mt-1 flex items-center">
-                <TrendingUp size={12} className="mr-1" /> Tỷ lệ: {stats?.successRate || 0}%
-              </div>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-green-50 text-green-600 flex items-center justify-center">
-              <CheckCircle size={24} />
-            </div>
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl border-gray-200 shadow-xs hover:shadow-md transition">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Tổng tiền COD đã thu</div>
-              <div className="text-2xl font-black text-red-600 mt-1">
-                {Number(stats?.totalCodCollected || 0).toLocaleString('vi-VN')} đ
-              </div>
-              <div className="text-xs text-gray-500 font-medium mt-1">Sẵn sàng đối soát</div>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
-              <DollarSign size={24} />
-            </div>
-          </div>
-        </Card>
-      </div>
-
       {/* Recent Orders Section */}
       <Card
         title={
           <div className="flex items-center justify-between py-1">
-            <span className="font-bold text-gray-900 text-base">Đơn hàng mới tạo gần đây</span>
+            <span className="font-bold text-gray-900 text-base">Đơn hàng gần đây trong phạm vi</span>
             <Button
               type="link"
               onClick={() => navigate('/orders')}
@@ -455,7 +503,6 @@ export const DashboardPage: React.FC = () => {
         }
         className="rounded-2xl border-gray-200 shadow-xs"
       >
-        {/* Desktop View (>= md) */}
         <div className="hidden md:block">
           <Table
             dataSource={recentOrders}
@@ -466,28 +513,21 @@ export const DashboardPage: React.FC = () => {
           />
         </div>
 
-        {/* Mobile View (< md) */}
         <div className="block md:hidden space-y-3">
           {recentOrders.length === 0 ? (
             <div className="text-center py-6 text-xs text-gray-400">Chưa có đơn hàng nào gần đây.</div>
           ) : (
             recentOrders.map((order) => (
-              <div
-                key={order.id}
-                className="p-3 rounded-xl border border-gray-100 bg-gray-50/60 space-y-2 text-xs"
-              >
+              <div key={order.id} className="p-3 rounded-xl border border-gray-100 bg-gray-50/60 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <span
-                    className="font-mono font-bold text-red-600"
-                    onClick={() => navigate(`/track/${order.trackingCode}`)}
-                  >
+                  <span className="font-mono font-bold text-red-600" onClick={() => navigate(`/track/${order.trackingCode}`)}>
                     {order.trackingCode}
                   </span>
                   {getStatusTag(order.currentStatus)}
                 </div>
                 <div className="flex justify-between text-gray-600 text-[11px]">
                   <span>Người nhận: <b>{order.receiverName}</b></span>
-                  <span className="font-bold text-red-600">{Number(order.codAmount).toLocaleString('vi-VN')} đ</span>
+                  <span className="font-bold text-red-600">{Number(order.codAmount || 0).toLocaleString('vi-VN')} đ</span>
                 </div>
                 <div className="text-[11px] text-gray-400 truncate">{order.receiverAddress}</div>
               </div>
@@ -502,8 +542,8 @@ export const DashboardPage: React.FC = () => {
         onClose={() => setQuickScannerOpen(false)}
         defaultMode={canInboundWarehouse ? 'INBOUND' : 'PICKUP'}
         canInbound={canInboundWarehouse}
-        canPickup={isShipper || userRoles.includes('ROLE_ADMIN')}
-        onOrderUpdated={fetchDashboardData}
+        canPickup={isShipper || isAdmin}
+        onOrderUpdated={() => fetchDashboardData(startDate, endDate)}
       />
     </div>
   );

@@ -34,13 +34,17 @@ import java.util.stream.Collectors;
 @Slf4j
 public class PostServiceImpl implements PostService {
 
+    private static final String STATUS_PUBLISHED = "PUBLISHED";
+    private static final String ERR_POST_NOT_FOUND = "Không tìm thấy bài viết ID: ";
+    private static final String FIELD_CREATED_AT = "createdAt";
+
     private final PostRepository postRepository;
     private final RedisService redisService;
 
     private static final Pattern NONLATIN = Pattern.compile("[^\\w-]");
-    private static final Pattern WHITESPACE = Pattern.compile("[\\s]");
-    private static final Pattern SCRIPT_PATTERN = Pattern.compile("<script.*?>.*?</script>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-    private static final Pattern EVENT_HANDLER_PATTERN = Pattern.compile("(?i)\\s+on\\w+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s");
+    private static final Pattern SCRIPT_PATTERN = Pattern.compile("<script[^>]*>[\\s\\S]*?</script>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EVENT_HANDLER_PATTERN = Pattern.compile("(?iu)\\s+on\\w+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)");
 
     @Override
     @Transactional
@@ -65,7 +69,7 @@ public class PostServiceImpl implements PostService {
                 .authorId(userId)
                 .authorName(userName != null ? userName : "Ban Quản Trị Rikkei Post")
                 .viewCount(0L)
-                .publishedAt("PUBLISHED".equalsIgnoreCase(request.getStatus()) ? LocalDateTime.now() : null)
+                .publishedAt(STATUS_PUBLISHED.equalsIgnoreCase(request.getStatus()) ? LocalDateTime.now() : null)
                 .build();
 
         Post saved = postRepository.save(post);
@@ -78,7 +82,7 @@ public class PostServiceImpl implements PostService {
     @Transactional
     public PostDto.PostResponse updatePost(Long id, PostDto.UpdatePostRequest request, Long userId) {
         Post post = postRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài viết ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException(ERR_POST_NOT_FOUND + id));
 
         String slug = (request.getSlug() != null && !request.getSlug().isBlank())
                 ? toSlug(request.getSlug())
@@ -102,7 +106,7 @@ public class PostServiceImpl implements PostService {
             post.setIsFeatured(request.getIsFeatured());
         }
 
-        if (!"PUBLISHED".equalsIgnoreCase(oldStatus) && "PUBLISHED".equalsIgnoreCase(newStatus) && post.getPublishedAt() == null) {
+        if (!STATUS_PUBLISHED.equalsIgnoreCase(oldStatus) && STATUS_PUBLISHED.equalsIgnoreCase(newStatus) && post.getPublishedAt() == null) {
             post.setPublishedAt(LocalDateTime.now());
         }
 
@@ -116,7 +120,7 @@ public class PostServiceImpl implements PostService {
     @Transactional
     public void deletePost(Long id) {
         Post post = postRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài viết ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException(ERR_POST_NOT_FOUND + id));
         postRepository.delete(post);
         redisService.evictPostsCache();
         log.info("🗑️ Đã xóa bài viết ID={}", id);
@@ -126,7 +130,7 @@ public class PostServiceImpl implements PostService {
     @Transactional(readOnly = true)
     public PostDto.PostResponse getPostById(Long id) {
         Post post = postRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài viết ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException(ERR_POST_NOT_FOUND + id));
         return mapToResponse(post);
     }
 
@@ -154,35 +158,13 @@ public class PostServiceImpl implements PostService {
         Pageable pageable = PageRequest.of(
                 Math.max(0, page),
                 Math.max(1, size),
-                Sort.by(Sort.Direction.DESC, "createdAt")
+                Sort.by(Sort.Direction.DESC, FIELD_CREATED_AT)
         );
-        String st = (status != null && !status.equalsIgnoreCase("ALL") && !status.isBlank()) ? status.trim().toUpperCase() : null;
-        String cat = (category != null && !category.equalsIgnoreCase("ALL") && !category.isBlank()) ? category.trim().toUpperCase() : null;
+        String st = normalizeFilterParam(status);
+        String cat = normalizeFilterParam(category);
         String kw = (keyword != null && !keyword.isBlank()) ? "%" + keyword.trim().toLowerCase() + "%" : null;
 
-        Specification<Post> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (st != null) {
-                predicates.add(cb.equal(root.get("status"), st));
-            }
-            if (cat != null) {
-                predicates.add(cb.equal(root.get("category"), cat));
-            }
-            if (kw != null) {
-                predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("title")), kw),
-                        cb.like(cb.lower(root.get("summary")), kw)
-                ));
-            }
-            if (startDate != null) {
-                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
-            }
-            if (endDate != null) {
-                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(LocalTime.MAX)));
-            }
-            return cb.and(predicates.toArray(new Predicate[0]));
-        };
-
+        Specification<Post> spec = buildAdminPostSpec(st, cat, kw, startDate, endDate);
         Page<Post> postPage = postRepository.findAll(spec, pageable);
 
         List<PostDto.PostSummaryResponse> items = postPage.getContent().stream()
@@ -224,7 +206,7 @@ public class PostServiceImpl implements PostService {
     @Override
     @Transactional
     public PostDto.PostResponse getPublicPostBySlug(String slug) {
-        Post post = postRepository.findBySlugAndStatus(slug, "PUBLISHED")
+        Post post = postRepository.findBySlugAndStatus(slug, STATUS_PUBLISHED)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài viết hoặc bài viết chưa được xuất bản: " + slug));
 
         // Tăng lượt xem bài viết
@@ -238,7 +220,7 @@ public class PostServiceImpl implements PostService {
     @Transactional(readOnly = true)
     @Cacheable(value = RedisConfig.CACHE_POSTS_FEATURED, key = "'top6'")
     public List<PostDto.PostSummaryResponse> getFeaturedPosts() {
-        return postRepository.findTop6ByStatusAndIsFeaturedTrueOrderByPublishedAtDesc("PUBLISHED").stream()
+        return postRepository.findTop6ByStatusAndIsFeaturedTrueOrderByPublishedAtDesc(STATUS_PUBLISHED).stream()
                 .map(this::mapToSummaryResponse)
                 .collect(Collectors.toCollection(ArrayList::new));
     }
@@ -247,7 +229,7 @@ public class PostServiceImpl implements PostService {
     @Transactional(readOnly = true)
     @Cacheable(value = RedisConfig.CACHE_POSTS_POLICY, key = "'all'")
     public List<PostDto.PostSummaryResponse> getPolicyPosts() {
-        return postRepository.findTop4ByStatusAndCategoryOrderByPublishedAtDesc("PUBLISHED", "POLICY").stream()
+        return postRepository.findTop4ByStatusAndCategoryOrderByPublishedAtDesc(STATUS_PUBLISHED, "POLICY").stream()
                 .map(this::mapToSummaryResponse)
                 .collect(Collectors.toCollection(ArrayList::new));
     }
@@ -256,12 +238,42 @@ public class PostServiceImpl implements PostService {
     @Transactional(readOnly = true)
     @Cacheable(value = RedisConfig.CACHE_POSTS_LATEST, key = "'top6'")
     public List<PostDto.PostSummaryResponse> getLatestNews() {
-        return postRepository.findTop6ByStatusOrderByPublishedAtDesc("PUBLISHED").stream()
+        return postRepository.findTop6ByStatusOrderByPublishedAtDesc(STATUS_PUBLISHED).stream()
                 .map(this::mapToSummaryResponse)
                 .collect(Collectors.toCollection(ArrayList::new));
     }
 
     // ================= HELPERS =================
+
+    private String normalizeFilterParam(String val) {
+        return (val != null && !"ALL".equalsIgnoreCase(val) && !val.isBlank()) ? val.trim().toUpperCase() : null;
+    }
+
+    private Specification<Post> buildAdminPostSpec(String st, String cat, String kw, LocalDate startDate, LocalDate endDate) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (st != null) {
+                predicates.add(cb.equal(root.get("status"), st));
+            }
+            if (cat != null) {
+                predicates.add(cb.equal(root.get("category"), cat));
+            }
+            if (kw != null) {
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("title")), kw),
+                        cb.like(cb.lower(root.get("summary")), kw),
+                        cb.like(cb.lower(root.get("authorName")), kw)
+                ));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(LocalTime.MAX)));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
 
     private String getCategoryDisplayName(String cat) {
         if (cat == null) return "Tin tức";
@@ -320,7 +332,7 @@ public class PostServiceImpl implements PostService {
         String nowhitespace = WHITESPACE.matcher(text).replaceAll("-");
         String normalized = Normalizer.normalize(nowhitespace, Normalizer.Form.NFD);
         String slug = NONLATIN.matcher(normalized).replaceAll("");
-        slug = slug.replaceAll("-+", "-").replaceAll("^-|-$", "").toLowerCase(Locale.ENGLISH);
+        slug = slug.replaceAll("-+", "-").replaceAll("^-+", "").replaceAll("-+$", "").toLowerCase(Locale.ENGLISH);
         return slug.isBlank() ? "bai-viet-" + System.currentTimeMillis() : slug;
     }
 

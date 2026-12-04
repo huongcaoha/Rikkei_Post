@@ -39,26 +39,10 @@ public class CloudinaryUploadService {
             throw new IllegalArgumentException("Dung lượng ảnh vượt quá giới hạn tối đa 10MB!");
         }
 
-        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "image";
-        int dotIdx = originalName.lastIndexOf('.');
-        String ext = (dotIdx > 0 && dotIdx < originalName.length() - 1)
-                ? originalName.substring(dotIdx + 1).toLowerCase()
-                : "";
-        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
-        boolean mimeAllowed = ALLOWED_IMAGE_TYPES.contains(contentType);
-        boolean fallbackExtAllowed = ("application/octet-stream".equals(contentType) || contentType.isBlank())
-                && ALLOWED_IMAGE_EXTENSIONS.contains(ext);
-        if (!mimeAllowed && !fallbackExtAllowed) {
-            throw new IllegalArgumentException("Định dạng file không hỗ trợ! Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc GIF.");
-        }
-
-        String baseName = (dotIdx > 0 ? originalName.substring(0, dotIdx) : originalName)
-                .replaceAll("[^a-zA-Z0-9_-]", "_")
-                .toLowerCase();
-        if (baseName.isBlank()) {
-            baseName = "img";
-        }
-        String publicId = baseName + "_" + UUID.randomUUID().toString().substring(0, 8);
+        String rawName = file.getOriginalFilename();
+        String originalName = (rawName != null && !rawName.isBlank()) ? rawName : "image";
+        String ext = validateAllowedImage(file, originalName);
+        String publicId = buildSafePublicId(originalName, ext);
         String targetFolder = (folder != null && !folder.isBlank()) ? folder.trim() : "rikkei-post/posts";
 
         Map<String, Object> uploadParams = ObjectUtils.asMap(
@@ -73,5 +57,31 @@ public class CloudinaryUploadService {
         String url = secureUrl != null ? secureUrl.toString() : result.get("url").toString();
         log.info("☁️ Đã tải ảnh lên Cloudinary thành công: {} -> {}", originalName, url);
         return url;
+    }
+
+    private String validateAllowedImage(MultipartFile file, String originalName) {
+        int dotIdx = originalName.lastIndexOf('.');
+        String ext = (dotIdx > 0 && dotIdx < originalName.length() - 1)
+                ? originalName.substring(dotIdx + 1).toLowerCase()
+                : "";
+        String rawContentType = file.getContentType();
+        String contentType = rawContentType != null ? rawContentType.toLowerCase() : "";
+        boolean mimeAllowed = ALLOWED_IMAGE_TYPES.contains(contentType);
+        boolean fallbackExtAllowed = ("application/octet-stream".equals(contentType) || contentType.isBlank())
+                && ALLOWED_IMAGE_EXTENSIONS.contains(ext);
+        if (!mimeAllowed && !fallbackExtAllowed) {
+            throw new IllegalArgumentException("Định dạng file không hỗ trợ! Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc GIF.");
+        }
+        return ext;
+    }
+
+    private String buildSafePublicId(String originalName, String ext) {
+        int dotIdx = originalName.lastIndexOf('.');
+        String stem = dotIdx > 0 ? originalName.substring(0, dotIdx) : originalName;
+        String baseName = stem.replaceAll("[^a-zA-Z0-9_-]", "_").toLowerCase();
+        if (baseName.isBlank()) {
+            baseName = ext.isBlank() ? "img" : "img_" + ext;
+        }
+        return baseName + "_" + UUID.randomUUID().toString().substring(0, 8);
     }
 }

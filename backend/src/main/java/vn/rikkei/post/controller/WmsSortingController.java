@@ -15,6 +15,7 @@ import vn.rikkei.post.repository.ProvinceRepository;
 import vn.rikkei.post.repository.WarehouseRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/wms/sorting")
@@ -22,6 +23,8 @@ import java.util.List;
 @Slf4j
 @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
 public class WmsSortingController {
+
+    private static final String WH_TYPE_SPOKE = "SPOKE_POST_OFFICE";
 
     private final OrderRepository orderRepository;
     private final WarehouseRepository warehouseRepository;
@@ -33,33 +36,17 @@ public class WmsSortingController {
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng với mã vận đơn: " + cleanCode));
 
-        String provName = null;
-        if (order.getReceiverProvinceId() != null) {
-            provName = provinceRepository.findById(order.getReceiverProvinceId())
-                    .map(Province::getName)
-                    .orElse("Hà Nội");
-        }
+        String provName = resolveProvinceName(order.getReceiverProvinceId(), "Hà Nội");
+        String senderProvName = resolveProvinceName(order.getSenderProvinceId(), null);
 
-        String senderProvName = null;
-        if (order.getSenderProvinceId() != null) {
-            senderProvName = provinceRepository.findById(order.getSenderProvinceId())
-                    .map(Province::getName)
-                    .orElse(null);
-        }
-
-        // Tìm Bưu cục điểm cuối (Last-mile Spoke Post Office) sẽ phụ trách giao đơn cho khách
         Warehouse destPostOffice = resolveDestinationPostOffice(order);
-
         String binCode = "LỒNG-" + (destPostOffice != null ? destPostOffice.getCode() : "CHUNG");
-        String zoneName = (provName != null ? provName.toUpperCase() : "VIỆT NAM") + " - " + (destPostOffice != null ? destPostOffice.getName() : "BƯU CỤC PHÁT");
-        String suggestedAction = "Phân loại vào " + binCode + " (Chuyển tiếp tới " + (destPostOffice != null ? destPostOffice.getName() : "bưu cục giao") + ")";
+        String poName = destPostOffice != null ? destPostOffice.getName() : null;
+        String zoneName = (provName != null ? provName.toUpperCase() : "VIỆT NAM") + " - " + (poName != null ? poName : "BƯU CỤC PHÁT");
+        String suggestedAction = "Phân loại vào " + binCode + " (Chuyển tiếp tới " + (poName != null ? poName : "bưu cục giao") + ")";
 
-        Double recLat = order.getReceiverLat();
-        Double recLng = order.getReceiverLng();
-        if ((recLat == null || recLng == null) && destPostOffice != null) {
-            recLat = destPostOffice.getLatitude();
-            recLng = destPostOffice.getLongitude();
-        }
+        Double recLat = order.getReceiverLat() != null ? order.getReceiverLat() : getPoLat(destPostOffice);
+        Double recLng = order.getReceiverLng() != null ? order.getReceiverLng() : getPoLng(destPostOffice);
 
         SmartSortingResponse response = SmartSortingResponse.builder()
                 .trackingCode(order.getTrackingCode())
@@ -84,68 +71,90 @@ public class WmsSortingController {
                 .receiverLng(recLng)
                 .destinationPostOfficeId(destPostOffice != null ? destPostOffice.getId() : null)
                 .destinationPostOfficeCode(destPostOffice != null ? destPostOffice.getCode() : null)
-                .destinationPostOfficeName(destPostOffice != null ? destPostOffice.getName() : null)
+                .destinationPostOfficeName(poName)
                 .destinationPostOfficeAddress(destPostOffice != null ? destPostOffice.getAddress() : null)
-                .destinationPostOfficeLat(destPostOffice != null ? destPostOffice.getLatitude() : 21.0285)
-                .destinationPostOfficeLng(destPostOffice != null ? destPostOffice.getLongitude() : 105.8542)
+                .destinationPostOfficeLat(getPoLat(destPostOffice) != null ? getPoLat(destPostOffice) : 21.0285)
+                .destinationPostOfficeLng(getPoLng(destPostOffice) != null ? getPoLng(destPostOffice) : 105.8542)
                 .sortingZone(zoneName)
                 .suggestedBinCode(binCode)
                 .suggestedAction(suggestedAction)
                 .build();
 
-        log.info("Phân loại đơn hàng {} -> Đích phát: {} ({})", cleanCode, response.getDestinationPostOfficeName(), binCode);
+        log.info("Phân loại đơn hàng {} -> Đích phát: {} ({})", cleanCode, poName, binCode);
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    private String resolveProvinceName(Integer provinceId, String defaultVal) {
+        if (provinceId == null) {
+            return defaultVal;
+        }
+        return provinceRepository.findById(provinceId)
+                .map(Province::getName)
+                .orElse(defaultVal);
+    }
+
+    private Double getPoLat(Warehouse wh) {
+        return wh != null ? wh.getLatitude() : null;
+    }
+
+    private Double getPoLng(Warehouse wh) {
+        return wh != null ? wh.getLongitude() : null;
     }
 
     private Warehouse resolveDestinationPostOffice(Order order) {
         List<Warehouse> warehouses = warehouseRepository.findAll();
+        Warehouse byDistrictKeyword = matchWarehouseByDistrictKeyword(order, warehouses);
+        if (byDistrictKeyword != null) {
+            return byDistrictKeyword;
+        }
 
-        // 1. Nếu địa chỉ nhận chứa từ khóa Hoài Đức
+        if (order.getAssignedPostOfficeId() != null) {
+            Warehouse assignedWh = warehouseRepository.findById(order.getAssignedPostOfficeId()).orElse(null);
+            if (assignedWh != null && WH_TYPE_SPOKE.equalsIgnoreCase(assignedWh.getType())) {
+                return assignedWh;
+            }
+        }
+
+        if (order.getReceiverProvinceId() != null) {
+            Optional<Warehouse> provSpoke = warehouses.stream()
+                    .filter(w -> order.getReceiverProvinceId().equals(w.getProvinceId())
+                            && WH_TYPE_SPOKE.equalsIgnoreCase(w.getType()))
+                    .findFirst();
+            if (provSpoke.isPresent()) {
+                return provSpoke.get();
+            }
+        }
+
+        return warehouses.stream()
+                .filter(w -> WH_TYPE_SPOKE.equalsIgnoreCase(w.getType()))
+                .findFirst()
+                .orElse(warehouses.isEmpty() ? null : warehouses.get(0));
+    }
+
+    private Warehouse matchWarehouseByDistrictKeyword(Order order, List<Warehouse> warehouses) {
         String recAddr = (order.getReceiverAddress() != null ? order.getReceiverAddress() : "")
                 + " " + (order.getReceiverWardName() != null ? order.getReceiverWardName() : "");
         String lowerAddr = recAddr.toLowerCase();
 
         if (lowerAddr.contains("hoài đức") || lowerAddr.contains("hoai duc")) {
-            Warehouse hd = warehouses.stream()
-                    .filter(w -> w.getCode() != null && w.getCode().toUpperCase().contains("HOAIDUC"))
-                    .findFirst().orElse(null);
-            if (hd != null) return hd;
+            return findFirstByCodeKeyword(warehouses, "HOAIDUC");
         }
-
         if (lowerAddr.contains("hai bà trưng") || lowerAddr.contains("hai ba trung")) {
-            Warehouse hbt = warehouses.stream()
-                    .filter(w -> w.getCode() != null && w.getCode().toUpperCase().contains("HBT"))
+            return findFirstByCodeKeyword(warehouses, "HBT");
+        }
+        if (lowerAddr.contains("cầu giấy") || lowerAddr.contains("cau giay")
+                || lowerAddr.contains("duy tân") || lowerAddr.contains("dịch vọng")) {
+            return warehouses.stream()
+                    .filter(w -> w.getCode() != null && (w.getCode().toUpperCase().contains("CG")
+                            || w.getName().toLowerCase().contains("cầu giấy")))
                     .findFirst().orElse(null);
-            if (hbt != null) return hbt;
         }
+        return null;
+    }
 
-        if (lowerAddr.contains("cầu giấy") || lowerAddr.contains("cau giay") || lowerAddr.contains("duy tân") || lowerAddr.contains("dịch vọng")) {
-            Warehouse cg = warehouses.stream()
-                    .filter(w -> w.getCode() != null && (w.getCode().toUpperCase().contains("CG") || w.getName().toLowerCase().contains("cầu giấy")))
-                    .findFirst().orElse(null);
-            if (cg != null) return cg;
-        }
-
-        // 2. Nếu order có assignedPostOfficeId là bưu cục SPOKE_POST_OFFICE
-        if (order.getAssignedPostOfficeId() != null) {
-            Warehouse assignedWh = warehouseRepository.findById(order.getAssignedPostOfficeId()).orElse(null);
-            if (assignedWh != null && "SPOKE_POST_OFFICE".equalsIgnoreCase(assignedWh.getType())) {
-                return assignedWh;
-            }
-        }
-
-        // 3. Lấy spoke warehouse theo tỉnh nhận
-        if (order.getReceiverProvinceId() != null) {
-            Warehouse provSpoke = warehouses.stream()
-                    .filter(w -> order.getReceiverProvinceId().equals(w.getProvinceId()) && "SPOKE_POST_OFFICE".equalsIgnoreCase(w.getType()))
-                    .findFirst().orElse(null);
-            if (provSpoke != null) return provSpoke;
-        }
-
-        // 4. Default HUB hoặc kho đầu tiên
+    private Warehouse findFirstByCodeKeyword(List<Warehouse> warehouses, String codeKeyword) {
         return warehouses.stream()
-                .filter(w -> "SPOKE_POST_OFFICE".equalsIgnoreCase(w.getType()))
-                .findFirst()
-                .orElse(warehouses.isEmpty() ? null : warehouses.get(0));
+                .filter(w -> w.getCode() != null && w.getCode().toUpperCase().contains(codeKeyword))
+                .findFirst().orElse(null);
     }
 }

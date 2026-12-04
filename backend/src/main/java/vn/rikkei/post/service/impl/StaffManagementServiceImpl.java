@@ -27,6 +27,15 @@ import java.util.stream.Collectors;
 @Slf4j
 public class StaffManagementServiceImpl implements StaffManagementService {
 
+    private static final String ROLE_ADMIN = "ROLE_ADMIN";
+    private static final String ROLE_BRANCH_MANAGER = "ROLE_BRANCH_MANAGER";
+    private static final String ROLE_POST_OFFICE_MANAGER = "ROLE_POST_OFFICE_MANAGER";
+    private static final String ROLE_SHIPPER = "ROLE_SHIPPER";
+    private static final String ROLE_WAREHOUSE_STAFF = "ROLE_WAREHOUSE_STAFF";
+    private static final String ROLE_TRUCK_DRIVER = "ROLE_TRUCK_DRIVER";
+    private static final String ROLE_MERCHANT = "ROLE_MERCHANT";
+    private static final String ERR_STAFF_NOT_FOUND = "Không tìm thấy nhân viên với ID: ";
+
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final ProvinceRepository provinceRepository;
@@ -36,8 +45,7 @@ public class StaffManagementServiceImpl implements StaffManagementService {
 
     @Override
     public List<String> getAssignableRoles(CustomUserDetails currentUser) {
-        if (hasRole(currentUser, "ROLE_ADMIN")) {
-            // Admin có quyền phân quyền tất cả vai trò động được lưu trong hệ thống
+        if (hasRole(currentUser, ROLE_ADMIN)) {
             List<String> dbRoles = roleRepository.findAll().stream()
                     .map(Role::getRoleName)
                     .sorted()
@@ -45,13 +53,12 @@ public class StaffManagementServiceImpl implements StaffManagementService {
             if (!dbRoles.isEmpty()) {
                 return dbRoles;
             }
-            return List.of("ROLE_ADMIN", "ROLE_INVENTORY_MANAGER", "ROLE_ACCOUNTANT", "ROLE_BRANCH_MANAGER", "ROLE_POST_OFFICE_MANAGER", "ROLE_SHIPPER", "ROLE_WAREHOUSE_STAFF", "ROLE_TRUCK_DRIVER", "ROLE_MERCHANT");
-        } else if (hasRole(currentUser, "ROLE_BRANCH_MANAGER")) {
-            // Quản lý chi nhánh có quyền tạo các tài khoản cấp thấp hơn thuộc địa bàn
-            return List.of("ROLE_POST_OFFICE_MANAGER", "ROLE_SHIPPER", "ROLE_WAREHOUSE_STAFF", "ROLE_TRUCK_DRIVER");
-        } else if (hasRole(currentUser, "ROLE_POST_OFFICE_MANAGER")) {
-            // Quản lý bưu cục tạo shipper, nhân viên kho và tài xế xe tải
-            return List.of("ROLE_SHIPPER", "ROLE_WAREHOUSE_STAFF", "ROLE_TRUCK_DRIVER");
+            return List.of(ROLE_ADMIN, "ROLE_INVENTORY_MANAGER", "ROLE_ACCOUNTANT", ROLE_BRANCH_MANAGER,
+                    ROLE_POST_OFFICE_MANAGER, ROLE_SHIPPER, ROLE_WAREHOUSE_STAFF, ROLE_TRUCK_DRIVER, ROLE_MERCHANT);
+        } else if (hasRole(currentUser, ROLE_BRANCH_MANAGER)) {
+            return List.of(ROLE_POST_OFFICE_MANAGER, ROLE_SHIPPER, ROLE_WAREHOUSE_STAFF, ROLE_TRUCK_DRIVER);
+        } else if (hasRole(currentUser, ROLE_POST_OFFICE_MANAGER)) {
+            return List.of(ROLE_SHIPPER, ROLE_WAREHOUSE_STAFF, ROLE_TRUCK_DRIVER);
         }
         return Collections.emptyList();
     }
@@ -61,59 +68,56 @@ public class StaffManagementServiceImpl implements StaffManagementService {
     public List<StaffUserResponse> getStaffList(CustomUserDetails currentUser, String roleFilter, Integer provinceFilter, Long postOfficeFilter) {
         List<User> users = userRepository.findAll();
 
-        // Lọc người dùng không phải là khách hàng vãng lai (loại trừ tài khoản chỉ có ROLE_MERCHANT đơn thuần nếu cần)
         List<User> staffUsers = users.stream()
                 .filter(u -> u.getRoles().stream().anyMatch(r ->
-                        !r.getRoleName().equals("ROLE_MERCHANT") || u.getRoles().size() > 1 || r.getRoleName().equals("ROLE_ADMIN")
+                        !r.getRoleName().equals(ROLE_MERCHANT) || u.getRoles().size() > 1 || r.getRoleName().equals(ROLE_ADMIN)
                 ))
-                .collect(Collectors.toList());
+                .toList();
 
-        // Phân quyền dữ liệu theo vai trò người gọi:
-        boolean isAdmin = hasRole(currentUser, "ROLE_ADMIN");
-        boolean isBranchManager = hasRole(currentUser, "ROLE_BRANCH_MANAGER");
-        boolean isPostOfficeManager = hasRole(currentUser, "ROLE_POST_OFFICE_MANAGER");
+        boolean isAdmin = hasRole(currentUser, ROLE_ADMIN);
+        boolean isBranchManager = hasRole(currentUser, ROLE_BRANCH_MANAGER);
+        boolean isPostOfficeManager = hasRole(currentUser, ROLE_POST_OFFICE_MANAGER);
 
         if (isBranchManager && !isAdmin) {
             Integer managedProvId = getManagedProvinceId(currentUser);
             if (managedProvId != null) {
                 staffUsers = staffUsers.stream()
                         .filter(u -> managedProvId.equals(u.getManagedProvinceId()))
-                        .collect(Collectors.toList());
+                        .toList();
             }
         } else if (isPostOfficeManager && !isAdmin) {
             Long assignedPoId = getAssignedPostOfficeId(currentUser);
             if (assignedPoId != null) {
                 staffUsers = staffUsers.stream()
                         .filter(u -> assignedPoId.equals(u.getAssignedPostOfficeId()))
-                        .collect(Collectors.toList());
+                        .toList();
             }
         }
 
-        // Áp dụng filters tùy chọn
         if (roleFilter != null && !roleFilter.isBlank() && !roleFilter.equals("ALL")) {
             staffUsers = staffUsers.stream()
                     .filter(u -> u.getRoles().stream().anyMatch(r -> r.getRoleName().equalsIgnoreCase(roleFilter)))
-                    .collect(Collectors.toList());
+                    .toList();
         }
         if (provinceFilter != null) {
             staffUsers = staffUsers.stream()
                     .filter(u -> provinceFilter.equals(u.getManagedProvinceId()))
-                    .collect(Collectors.toList());
+                    .toList();
         }
         if (postOfficeFilter != null) {
             staffUsers = staffUsers.stream()
                     .filter(u -> postOfficeFilter.equals(u.getAssignedPostOfficeId()))
-                    .collect(Collectors.toList());
+                    .toList();
         }
 
-        return staffUsers.stream().map(this::mapToResponse).collect(Collectors.toList());
+        return staffUsers.stream().map(this::mapToResponse).toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public StaffUserResponse getStaffById(Long id, CustomUserDetails currentUser) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên với ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_STAFF_NOT_FOUND + id));
         checkAccessPermission(user, currentUser);
         return mapToResponse(user);
     }
@@ -121,34 +125,61 @@ public class StaffManagementServiceImpl implements StaffManagementService {
     @Override
     @Transactional
     public StaffUserResponse createStaff(CreateStaffRequest request, CustomUserDetails currentUser) {
-        boolean isAdmin = hasRole(currentUser, "ROLE_ADMIN");
-        boolean isBranchManager = hasRole(currentUser, "ROLE_BRANCH_MANAGER");
-        boolean isPostOfficeManager = hasRole(currentUser, "ROLE_POST_OFFICE_MANAGER");
+        boolean isAdmin = hasRole(currentUser, ROLE_ADMIN);
+        boolean isBranchManager = hasRole(currentUser, ROLE_BRANCH_MANAGER);
+        boolean isPostOfficeManager = hasRole(currentUser, ROLE_POST_OFFICE_MANAGER);
 
         List<String> effectiveRoles = request.getRoles();
         if (effectiveRoles == null || effectiveRoles.isEmpty()) {
             throw new IllegalArgumentException("Phải chọn ít nhất một vai trò (Role)");
         }
 
-        // Kiểm tra phân quyền tạo vai trò:
-        // 1. Chỉ Admin mới được phép tạo tài khoản có ROLE_ADMIN
+        validateAssignableRolePermissions(effectiveRoles, isAdmin, isBranchManager, isPostOfficeManager);
+        Set<Role> roles = resolveOrCreateRoles(effectiveRoles);
+
+        Integer managedProvId = (isBranchManager && !isAdmin)
+                ? getManagedProvinceId(currentUser)
+                : request.getManagedProvinceId();
+        Long assignedPoId = resolveAssignedPostOfficeId(request.getAssignedPostOfficeId(), roles, isAdmin, isPostOfficeManager, currentUser);
+
+        String provName = managedProvId != null
+                ? provinceRepository.findById(managedProvId).map(Province::getName).orElse(null)
+                : null;
+        String poName = assignedPoId != null
+                ? warehouseRepository.findById(assignedPoId).map(Warehouse::getName).orElse(null)
+                : null;
+
+        Optional<User> existingUserOpt = userRepository.findByUsername(request.getUsername());
+        User userToSave = existingUserOpt
+                .map(existing -> upgradeMerchantToStaff(existing, request, roles, managedProvId, provName, assignedPoId, poName))
+                .orElseGet(() -> buildNewStaffUser(request, roles, managedProvId, provName, assignedPoId, poName));
+
+        User saved = userRepository.save(userToSave);
+        log.info("Đã tạo/phân quyền nhân viên: {} ({}) bởi user: {}", saved.getFullName(), saved.getUsername(), currentUser.getUsername());
+        return mapToResponse(saved);
+    }
+
+    private void validateAssignableRolePermissions(
+            List<String> effectiveRoles,
+            boolean isAdmin,
+            boolean isBranchManager,
+            boolean isPostOfficeManager
+    ) {
         for (String rName : effectiveRoles) {
-            if ("ROLE_ADMIN".equalsIgnoreCase(rName) && !isAdmin) {
+            if (ROLE_ADMIN.equalsIgnoreCase(rName) && !isAdmin) {
                 throw new IllegalArgumentException("Không được phép tạo tài khoản với quyền Quản trị viên (ROLE_ADMIN)!");
             }
-            if (isBranchManager && !isAdmin) {
-                // Quản lý chi nhánh chỉ được tạo role cấp thấp hơn (quản lý kho bưu cục, shipper, nhân viên kho)
-                if ("ROLE_BRANCH_MANAGER".equalsIgnoreCase(rName)) {
-                    throw new IllegalArgumentException("Quản lý chi nhánh không được phép tạo tài khoản Quản lý chi nhánh khác!");
-                }
+            if (isBranchManager && !isAdmin && ROLE_BRANCH_MANAGER.equalsIgnoreCase(rName)) {
+                throw new IllegalArgumentException("Quản lý chi nhánh không được phép tạo tài khoản Quản lý chi nhánh khác!");
             }
-            if (isPostOfficeManager && !isAdmin) {
-                if ("ROLE_BRANCH_MANAGER".equalsIgnoreCase(rName) || "ROLE_POST_OFFICE_MANAGER".equalsIgnoreCase(rName)) {
-                    throw new IllegalArgumentException("Quản lý bưu cục chỉ được tạo nhân viên bưu tá (Shipper) hoặc nhân viên kho!");
-                }
+            if (isPostOfficeManager && !isAdmin
+                    && (ROLE_BRANCH_MANAGER.equalsIgnoreCase(rName) || ROLE_POST_OFFICE_MANAGER.equalsIgnoreCase(rName))) {
+                throw new IllegalArgumentException("Quản lý bưu cục chỉ được tạo nhân viên bưu tá (Shipper) hoặc nhân viên kho!");
             }
         }
+    }
 
+    private Set<Role> resolveOrCreateRoles(List<String> effectiveRoles) {
         Set<Role> roles = new HashSet<>();
         for (String roleName : effectiveRoles) {
             Role role = roleRepository.findByRoleName(roleName.toUpperCase())
@@ -158,150 +189,115 @@ public class StaffManagementServiceImpl implements StaffManagementService {
                             .build()));
             roles.add(role);
         }
+        return roles;
+    }
 
-        Integer managedProvId = request.getManagedProvinceId();
-        if (isBranchManager && !isAdmin) {
-            managedProvId = getManagedProvinceId(currentUser);
+    private Long resolveAssignedPostOfficeId(
+            Long requestPoId,
+            Set<Role> roles,
+            boolean isAdmin,
+            boolean isPostOfficeManager,
+            CustomUserDetails currentUser
+    ) {
+        if (roles.stream().anyMatch(r -> ROLE_BRANCH_MANAGER.equalsIgnoreCase(r.getRoleName()))) {
+            return null;
         }
+        return (isPostOfficeManager && !isAdmin) ? getAssignedPostOfficeId(currentUser) : requestPoId;
+    }
 
-        Long assignedPoId = request.getAssignedPostOfficeId();
-        if (isPostOfficeManager && !isAdmin) {
-            assignedPoId = getAssignedPostOfficeId(currentUser);
+    private User upgradeMerchantToStaff(
+            User existing,
+            CreateStaffRequest request,
+            Set<Role> roles,
+            Integer managedProvId,
+            String provName,
+            Long assignedPoId,
+            String poName
+    ) {
+        boolean isStaffAlready = existing.getRoles().stream()
+                .anyMatch(r -> !r.getRoleName().equals(ROLE_MERCHANT));
+        if (isStaffAlready) {
+            throw new IllegalArgumentException("Tên đăng nhập '" + request.getUsername() + "' đã tồn tại trong danh sách nhân sự!");
         }
-
-        // Quản lý chi nhánh quản lý toàn bộ các bưu cục thuộc chi nhánh tỉnh đó, không gán bưu cục lẻ
-        if (roles.stream().anyMatch(r -> "ROLE_BRANCH_MANAGER".equalsIgnoreCase(r.getRoleName()))) {
-            assignedPoId = null;
+        if (request.getPhoneNumber() != null && !request.getPhoneNumber().equals(existing.getPhoneNumber())
+                && userRepository.existsByPhoneNumber(request.getPhoneNumber())) {
+            throw new IllegalArgumentException("Số điện thoại '" + request.getPhoneNumber() + "' đã được sử dụng bởi tài khoản khác!");
         }
-
-        String provName = null;
-        if (managedProvId != null) {
-            provName = provinceRepository.findById(managedProvId).map(Province::getName).orElse(null);
+        if (request.getEmail() != null && !request.getEmail().equalsIgnoreCase(existing.getEmail())
+                && userRepository.existsByEmail(request.getEmail())) {
+            throw new IllegalArgumentException("Email '" + request.getEmail() + "' đã được sử dụng bởi tài khoản khác!");
         }
-
-        String poName = null;
-        if (assignedPoId != null) {
-            poName = warehouseRepository.findById(assignedPoId).map(Warehouse::getName).orElse(null);
+        existing.setFullName(request.getFullName());
+        if (request.getPhoneNumber() != null && !request.getPhoneNumber().isBlank()) {
+            existing.setPhoneNumber(request.getPhoneNumber());
         }
-
-        // Kiểm tra tài khoản đã tồn tại hay chưa
-        Optional<User> existingUserOpt = userRepository.findByUsername(request.getUsername());
-        User userToSave;
-        if (existingUserOpt.isPresent()) {
-            User existing = existingUserOpt.get();
-            boolean isStaffAlready = existing.getRoles().stream()
-                    .anyMatch(r -> !r.getRoleName().equals("ROLE_MERCHANT"));
-            if (isStaffAlready) {
-                throw new IllegalArgumentException("Tên đăng nhập '" + request.getUsername() + "' đã tồn tại trong danh sách nhân sự!");
-            }
-            // Tài khoản khách hàng/Shop được Admin cấp thêm quyền nhân sự
-            if (request.getPhoneNumber() != null && !request.getPhoneNumber().equals(existing.getPhoneNumber())
-                    && userRepository.existsByPhoneNumber(request.getPhoneNumber())) {
-                throw new IllegalArgumentException("Số điện thoại '" + request.getPhoneNumber() + "' đã được sử dụng bởi tài khoản khác!");
-            }
-            if (request.getEmail() != null && !request.getEmail().equalsIgnoreCase(existing.getEmail())
-                    && userRepository.existsByEmail(request.getEmail())) {
-                throw new IllegalArgumentException("Email '" + request.getEmail() + "' đã được sử dụng bởi tài khoản khác!");
-            }
-            userToSave = existing;
-            userToSave.setFullName(request.getFullName());
-            if (request.getPhoneNumber() != null && !request.getPhoneNumber().isBlank()) {
-                userToSave.setPhoneNumber(request.getPhoneNumber());
-            }
-            if (request.getEmail() != null && !request.getEmail().isBlank()) {
-                userToSave.setEmail(request.getEmail());
-            }
-            if (request.getPassword() != null && !request.getPassword().isBlank()) {
-                userToSave.setPassword(passwordEncoder.encode(request.getPassword()));
-            }
-            userToSave.getRoles().addAll(roles);
-            userToSave.setManagedProvinceId(managedProvId);
-            userToSave.setManagedProvinceName(provName);
-            userToSave.setAssignedPostOfficeId(assignedPoId);
-            userToSave.setPostOfficeName(poName);
-            userToSave.setIsActive(true);
-        } else {
-            // Người dùng hoàn toàn mới
-            if (userRepository.existsByPhoneNumber(request.getPhoneNumber())) {
-                throw new IllegalArgumentException("Số điện thoại '" + request.getPhoneNumber() + "' đã được sử dụng!");
-            }
-            if (userRepository.existsByEmail(request.getEmail())) {
-                throw new IllegalArgumentException("Email '" + request.getEmail() + "' đã được sử dụng!");
-            }
-            userToSave = User.builder()
-                    .username(request.getUsername())
-                    .password(passwordEncoder.encode(request.getPassword()))
-                    .fullName(request.getFullName())
-                    .phoneNumber(request.getPhoneNumber())
-                    .email(request.getEmail())
-                    .roles(roles)
-                    .managedProvinceId(managedProvId)
-                    .managedProvinceName(provName)
-                    .assignedPostOfficeId(assignedPoId)
-                    .postOfficeName(poName)
-                    .isActive(true)
-                    .build();
+        if (request.getEmail() != null && !request.getEmail().isBlank()) {
+            existing.setEmail(request.getEmail());
         }
+        if (request.getPassword() != null && !request.getPassword().isBlank()) {
+            existing.setPassword(passwordEncoder.encode(request.getPassword()));
+        }
+        existing.getRoles().addAll(roles);
+        existing.setManagedProvinceId(managedProvId);
+        existing.setManagedProvinceName(provName);
+        existing.setAssignedPostOfficeId(assignedPoId);
+        existing.setPostOfficeName(poName);
+        existing.setIsActive(true);
+        return existing;
+    }
 
-        User saved = userRepository.save(userToSave);
-        log.info("Đã tạo/phân quyền nhân viên: {} ({}) bởi user: {}", saved.getFullName(), saved.getUsername(), currentUser.getUsername());
-        return mapToResponse(saved);
+    private User buildNewStaffUser(
+            CreateStaffRequest request,
+            Set<Role> roles,
+            Integer managedProvId,
+            String provName,
+            Long assignedPoId,
+            String poName
+    ) {
+        if (userRepository.existsByPhoneNumber(request.getPhoneNumber())) {
+            throw new IllegalArgumentException("Số điện thoại '" + request.getPhoneNumber() + "' đã được sử dụng!");
+        }
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new IllegalArgumentException("Email '" + request.getEmail() + "' đã được sử dụng!");
+        }
+        return User.builder()
+                .username(request.getUsername())
+                .password(passwordEncoder.encode(request.getPassword()))
+                .fullName(request.getFullName())
+                .phoneNumber(request.getPhoneNumber())
+                .email(request.getEmail())
+                .roles(roles)
+                .managedProvinceId(managedProvId)
+                .managedProvinceName(provName)
+                .assignedPostOfficeId(assignedPoId)
+                .postOfficeName(poName)
+                .isActive(true)
+                .build();
     }
 
     @Override
     @Transactional
     public StaffUserResponse updateStaff(Long id, UpdateStaffRequest request, CustomUserDetails currentUser) {
-        if (!hasRole(currentUser, "ROLE_ADMIN")) {
+        if (!hasRole(currentUser, ROLE_ADMIN)) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Từ chối quyền hạn: Quản lý chi nhánh và Quản lý bưu cục chỉ có quyền tạo tài khoản nhân viên mới, không có quyền chỉnh sửa thông tin của các tài khoản khác!");
         }
 
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên với ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_STAFF_NOT_FOUND + id));
 
         checkAccessPermission(user, currentUser);
+        applyBasicStaffUpdates(user, request);
+        applyStaffRoleUpdates(user, request.getRoles(), currentUser);
 
-        boolean isAdmin = hasRole(currentUser, "ROLE_ADMIN");
-        boolean isBranchManager = hasRole(currentUser, "ROLE_BRANCH_MANAGER");
-
-        if (request.getFullName() != null) user.setFullName(request.getFullName());
-        if (request.getPhoneNumber() != null) user.setPhoneNumber(request.getPhoneNumber());
-        if (request.getEmail() != null) user.setEmail(request.getEmail());
-        if (request.getIsActive() != null) user.setIsActive(request.getIsActive());
-
-        String pwd = request.getEffectivePassword();
-        if (pwd != null && !pwd.isBlank()) {
-            user.setPassword(passwordEncoder.encode(pwd));
-        }
-
-        // Cập nhật Roles
-        List<String> reqRoles = request.getRoles();
-        if (reqRoles != null && !reqRoles.isEmpty()) {
-            for (String rName : reqRoles) {
-                if ("ROLE_ADMIN".equalsIgnoreCase(rName) && !isAdmin) {
-                    throw new IllegalArgumentException("Không được gán quyền ROLE_ADMIN!");
-                }
-                if (isBranchManager && !isAdmin && "ROLE_BRANCH_MANAGER".equalsIgnoreCase(rName)) {
-                    throw new IllegalArgumentException("Không được cấp quyền Quản lý chi nhánh!");
-                }
-            }
-
-            Set<Role> newRoles = new HashSet<>();
-            for (String rName : reqRoles) {
-                Role r = roleRepository.findByRoleName(rName.toUpperCase()).orElse(null);
-                if (r != null) newRoles.add(r);
-            }
-            user.setRoles(newRoles);
-        }
-
-        if (isAdmin && request.getManagedProvinceId() != null) {
+        if (request.getManagedProvinceId() != null) {
             user.setManagedProvinceId(request.getManagedProvinceId());
             user.setManagedProvinceName(provinceRepository.findById(request.getManagedProvinceId())
                     .map(Province::getName).orElse(null));
         }
 
         boolean isBranchManagerRole = user.getRoles().stream()
-                .anyMatch(r -> "ROLE_BRANCH_MANAGER".equalsIgnoreCase(r.getRoleName()));
+                .anyMatch(r -> ROLE_BRANCH_MANAGER.equalsIgnoreCase(r.getRoleName()));
 
         if (isBranchManagerRole) {
             user.setAssignedPostOfficeId(null);
@@ -316,16 +312,50 @@ public class StaffManagementServiceImpl implements StaffManagementService {
         return mapToResponse(saved);
     }
 
+    private void applyBasicStaffUpdates(User user, UpdateStaffRequest request) {
+        if (request.getFullName() != null) user.setFullName(request.getFullName());
+        if (request.getPhoneNumber() != null) user.setPhoneNumber(request.getPhoneNumber());
+        if (request.getEmail() != null) user.setEmail(request.getEmail());
+        if (request.getIsActive() != null) user.setIsActive(request.getIsActive());
+
+        String pwd = request.getEffectivePassword();
+        if (pwd != null && !pwd.isBlank()) {
+            user.setPassword(passwordEncoder.encode(pwd));
+        }
+    }
+
+    private void applyStaffRoleUpdates(User user, List<String> reqRoles, CustomUserDetails currentUser) {
+        if (reqRoles == null || reqRoles.isEmpty()) {
+            return;
+        }
+        boolean isAdmin = hasRole(currentUser, ROLE_ADMIN);
+        boolean isBranchManager = hasRole(currentUser, ROLE_BRANCH_MANAGER);
+        for (String rName : reqRoles) {
+            if (ROLE_ADMIN.equalsIgnoreCase(rName) && !isAdmin) {
+                throw new IllegalArgumentException("Không được gán quyền ROLE_ADMIN!");
+            }
+            if (isBranchManager && !isAdmin && ROLE_BRANCH_MANAGER.equalsIgnoreCase(rName)) {
+                throw new IllegalArgumentException("Không được cấp quyền Quản lý chi nhánh!");
+            }
+        }
+
+        Set<Role> newRoles = new HashSet<>();
+        for (String rName : reqRoles) {
+            roleRepository.findByRoleName(rName.toUpperCase()).ifPresent(newRoles::add);
+        }
+        user.setRoles(newRoles);
+    }
+
     @Override
     @Transactional
     public StaffUserResponse toggleStaffStatus(Long id, CustomUserDetails currentUser) {
-        if (!hasRole(currentUser, "ROLE_ADMIN")) {
+        if (!hasRole(currentUser, ROLE_ADMIN)) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Từ chối quyền hạn: Quản lý chi nhánh và Quản lý bưu cục chỉ có quyền tạo tài khoản nhân viên mới, không có quyền khóa/mở khóa tài khoản!");
         }
 
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên với ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_STAFF_NOT_FOUND + id));
         checkAccessPermission(user, currentUser);
 
         user.setIsActive(!Boolean.TRUE.equals(user.getIsActive()));
@@ -336,29 +366,29 @@ public class StaffManagementServiceImpl implements StaffManagementService {
     @Override
     @Transactional
     public void deleteStaff(Long id, CustomUserDetails currentUser) {
-        if (!hasRole(currentUser, "ROLE_ADMIN")) {
+        if (!hasRole(currentUser, ROLE_ADMIN)) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Từ chối quyền hạn: Quản lý chi nhánh và Quản lý bưu cục chỉ có quyền tạo tài khoản nhân viên mới, không có quyền xóa tài khoản!");
         }
 
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy nhân viên với ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_STAFF_NOT_FOUND + id));
         checkAccessPermission(user, currentUser);
         userRepository.delete(user);
     }
 
     private void checkAccessPermission(User target, CustomUserDetails currentUser) {
-        if (hasRole(currentUser, "ROLE_ADMIN")) {
+        if (hasRole(currentUser, ROLE_ADMIN)) {
             return;
         }
-        if (hasRole(currentUser, "ROLE_BRANCH_MANAGER")) {
+        if (hasRole(currentUser, ROLE_BRANCH_MANAGER)) {
             Integer managedProvId = getManagedProvinceId(currentUser);
             if (managedProvId == null || !managedProvId.equals(target.getManagedProvinceId())) {
                 throw new SecurityException("Bạn không có quyền quản trị nhân viên ngoài phạm vi chi nhánh tỉnh của mình!");
             }
             return;
         }
-        if (hasRole(currentUser, "ROLE_POST_OFFICE_MANAGER")) {
+        if (hasRole(currentUser, ROLE_POST_OFFICE_MANAGER)) {
             Long assignedPoId = getAssignedPostOfficeId(currentUser);
             if (assignedPoId == null || !assignedPoId.equals(target.getAssignedPostOfficeId())) {
                 throw new SecurityException("Bạn không có quyền quản trị nhân viên ngoài bưu cục của mình!");
@@ -399,7 +429,7 @@ public class StaffManagementServiceImpl implements StaffManagementService {
                 .fullName(user.getFullName())
                 .phoneNumber(user.getPhoneNumber())
                 .email(user.getEmail())
-                .roles(user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toList()))
+                .roles(user.getRoles().stream().map(Role::getRoleName).toList())
                 .managedProvinceId(user.getManagedProvinceId())
                 .managedProvinceName(user.getManagedProvinceName())
                 .assignedPostOfficeId(user.getAssignedPostOfficeId())

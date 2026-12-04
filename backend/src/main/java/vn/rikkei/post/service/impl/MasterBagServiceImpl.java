@@ -8,6 +8,7 @@ import vn.rikkei.post.dto.wms.*;
 import vn.rikkei.post.entity.*;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.MasterBagService;
+import vn.rikkei.post.util.RandomCodeUtil;
 import vn.rikkei.post.service.WebSocketNotificationService;
 
 import java.math.BigDecimal;
@@ -21,6 +22,26 @@ import java.util.*;
 @Slf4j
 @Transactional(readOnly = true)
 public class MasterBagServiceImpl implements MasterBagService {
+
+        private static final String ERR_BAG_NOT_FOUND = "Không tìm thấy bao tải ID: ";
+        private static final String ERR_ORDER_NOT_FOUND = "Không tìm thấy vận đơn: ";
+        private static final String STATUS_OPEN = "OPEN";
+        private static final String STATUS_SEALED = "SEALED";
+        private static final String STATUS_ASSIGNED_TO_DRIVER = "ASSIGNED_TO_DRIVER";
+        private static final String STATUS_IN_TRANSIT = "IN_TRANSIT";
+        private static final String STATUS_ARRIVED_AT_HUB = "ARRIVED_AT_HUB";
+        private static final String STATUS_UNSEALED = "UNSEALED";
+        private static final String STATUS_RECEIVED = "RECEIVED";
+        private static final String STATUS_IN_WAREHOUSE = "IN_WAREHOUSE";
+        private static final String PREFIX_BAG = "Bao tải [";
+        private static final String FIELD_BAG_CODE = "bagCode";
+        private static final String FIELD_SEAL_NUMBER = "sealNumber";
+        private static final String FIELD_ORIGIN_WH_NAME = "originWarehouseName";
+        private static final String FIELD_DEST_WH_NAME = "destWarehouseName";
+        private static final String FIELD_TOTAL_ITEMS = "totalItems";
+        private static final String FIELD_MESSAGE = "message";
+        private static final String TOPIC_MASTER_BAGS = "/topic/master-bags";
+        private static final String TOPIC_DRIVER_PREFIX = "/topic/driver/";
 
         private final MasterBagRepository masterBagRepository;
         private final BagItemRepository bagItemRepository;
@@ -52,7 +73,7 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Override
         public MasterBagResponse getBagById(Long id) {
                 MasterBag bag = masterBagRepository.findById(id)
-                                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải ID: " + id));
+                                .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + id));
                 return mapToResponse(bag);
         }
 
@@ -83,14 +104,14 @@ public class MasterBagServiceImpl implements MasterBagService {
                 String sealNumber = (request.getSealNumber() != null && !request.getSealNumber().isBlank())
                                 ? request.getSealNumber().trim().toUpperCase()
                                 : ("SEAL-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd")) + "-"
-                                                + String.format("%04d", new Random().nextInt(10000)));
+                                                + RandomCodeUtil.nextFourDigits());
 
                 MasterBag bag = MasterBag.builder()
                                 .bagCode(bagCode)
                                 .originWarehouse(origin)
                                 .destWarehouse(dest)
                                 .sealNumber(sealNumber)
-                                .status("OPEN")
+                                .status(STATUS_OPEN)
                                 .totalItems(0)
                                 .totalWeightKg(BigDecimal.ZERO)
                                 .notes(request.getNotes())
@@ -104,112 +125,130 @@ public class MasterBagServiceImpl implements MasterBagService {
 
                 MasterBag saved = masterBagRepository.save(bag);
 
-                // Nạp các kiện hàng đã quét trực tiếp trong quá trình tạo bao
                 if (request.getTrackingCodes() != null && !request.getTrackingCodes().isEmpty()) {
-                        int totalItems = 0;
-                        BigDecimal totalWeightKg = BigDecimal.ZERO;
-                        List<BagItem> items = new ArrayList<>();
-
-                        for (String rawCode : request.getTrackingCodes()) {
-                                if (rawCode == null || rawCode.isBlank())
-                                        continue;
-                                String trackingCode = rawCode.trim().toUpperCase();
-
-                                Order order = orderRepository.findByTrackingCode(trackingCode)
-                                                .orElseThrow(() -> new IllegalArgumentException(
-                                                                "Không tìm thấy vận đơn: " + trackingCode));
-
-                                int weight = order.getBillableWeightGram() != null ? order.getBillableWeightGram()
-                                                : 500;
-
-                                BagItem item = BagItem.builder()
-                                                .masterBag(saved)
-                                                .trackingCode(trackingCode)
-                                                .weightGram(weight)
-                                                .itemName(order.getItemName())
-                                                .receiverAddress(order.getReceiverAddress())
-                                                .routingCode(order.getRoutingCode())
-                                                .build();
-
-                                bagItemRepository.save(item);
-                                items.add(item);
-
-                                totalItems++;
-                                BigDecimal addWeightKg = BigDecimal.valueOf(weight).divide(BigDecimal.valueOf(1000), 2,
-                                                RoundingMode.HALF_UP);
-                                totalWeightKg = totalWeightKg.add(addWeightKg);
-
-                                // Ghi log hành trình đơn hàng
-                                OrderTrackingLog trackingLog = OrderTrackingLog.builder()
-                                                .trackingCode(trackingCode)
-                                                .status("IN_WAREHOUSE")
-                                                .locationType(origin.getType() != null ? origin.getType() : "HUB")
-                                                .locationId(origin.getId())
-                                                .locationName(origin.getName())
-                                                .description(String.format(
-                                                                "Đã quét gom vào Bao tải [%s] kẹp chì [%s] chuẩn bị gửi tới [%s]",
-                                                                bagCode, sealNumber, dest.getName()))
-                                                .actorId(userId)
-                                                .actorName("Nhân viên Bàn Đóng bao")
-                                                .build();
-                                trackingLogRepository.save(trackingLog);
-
-                                try {
-                                        webSocketNotificationService.notifyOrderTracking(trackingCode, "IN_WAREHOUSE",
-                                                        String.format("Kiện hàng đã gom vào bao tải [%s] kẹp chì [%s]",
-                                                                        bagCode, sealNumber));
-                                } catch (Exception e) {
-                                        log.warn("Lỗi gửi notify tracking order: {}", e.getMessage());
-                                }
-                        }
-
-                        saved.setTotalItems(totalItems);
-                        saved.setTotalWeightKg(totalWeightKg);
-                        saved.setStatus("SEALED");
-                        saved.setSealedAt(LocalDateTime.now());
-                        saved.setItems(items);
-                        saved = masterBagRepository.save(saved);
+                        saved = populateInitialBagItems(saved, request.getTrackingCodes(), origin, dest, bagCode, sealNumber, userId);
                 }
 
                 log.info("Đã tạo bao tải mới mã {} kẹp chì {} từ {} tới {}", bagCode, sealNumber, origin.getName(),
                                 dest.getName());
 
-                // Bắn thông báo realtime tới Quản lý kho và nhân viên kho bưu cục đích đến
+                notifyMasterBagCreated(saved, origin, dest, bagCode, sealNumber);
+
+                return mapToResponse(saved);
+        }
+
+        private MasterBag populateInitialBagItems(
+                        MasterBag bag,
+                        List<String> trackingCodes,
+                        Warehouse origin,
+                        Warehouse dest,
+                        String bagCode,
+                        String sealNumber,
+                        Long userId) {
+                int totalItems = 0;
+                BigDecimal totalWeightKg = BigDecimal.ZERO;
+                List<BagItem> items = new ArrayList<>();
+
+                for (String rawCode : trackingCodes) {
+                        if (rawCode == null || rawCode.isBlank()) {
+                                continue;
+                        }
+                        String trackingCode = rawCode.trim().toUpperCase();
+                        Order order = orderRepository.findByTrackingCode(trackingCode)
+                                        .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + trackingCode));
+
+                        int weight = order.getBillableWeightGram() != null ? order.getBillableWeightGram() : 500;
+                        BagItem item = BagItem.builder()
+                                        .masterBag(bag)
+                                        .trackingCode(trackingCode)
+                                        .weightGram(weight)
+                                        .itemName(order.getItemName())
+                                        .receiverAddress(order.getReceiverAddress())
+                                        .routingCode(order.getRoutingCode())
+                                        .build();
+
+                        bagItemRepository.save(item);
+                        items.add(item);
+
+                        totalItems++;
+                        BigDecimal addWeightKg = BigDecimal.valueOf(weight).divide(BigDecimal.valueOf(1000), 2,
+                                        RoundingMode.HALF_UP);
+                        totalWeightKg = totalWeightKg.add(addWeightKg);
+
+                        logBagItemTracking(trackingCode, origin, dest.getName(), bagCode, sealNumber, userId);
+                }
+
+                bag.setTotalItems(totalItems);
+                bag.setTotalWeightKg(totalWeightKg);
+                bag.setStatus(STATUS_SEALED);
+                bag.setSealedAt(LocalDateTime.now());
+                bag.setItems(items);
+                return masterBagRepository.save(bag);
+        }
+
+        private void logBagItemTracking(
+                        String trackingCode,
+                        Warehouse origin,
+                        String destName,
+                        String bagCode,
+                        String sealNumber,
+                        Long userId) {
+                OrderTrackingLog trackingLog = OrderTrackingLog.builder()
+                                .trackingCode(trackingCode)
+                                .status(STATUS_IN_WAREHOUSE)
+                                .locationType(origin.getType() != null ? origin.getType() : "HUB")
+                                .locationId(origin.getId())
+                                .locationName(origin.getName())
+                                .description(String.format(
+                                                "Đã quét gom vào Bao tải [%s] kẹp chì [%s] chuẩn bị gửi tới [%s]",
+                                                bagCode, sealNumber, destName))
+                                .actorId(userId)
+                                .actorName("Nhân viên Bàn Đóng bao")
+                                .build();
+                trackingLogRepository.save(trackingLog);
+
+                try {
+                        webSocketNotificationService.notifyOrderTracking(trackingCode, STATUS_IN_WAREHOUSE,
+                                        String.format("Kiện hàng đã gom vào bao tải [%s] kẹp chì [%s]", bagCode, sealNumber));
+                } catch (Exception e) {
+                        log.warn("Lỗi gửi notify tracking order: {}", e.getMessage());
+                }
+        }
+
+        private void notifyMasterBagCreated(MasterBag saved, Warehouse origin, Warehouse dest, String bagCode, String sealNumber) {
                 try {
                         String destTopic = "/topic/warehouse/" + dest.getId();
                         Map<String, Object> notificationData = new HashMap<>();
                         notificationData.put("type", "MASTER_BAG_CREATED");
-                        notificationData.put("bagCode", bagCode);
-                        notificationData.put("sealNumber", sealNumber);
+                        notificationData.put(FIELD_BAG_CODE, bagCode);
+                        notificationData.put(FIELD_SEAL_NUMBER, sealNumber);
                         notificationData.put("originWarehouseId", origin.getId());
-                        notificationData.put("originWarehouseName", origin.getName());
+                        notificationData.put(FIELD_ORIGIN_WH_NAME, origin.getName());
                         notificationData.put("destWarehouseId", dest.getId());
-                        notificationData.put("destWarehouseName", dest.getName());
-                        notificationData.put("totalItems", saved.getTotalItems());
+                        notificationData.put(FIELD_DEST_WH_NAME, dest.getName());
+                        notificationData.put(FIELD_TOTAL_ITEMS, saved.getTotalItems());
                         notificationData.put("totalWeightKg", saved.getTotalWeightKg());
                         notificationData.put("status", saved.getStatus());
-                        notificationData.put("message", String.format(
+                        notificationData.put(FIELD_MESSAGE, String.format(
                                         "Bưu cục [%s] vừa đóng bao tải [%s] (kẹp chì %s) gồm %d kiện hàng gửi tới bưu cục của bạn!",
                                         origin.getName(), bagCode, sealNumber, saved.getTotalItems()));
 
                         webSocketNotificationService.notifyGeneric(destTopic, notificationData);
-                        webSocketNotificationService.notifyGeneric("/topic/master-bags", notificationData);
+                        webSocketNotificationService.notifyGeneric(TOPIC_MASTER_BAGS, notificationData);
                 } catch (Exception e) {
                         log.warn("Lỗi gửi thông báo WebSocket đóng bao tới kho đích: {}", e.getMessage());
                 }
-
-                return mapToResponse(saved);
         }
 
         @Override
         @Transactional
         public MasterBagResponse addItemToBag(Long bagId, AddBagItemRequest request) {
                 MasterBag bag = masterBagRepository.findById(bagId)
-                                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải ID: " + bagId));
+                                .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
 
-                if (!"OPEN".equalsIgnoreCase(bag.getStatus())) {
+                if (!STATUS_OPEN.equalsIgnoreCase(bag.getStatus())) {
                         throw new IllegalStateException(
-                                        "Bao tải [" + bag.getBagCode() + "] đã được niêm phong/kẹp chì ("
+                                        PREFIX_BAG + bag.getBagCode() + "] đã được niêm phong/kẹp chì ("
                                                         + bag.getStatus() + "), không thể thêm kiện!");
                 }
 
@@ -222,7 +261,7 @@ public class MasterBagServiceImpl implements MasterBagService {
 
                 Order order = orderRepository.findByTrackingCode(trackingCode)
                                 .orElseThrow(() -> new IllegalArgumentException(
-                                                "Không tìm thấy vận đơn: " + trackingCode));
+                                                ERR_ORDER_NOT_FOUND + trackingCode));
 
                 int weight = order.getBillableWeightGram() != null ? order.getBillableWeightGram() : 500;
 
@@ -250,7 +289,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                 // Ghi log hành trình đơn hàng
                 OrderTrackingLog trackingLog = OrderTrackingLog.builder()
                                 .trackingCode(trackingCode)
-                                .status("IN_WAREHOUSE")
+                                .status(STATUS_IN_WAREHOUSE)
                                 .locationType(bag.getOriginWarehouse().getType() != null
                                                 ? bag.getOriginWarehouse().getType()
                                                 : "HUB")
@@ -264,7 +303,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 .build();
                 trackingLogRepository.save(trackingLog);
 
-                webSocketNotificationService.notifyOrderTracking(trackingCode, "IN_WAREHOUSE",
+                webSocketNotificationService.notifyOrderTracking(trackingCode, STATUS_IN_WAREHOUSE,
                                 String.format("Kiện hàng đã gom vào bao tải [%s]", bag.getBagCode()));
 
                 return mapToResponse(bag);
@@ -274,9 +313,9 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Transactional
         public MasterBagResponse removeItemFromBag(Long bagId, String trackingCode) {
                 MasterBag bag = masterBagRepository.findById(bagId)
-                                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải ID: " + bagId));
+                                .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
 
-                if (!"OPEN".equalsIgnoreCase(bag.getStatus())) {
+                if (!STATUS_OPEN.equalsIgnoreCase(bag.getStatus())) {
                         throw new IllegalStateException("Bao tải đã niêm phong, không thể gỡ kiện hàng!");
                 }
 
@@ -302,9 +341,9 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Transactional
         public MasterBagResponse sealBag(Long bagId, SealMasterBagRequest request, Long userId) {
                 MasterBag bag = masterBagRepository.findById(bagId)
-                                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải ID: " + bagId));
+                                .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
 
-                if (!"OPEN".equalsIgnoreCase(bag.getStatus())) {
+                if (!STATUS_OPEN.equalsIgnoreCase(bag.getStatus())) {
                         throw new IllegalStateException("Bao tải này đã được niêm phong trước đó rồi!");
                 }
 
@@ -321,7 +360,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                 }
 
                 bag.setSealNumber(cleanSeal);
-                bag.setStatus("SEALED");
+                bag.setStatus(STATUS_SEALED);
                 bag.setSealedAt(LocalDateTime.now());
                 bag.setSealedByUserId(userId);
                 masterBagRepository.save(bag);
@@ -331,7 +370,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                 for (BagItem it : items) {
                         OrderTrackingLog trackingLog = OrderTrackingLog.builder()
                                         .trackingCode(it.getTrackingCode())
-                                        .status("IN_WAREHOUSE")
+                                        .status(STATUS_IN_WAREHOUSE)
                                         .locationType("HUB")
                                         .locationId(bag.getOriginWarehouse().getId())
                                         .locationName(bag.getOriginWarehouse().getName())
@@ -356,9 +395,9 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Transactional
         public MasterBagResponse unsealBag(Long bagId, Long userId) {
                 MasterBag bag = masterBagRepository.findById(bagId)
-                                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải ID: " + bagId));
+                                .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
 
-                bag.setStatus("UNSEALED");
+                bag.setStatus(STATUS_UNSEALED);
                 masterBagRepository.save(bag);
 
                 // Đánh dấu các kiện hàng bên trong đã nhập kho tại kho đích
@@ -378,7 +417,7 @@ public class MasterBagServiceImpl implements MasterBagService {
 
                         OrderTrackingLog trackingLog = OrderTrackingLog.builder()
                                         .trackingCode(it.getTrackingCode())
-                                        .status("IN_WAREHOUSE")
+                                        .status(STATUS_IN_WAREHOUSE)
                                         .locationType(bag.getDestWarehouse().getType() != null
                                                         ? bag.getDestWarehouse().getType()
                                                         : "HUB")
@@ -393,7 +432,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                                         .build();
                         trackingLogRepository.save(trackingLog);
 
-                        webSocketNotificationService.notifyOrderTracking(it.getTrackingCode(), "IN_WAREHOUSE",
+                        webSocketNotificationService.notifyOrderTracking(it.getTrackingCode(), STATUS_IN_WAREHOUSE,
                                         String.format("Đã cắt chì bao tải tại kho [%s]",
                                                         bag.getDestWarehouse().getName()));
                 }
@@ -406,7 +445,7 @@ public class MasterBagServiceImpl implements MasterBagService {
         public MasterBagResponse assignDriver(Long bagId, vn.rikkei.post.dto.wms.AssignBagDriverRequest request,
                         Long userId) {
                 MasterBag bag = masterBagRepository.findById(bagId)
-                                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải ID: " + bagId));
+                                .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
 
                 User driver = userRepository.findById(request.getDriverId())
                                 .orElseThrow(() -> new IllegalArgumentException(
@@ -427,7 +466,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                 if (request.getNotes() != null && !request.getNotes().isBlank()) {
                         bag.setNotes((bag.getNotes() != null ? bag.getNotes() + ". " : "") + request.getNotes());
                 }
-                bag.setStatus("ASSIGNED_TO_DRIVER");
+                bag.setStatus(STATUS_ASSIGNED_TO_DRIVER);
                 MasterBag saved = masterBagRepository.save(bag);
 
                 log.info("Đã gán tài xế xe tải {} (SĐT: {}) cho bao tải {}", driver.getFullName(),
@@ -437,20 +476,20 @@ public class MasterBagServiceImpl implements MasterBagService {
                 try {
                         Map<String, Object> notif = new HashMap<>();
                         notif.put("type", "BAG_ASSIGNED_TO_DRIVER");
-                        notif.put("bagCode", bag.getBagCode());
-                        notif.put("sealNumber", bag.getSealNumber());
-                        notif.put("originWarehouseName", bag.getOriginWarehouse().getName());
-                        notif.put("destWarehouseName", bag.getDestWarehouse().getName());
-                        notif.put("totalItems", bag.getTotalItems());
+                        notif.put(FIELD_BAG_CODE, bag.getBagCode());
+                        notif.put(FIELD_SEAL_NUMBER, bag.getSealNumber());
+                        notif.put(FIELD_ORIGIN_WH_NAME, bag.getOriginWarehouse().getName());
+                        notif.put(FIELD_DEST_WH_NAME, bag.getDestWarehouse().getName());
+                        notif.put(FIELD_TOTAL_ITEMS, bag.getTotalItems());
                         notif.put("totalWeightKg", bag.getTotalWeightKg());
                         notif.put("truckPlate", bag.getAssignedTruckPlate());
-                        notif.put("message",
+                        notif.put(FIELD_MESSAGE,
                                         String.format("Bạn vừa được gán nhận vận chuyển Bao tải [%s] từ [%s] tới [%s]!",
                                                         bag.getBagCode(), bag.getOriginWarehouse().getName(),
                                                         bag.getDestWarehouse().getName()));
 
-                        webSocketNotificationService.notifyGeneric("/topic/driver/" + driver.getId(), notif);
-                        webSocketNotificationService.notifyGeneric("/topic/master-bags", notif);
+                        webSocketNotificationService.notifyGeneric(TOPIC_DRIVER_PREFIX + driver.getId(), notif);
+                        webSocketNotificationService.notifyGeneric(TOPIC_MASTER_BAGS, notif);
                 } catch (Exception ex) {
                         log.warn("Lỗi gửi thông báo websocket tới tài xế: {}", ex.getMessage());
                 }
@@ -469,7 +508,7 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Override
         @Transactional(readOnly = true)
         public List<MasterBagResponse> getIncomingBagsForHub(Long hubWarehouseId) {
-                List<String> activeStatuses = List.of("SEALED", "ASSIGNED_TO_DRIVER", "IN_TRANSIT", "ARRIVED_AT_HUB");
+                List<String> activeStatuses = List.of(STATUS_SEALED, STATUS_ASSIGNED_TO_DRIVER, STATUS_IN_TRANSIT, STATUS_ARRIVED_AT_HUB);
                 return masterBagRepository
                                 .findByDestWarehouseIdAndStatusInOrderByCreatedAtDesc(hubWarehouseId, activeStatuses)
                                 .stream()
@@ -489,55 +528,16 @@ public class MasterBagServiceImpl implements MasterBagService {
                 User driver = userRepository.findById(driverId)
                                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin tài xế!"));
 
-                boolean isAdmin = driver.getRoles().stream()
-                                .anyMatch(r -> "ROLE_ADMIN".equalsIgnoreCase(r.getRoleName()));
-
-                if ("OPEN".equalsIgnoreCase(bag.getStatus())) {
-                        throw new IllegalStateException("Bao tải [" + bag.getBagCode()
-                                        + "] chưa được kẹp chì niêm phong! Vui lòng kẹp chì trước khi xuất kho.");
-                }
-
-                if ("IN_TRANSIT".equalsIgnoreCase(bag.getStatus())) {
-                        throw new IllegalStateException("Bao tải [" + bag.getBagCode()
-                                        + "] đã ở trạng thái Đang trung chuyển trước đó!");
-                }
-
-                if ("ARRIVED_AT_HUB".equalsIgnoreCase(bag.getStatus()) || "UNSEALED".equalsIgnoreCase(bag.getStatus())
-                                || "RECEIVED".equalsIgnoreCase(bag.getStatus())) {
-                        throw new IllegalStateException("Bao tải [" + bag.getBagCode()
-                                        + "] đã đến kho đích hoặc đã hoàn thành, không thể quét nhận!");
-                }
-
-                // Nếu bao tải đã được gán/nhận bởi tài xế khác
-                if (!isAdmin && bag.getAssignedDriverId() != null && !bag.getAssignedDriverId().equals(driverId)) {
-                        String assignedName = bag.getAssignedDriverName() != null ? bag.getAssignedDriverName()
-                                        : "tài xế khác";
-                        throw new org.springframework.security.access.AccessDeniedException(
-                                        "Từ chối quyền quét nhận: Bao tải này đã được tài xế [" + assignedName
-                                                        + "] nhận trước đó! Vui lòng kiểm tra lại.");
-                }
+                validateBagReadyForDriverTransit(bag, driver, driverId);
 
                 // Gán tên và thông tin tài xế cho bao tải khi tài xế quét mã
                 bag.setAssignedDriverId(driver.getId());
                 bag.setAssignedDriverName(driver.getFullName());
                 bag.setAssignedDriverPhone(driver.getPhoneNumber());
 
-                // Tự động gán xe tải mà tài xế đang phụ trách (nếu có)
-                List<vn.rikkei.post.entity.Truck> driverTrucks = truckRepository.findByCurrentDriverId(driver.getId());
-                if (!driverTrucks.isEmpty()) {
-                        vn.rikkei.post.entity.Truck currentTruck = driverTrucks.get(0);
-                        bag.setAssignedTruckId(currentTruck.getId());
-                        bag.setAssignedTruckPlate(currentTruck.getLicensePlate());
-                        currentTruck.setStatus("IN_TRANSIT");
-                        truckRepository.save(currentTruck);
-                } else if (bag.getAssignedTruckId() != null) {
-                        truckRepository.findById(bag.getAssignedTruckId()).ifPresent(tr -> {
-                                tr.setStatus("IN_TRANSIT");
-                                truckRepository.save(tr);
-                        });
-                }
+                assignTruckForDriverTransit(bag, driver.getId());
 
-                bag.setStatus("IN_TRANSIT");
+                bag.setStatus(STATUS_IN_TRANSIT);
                 bag.setDispatchedAt(LocalDateTime.now());
                 MasterBag saved = masterBagRepository.save(bag);
 
@@ -545,36 +545,9 @@ public class MasterBagServiceImpl implements MasterBagService {
                 List<BagItem> items = bagItemRepository.findByMasterBagIdOrderByScannedAtDesc(saved.getId());
                 List<String> trackingCodes = items.stream().map(BagItem::getTrackingCode).toList();
 
-                // Ghi log hành trình cho các đơn hàng trong bao
-                for (String tc : trackingCodes) {
-                        OrderTrackingLog trackingLog = OrderTrackingLog.builder()
-                                        .trackingCode(tc)
-                                        .status("IN_TRANSIT")
-                                        .locationType("TRUCK")
-                                        .locationId(saved.getOriginWarehouse().getId())
-                                        .locationName(saved.getOriginWarehouse().getName())
-                                        .description(String.format(
-                                                        "Tài xế [%s] (SĐT: %s%s) đã quét nhận bao tải [%s] lên xe, đang trung chuyển tới [%s]",
-                                                        driver.getFullName(), driver.getPhoneNumber(),
-                                                        saved.getAssignedTruckPlate() != null ? " - Xe: " + saved.getAssignedTruckPlate() : "",
-                                                        saved.getBagCode(), saved.getDestWarehouse().getName()))
-                                        .actorId(driver.getId())
-                                        .actorName(driver.getFullName())
-                                        .build();
-                        trackingLogRepository.save(trackingLog);
+                logDriverTransitTracking(saved, driver, trackingCodes);
 
-                        try {
-                                webSocketNotificationService.notifyOrderTracking(tc, "IN_TRANSIT",
-                                                String.format("Đang trên xe trung chuyển của tài xế [%s] tới [%s]",
-                                                                driver.getFullName(), saved.getDestWarehouse().getName()));
-                        } catch (Exception e) {
-                                log.warn("Lỗi gửi notify tracking order: {}", e.getMessage());
-                        }
-                }
-
-                // Bắn sự kiện qua KAFKA để tự động chuyển trạng thái của tất cả các đơn hàng và ghi log hành trình
-                vn.rikkei.post.dto.kafka.MasterBagTransitKafkaEvent event = vn.rikkei.post.dto.kafka.MasterBagTransitKafkaEvent
-                                .builder()
+                kafkaProducer.sendTransitEvent(vn.rikkei.post.dto.kafka.MasterBagTransitKafkaEvent.builder()
                                 .eventType("DEPARTURE_TO_HUB")
                                 .bagCode(saved.getBagCode())
                                 .sealNumber(saved.getSealNumber())
@@ -589,35 +562,108 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 .truckPlate(saved.getAssignedTruckPlate())
                                 .timestamp(LocalDateTime.now())
                                 .trackingCodes(trackingCodes)
-                                .build();
+                                .build());
 
-                kafkaProducer.sendTransitEvent(event);
+                notifyDriverTransitStart(saved, driver);
 
-                // Gửi thông báo WebSocket
+                log.info("Tài xế {} ({}) đã quét mã code bao tải {} lên xe khởi hành trung chuyển",
+                                driver.getFullName(), driver.getId(), saved.getBagCode());
+
+                return mapToResponse(saved);
+        }
+
+        private void validateBagReadyForDriverTransit(MasterBag bag, User driver, Long driverId) {
+                if (STATUS_OPEN.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(PREFIX_BAG + bag.getBagCode()
+                                        + "] chưa được kẹp chì niêm phong! Vui lòng kẹp chì trước khi xuất kho.");
+                }
+                if (STATUS_IN_TRANSIT.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(PREFIX_BAG + bag.getBagCode()
+                                        + "] đã ở trạng thái Đang trung chuyển trước đó!");
+                }
+                if (STATUS_ARRIVED_AT_HUB.equalsIgnoreCase(bag.getStatus())
+                                || STATUS_UNSEALED.equalsIgnoreCase(bag.getStatus())
+                                || STATUS_RECEIVED.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(PREFIX_BAG + bag.getBagCode()
+                                        + "] đã đến kho đích hoặc đã hoàn thành, không thể quét nhận!");
+                }
+                boolean isAdmin = driver.getRoles().stream()
+                                .anyMatch(r -> "ROLE_ADMIN".equalsIgnoreCase(r.getRoleName()));
+                if (!isAdmin && bag.getAssignedDriverId() != null && !bag.getAssignedDriverId().equals(driverId)) {
+                        String assignedName = bag.getAssignedDriverName() != null ? bag.getAssignedDriverName()
+                                        : "tài xế khác";
+                        throw new org.springframework.security.access.AccessDeniedException(
+                                        "Từ chối quyền quét nhận: Bao tải này đã được tài xế [" + assignedName
+                                                        + "] nhận trước đó! Vui lòng kiểm tra lại.");
+                }
+        }
+
+        private void assignTruckForDriverTransit(MasterBag bag, Long driverId) {
+                List<vn.rikkei.post.entity.Truck> driverTrucks = truckRepository.findByCurrentDriverId(driverId);
+                if (!driverTrucks.isEmpty()) {
+                        vn.rikkei.post.entity.Truck currentTruck = driverTrucks.get(0);
+                        bag.setAssignedTruckId(currentTruck.getId());
+                        bag.setAssignedTruckPlate(currentTruck.getLicensePlate());
+                        currentTruck.setStatus(STATUS_IN_TRANSIT);
+                        truckRepository.save(currentTruck);
+                } else if (bag.getAssignedTruckId() != null) {
+                        truckRepository.findById(bag.getAssignedTruckId()).ifPresent(tr -> {
+                                tr.setStatus(STATUS_IN_TRANSIT);
+                                truckRepository.save(tr);
+                        });
+                }
+        }
+
+        private void logDriverTransitTracking(MasterBag saved, User driver, List<String> trackingCodes) {
+                String truckSuffix = saved.getAssignedTruckPlate() != null ? " - Xe: " + saved.getAssignedTruckPlate() : "";
+                String desc = String.format(
+                                "Tài xế [%s] (SĐT: %s%s) đã quét nhận bao tải [%s] lên xe, đang trung chuyển tới [%s]",
+                                driver.getFullName(), driver.getPhoneNumber(), truckSuffix,
+                                saved.getBagCode(), saved.getDestWarehouse().getName());
+                for (String tc : trackingCodes) {
+                        OrderTrackingLog trackingLog = OrderTrackingLog.builder()
+                                        .trackingCode(tc)
+                                        .status(STATUS_IN_TRANSIT)
+                                        .locationType("TRUCK")
+                                        .locationId(saved.getOriginWarehouse().getId())
+                                        .locationName(saved.getOriginWarehouse().getName())
+                                        .description(desc)
+                                        .actorId(driver.getId())
+                                        .actorName(driver.getFullName())
+                                        .build();
+                        trackingLogRepository.save(trackingLog);
+
+                        try {
+                                webSocketNotificationService.notifyOrderTracking(tc, STATUS_IN_TRANSIT,
+                                                String.format("Đang trên xe trung chuyển của tài xế [%s] tới [%s]",
+                                                                driver.getFullName(),
+                                                                saved.getDestWarehouse().getName()));
+                        } catch (Exception e) {
+                                log.warn("Lỗi gửi notify tracking order: {}", e.getMessage());
+                        }
+                }
+        }
+
+        private void notifyDriverTransitStart(MasterBag saved, User driver) {
                 try {
                         Map<String, Object> notif = new HashMap<>();
                         notif.put("type", "MASTER_BAG_IN_TRANSIT");
-                        notif.put("bagCode", saved.getBagCode());
-                        notif.put("sealNumber", saved.getSealNumber());
+                        notif.put(FIELD_BAG_CODE, saved.getBagCode());
+                        notif.put(FIELD_SEAL_NUMBER, saved.getSealNumber());
                         notif.put("driverName", driver.getFullName());
                         notif.put("driverPhone", driver.getPhoneNumber());
                         notif.put("truckPlate", saved.getAssignedTruckPlate());
-                        notif.put("originWarehouseName", saved.getOriginWarehouse().getName());
-                        notif.put("destWarehouseName", saved.getDestWarehouse().getName());
-                        notif.put("totalItems", saved.getTotalItems());
-                        notif.put("message", String.format("Tài xế [%s] đã quét nhận bao tải [%s] lên xe vận chuyển!",
+                        notif.put(FIELD_ORIGIN_WH_NAME, saved.getOriginWarehouse().getName());
+                        notif.put(FIELD_DEST_WH_NAME, saved.getDestWarehouse().getName());
+                        notif.put(FIELD_TOTAL_ITEMS, saved.getTotalItems());
+                        notif.put(FIELD_MESSAGE, String.format("Tài xế [%s] đã quét nhận bao tải [%s] lên xe vận chuyển!",
                                         driver.getFullName(), saved.getBagCode()));
 
-                        webSocketNotificationService.notifyGeneric("/topic/master-bags", notif);
-                        webSocketNotificationService.notifyGeneric("/topic/driver/" + driver.getId(), notif);
+                        webSocketNotificationService.notifyGeneric(TOPIC_MASTER_BAGS, notif);
+                        webSocketNotificationService.notifyGeneric(TOPIC_DRIVER_PREFIX + driver.getId(), notif);
                 } catch (Exception ex) {
                         log.warn("Lỗi gửi thông báo websocket khi tài xế quét nhận: {}", ex.getMessage());
                 }
-
-                log.info("Tài xế {} ({}) đã quét mã code bao tải {} lên xe khởi hành trung chuyển", driver.getFullName(),
-                                driver.getId(), saved.getBagCode());
-
-                return mapToResponse(saved);
         }
 
         @Override
@@ -637,24 +683,26 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 .orElseThrow(() -> new IllegalArgumentException(
                                                 "Không tìm thấy kho Hub ID: " + hubWarehouseId));
 
-                if ("ARRIVED_AT_HUB".equalsIgnoreCase(bag.getStatus())) {
-                        throw new IllegalStateException("Bao tải [" + bag.getBagCode() + "] đã được quét tiếp nhận nhập kho đích từ trước rồi!");
+                if (STATUS_ARRIVED_AT_HUB.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(PREFIX_BAG + bag.getBagCode()
+                                        + "] đã được quét tiếp nhận nhập kho đích từ trước rồi!");
                 }
 
-                if ("OPEN".equalsIgnoreCase(bag.getStatus())) {
-                        throw new IllegalStateException("Bao tải [" + bag.getBagCode() + "] hiện đang mở, chưa được đóng bao và kẹp chì!");
+                if (STATUS_OPEN.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(PREFIX_BAG + bag.getBagCode()
+                                        + "] hiện đang mở, chưa được đóng bao và kẹp chì!");
                 }
 
-                if (!"IN_TRANSIT".equalsIgnoreCase(bag.getStatus())
-                                && !"ASSIGNED_TO_DRIVER".equalsIgnoreCase(bag.getStatus())
-                                && !"SEALED".equalsIgnoreCase(bag.getStatus())
+                if (!STATUS_IN_TRANSIT.equalsIgnoreCase(bag.getStatus())
+                                && !STATUS_ASSIGNED_TO_DRIVER.equalsIgnoreCase(bag.getStatus())
+                                && !STATUS_SEALED.equalsIgnoreCase(bag.getStatus())
                                 && !"MANIFESTED".equalsIgnoreCase(bag.getStatus())
                                 && !"DISPATCHED".equalsIgnoreCase(bag.getStatus())) {
-                        throw new IllegalStateException("Bao tải [" + bag.getBagCode() + "] hiện đang ở trạng thái ["
+                        throw new IllegalStateException(PREFIX_BAG + bag.getBagCode() + "] hiện đang ở trạng thái ["
                                         + bag.getStatus() + "], không thể quét tiếp nhận nhập kho!");
                 }
 
-                bag.setStatus("ARRIVED_AT_HUB");
+                bag.setStatus(STATUS_ARRIVED_AT_HUB);
                 bag.setArrivedAtHubAt(LocalDateTime.now());
                 MasterBag saved = masterBagRepository.save(bag);
 
@@ -674,7 +722,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                 // đang ở kho trung chuyển hiện tại
                 vn.rikkei.post.dto.kafka.MasterBagTransitKafkaEvent event = vn.rikkei.post.dto.kafka.MasterBagTransitKafkaEvent
                                 .builder()
-                                .eventType("ARRIVED_AT_HUB")
+                                .eventType(STATUS_ARRIVED_AT_HUB)
                                 .bagCode(saved.getBagCode())
                                 .sealNumber(saved.getSealNumber())
                                 .originWarehouseId(saved.getOriginWarehouse().getId())
@@ -694,43 +742,56 @@ public class MasterBagServiceImpl implements MasterBagService {
 
                 kafkaProducer.sendTransitEvent(event);
 
-                // Cập nhật trạng thái DispatchOrderItem nếu bao tải này nằm trong chuyến xe điều vận
+                // Cập nhật trạng thái DispatchOrderItem nếu bao tải này nằm trong chuyến xe
+                // điều vận
                 try {
-                    dispatchOrderItemRepository.findFirstByBagCodeOrderByScannedAtDesc(saved.getBagCode()).ifPresent(item -> {
-                        item.setIsReceivedAtDest(true);
-                        item.setReceivedAt(LocalDateTime.now());
-                        item.setReceiverUserId(operator.getId());
-                        item.setReceiverUserName(operator.getFullName());
-                        dispatchOrderItemRepository.save(item);
+                        dispatchOrderItemRepository.findFirstByBagCodeOrderByScannedAtDesc(saved.getBagCode())
+                                        .ifPresent(item -> {
+                                                item.setIsReceivedAtDest(true);
+                                                item.setReceivedAt(LocalDateTime.now());
+                                                item.setReceiverUserId(operator.getId());
+                                                item.setReceiverUserName(operator.getFullName());
+                                                dispatchOrderItemRepository.save(item);
 
-                        DispatchOrder dispatch = item.getDispatchOrder();
-                        if (dispatch != null) {
-                            boolean allReceived = dispatch.getItems().stream()
-                                    .allMatch(it -> Boolean.TRUE.equals(it.getIsReceivedAtDest()) || it.getId().equals(item.getId()));
+                                                DispatchOrder dispatch = item.getDispatchOrder();
+                                                if (dispatch != null) {
+                                                        boolean allReceived = dispatch.getItems().stream()
+                                                                        .allMatch(it -> Boolean.TRUE.equals(
+                                                                                        it.getIsReceivedAtDest())
+                                                                                        || it.getId().equals(
+                                                                                                        item.getId()));
 
-                            Map<String, Object> dispatchMsg = new HashMap<>();
-                            dispatchMsg.put("type", "DISPATCH_BAG_RECEIVED");
-                            dispatchMsg.put("bagCode", saved.getBagCode());
-                            dispatchMsg.put("sealNumber", saved.getSealNumber());
-                            dispatchMsg.put("dispatchId", dispatch.getId());
-                            dispatchMsg.put("dispatchCode", dispatch.getDispatchCode());
-                            dispatchMsg.put("status", dispatch.getStatus());
-                            dispatchMsg.put("isReceivedAtDest", true);
-                            dispatchMsg.put("allReceived", allReceived);
-                            dispatchMsg.put("receiverUserName", operator.getFullName());
-                            dispatchMsg.put("receivedAt", LocalDateTime.now().toString());
-                            dispatchMsg.put("message", String.format("Kho đích [%s] đã quét tiếp nhận bao tải [%s] của chuyến xe [%s]!",
-                                    hub.getName(), saved.getBagCode(), dispatch.getDispatchCode()));
+                                                        Map<String, Object> dispatchMsg = new HashMap<>();
+                                                        dispatchMsg.put("type", "DISPATCH_BAG_RECEIVED");
+                                                        dispatchMsg.put(FIELD_BAG_CODE, saved.getBagCode());
+                                                        dispatchMsg.put(FIELD_SEAL_NUMBER, saved.getSealNumber());
+                                                        dispatchMsg.put("dispatchId", dispatch.getId());
+                                                        dispatchMsg.put("dispatchCode", dispatch.getDispatchCode());
+                                                        dispatchMsg.put("status", dispatch.getStatus());
+                                                        dispatchMsg.put("isReceivedAtDest", true);
+                                                        dispatchMsg.put("allReceived", allReceived);
+                                                        dispatchMsg.put("receiverUserName", operator.getFullName());
+                                                        dispatchMsg.put("receivedAt", LocalDateTime.now().toString());
+                                                        dispatchMsg.put(FIELD_MESSAGE, String.format(
+                                                                        "Kho đích [%s] đã quét tiếp nhận bao tải [%s] của chuyến xe [%s]!",
+                                                                        hub.getName(), saved.getBagCode(),
+                                                                        dispatch.getDispatchCode()));
 
-                            webSocketNotificationService.notifyGeneric("/topic/dispatch-orders", dispatchMsg);
-                            webSocketNotificationService.notifyGeneric("/topic/master-bags", dispatchMsg);
-                            if (dispatch.getDriver() != null) {
-                                webSocketNotificationService.notifyGeneric("/topic/driver/" + dispatch.getDriver().getId(), dispatchMsg);
-                            }
-                        }
-                    });
+                                                        webSocketNotificationService.notifyGeneric(
+                                                                        "/topic/dispatch-orders", dispatchMsg);
+                                                        webSocketNotificationService.notifyGeneric(TOPIC_MASTER_BAGS,
+                                                                        dispatchMsg);
+                                                        if (dispatch.getDriver() != null) {
+                                                                webSocketNotificationService.notifyGeneric(
+                                                                                TOPIC_DRIVER_PREFIX + dispatch.getDriver()
+                                                                                                .getId(),
+                                                                                dispatchMsg);
+                                                        }
+                                                }
+                                        });
                 } catch (Exception ex) {
-                    log.warn("Lỗi cập nhật DispatchOrderItem hoặc gửi WebSocket trong hubScanInbound: {}", ex.getMessage());
+                        log.warn("Lỗi cập nhật DispatchOrderItem hoặc gửi WebSocket trong hubScanInbound: {}",
+                                        ex.getMessage());
                 }
 
                 log.info("Kho Hub {} ({}) đã quét tiếp nhận bao tải {} từ tài xế {}",
@@ -740,73 +801,76 @@ public class MasterBagServiceImpl implements MasterBagService {
                 return mapToResponse(saved);
         }
 
-    private MasterBagResponse mapToResponse(MasterBag bag) {
-        List<BagItem> items = bagItemRepository.findByMasterBagIdOrderByScannedAtDesc(bag.getId());
-        List<BagItemResponse> itemDtos = items.stream().map(it -> BagItemResponse.builder()
-                .id(it.getId())
-                .trackingCode(it.getTrackingCode())
-                .weightGram(it.getWeightGram())
-                .itemName(it.getItemName())
-                .receiverAddress(it.getReceiverAddress())
-                .routingCode(it.getRoutingCode())
-                .scannedAt(it.getScannedAt())
-                .build()).toList();
+        private MasterBagResponse mapToResponse(MasterBag bag) {
+                List<BagItem> items = bagItemRepository.findByMasterBagIdOrderByScannedAtDesc(bag.getId());
+                List<BagItemResponse> itemDtos = items.stream().map(it -> BagItemResponse.builder()
+                                .id(it.getId())
+                                .trackingCode(it.getTrackingCode())
+                                .weightGram(it.getWeightGram())
+                                .itemName(it.getItemName())
+                                .receiverAddress(it.getReceiverAddress())
+                                .routingCode(it.getRoutingCode())
+                                .scannedAt(it.getScannedAt())
+                                .build()).toList();
 
-        String sealedName = null;
-        if (bag.getSealedByUserId() != null) {
-            sealedName = userRepository.findById(bag.getSealedByUserId())
-                    .map(User::getFullName)
-                    .orElse("ID: " + bag.getSealedByUserId());
+                String sealedName = null;
+                if (bag.getSealedByUserId() != null) {
+                        sealedName = userRepository.findById(bag.getSealedByUserId())
+                                        .map(User::getFullName)
+                                        .orElse("ID: " + bag.getSealedByUserId());
+                }
+
+                String manifestCode = bag.getManifestId() != null ? ("MNF-" + bag.getManifestId()) : null;
+
+                String statusDesc = switch (bag.getStatus()) {
+                        case "OPEN" -> "Đang gom hàng";
+                        case STATUS_SEALED -> "Đã kẹp chì niêm phong";
+                        case STATUS_ASSIGNED_TO_DRIVER -> "Đã gán tài xế xe tải";
+                        case STATUS_IN_TRANSIT -> "Đang trên xe trung chuyển";
+                        case STATUS_ARRIVED_AT_HUB -> "Đã đến kho Hub trung chuyển";
+                        case STATUS_UNSEALED -> "Đã cắt chì mở bao";
+                        default -> bag.getStatus();
+                };
+
+                return MasterBagResponse.builder()
+                                .id(bag.getId())
+                                .bagCode(bag.getBagCode())
+                                .originWarehouseId(bag.getOriginWarehouse() != null ? bag.getOriginWarehouse().getId()
+                                                : null)
+                                .originWarehouseName(
+                                                bag.getOriginWarehouse() != null ? bag.getOriginWarehouse().getName()
+                                                                : "")
+                                .destWarehouseId(bag.getDestWarehouse() != null ? bag.getDestWarehouse().getId() : null)
+                                .destWarehouseName(
+                                                bag.getDestWarehouse() != null ? bag.getDestWarehouse().getName() : "")
+                                .sealNumber(bag.getSealNumber())
+                                .status(bag.getStatus())
+                                .statusDescription(statusDesc)
+                                .assignedDriverId(bag.getAssignedDriverId())
+                                .assignedDriverName(bag.getAssignedDriverName())
+                                .assignedDriverPhone(bag.getAssignedDriverPhone())
+                                .assignedTruckId(bag.getAssignedTruckId())
+                                .assignedTruckPlate(bag.getAssignedTruckPlate())
+                                .dispatchedAt(bag.getDispatchedAt())
+                                .arrivedAtHubAt(bag.getArrivedAtHubAt())
+                                .totalItems(bag.getTotalItems())
+                                .totalWeightKg(bag.getTotalWeightKg())
+                                .sealedByUserId(bag.getSealedByUserId())
+                                .sealedByUserName(sealedName)
+                                .sealedAt(bag.getSealedAt())
+                                .manifestId(bag.getManifestId())
+                                .manifestCode(manifestCode)
+                                .notes(bag.getNotes())
+                                .createdAt(bag.getCreatedAt())
+                                .items(itemDtos)
+                                .build();
         }
-
-        String manifestCode = bag.getManifestId() != null ? ("MNF-" + bag.getManifestId()) : null;
-
-        String statusDesc = switch (bag.getStatus()) {
-            case "OPEN" -> "Đang gom hàng";
-            case "SEALED" -> "Đã kẹp chì niêm phong";
-            case "ASSIGNED_TO_DRIVER" -> "Đã gán tài xế xe tải";
-            case "IN_TRANSIT" -> "Đang trên xe trung chuyển";
-            case "ARRIVED_AT_HUB" -> "Đã đến kho Hub trung chuyển";
-            case "UNSEALED" -> "Đã cắt chì mở bao";
-            default -> bag.getStatus();
-        };
-
-        return MasterBagResponse.builder()
-                .id(bag.getId())
-                .bagCode(bag.getBagCode())
-                .originWarehouseId(bag.getOriginWarehouse() != null ? bag.getOriginWarehouse().getId() : null)
-                .originWarehouseName(bag.getOriginWarehouse() != null ? bag.getOriginWarehouse().getName() : "")
-                .destWarehouseId(bag.getDestWarehouse() != null ? bag.getDestWarehouse().getId() : null)
-                .destWarehouseName(bag.getDestWarehouse() != null ? bag.getDestWarehouse().getName() : "")
-                .sealNumber(bag.getSealNumber())
-                .status(bag.getStatus())
-                .statusDescription(statusDesc)
-                .assignedDriverId(bag.getAssignedDriverId())
-                .assignedDriverName(bag.getAssignedDriverName())
-                .assignedDriverPhone(bag.getAssignedDriverPhone())
-                .assignedTruckId(bag.getAssignedTruckId())
-                .assignedTruckPlate(bag.getAssignedTruckPlate())
-                .dispatchedAt(bag.getDispatchedAt())
-                .arrivedAtHubAt(bag.getArrivedAtHubAt())
-                .totalItems(bag.getTotalItems())
-                .totalWeightKg(bag.getTotalWeightKg())
-                .sealedByUserId(bag.getSealedByUserId())
-                .sealedByUserName(sealedName)
-                .sealedAt(bag.getSealedAt())
-                .manifestId(bag.getManifestId())
-                .manifestCode(manifestCode)
-                .notes(bag.getNotes())
-                .createdAt(bag.getCreatedAt())
-                .items(itemDtos)
-                .build();
-    }
 
         private synchronized String generateUniqueBagCode() {
                 String datePrefix = "BAG" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyMMdd"));
-                Random random = new Random();
                 String code;
                 do {
-                        int seq = 1000 + random.nextInt(9000);
+                        int seq = RandomCodeUtil.nextInt(1000, 10000);
                         code = datePrefix + seq;
                 } while (masterBagRepository.existsByBagCode(code));
                 return code;

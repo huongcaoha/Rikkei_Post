@@ -1,5 +1,13 @@
 import api from './client';
-import { ApiResponse, MerchantWallet, ReconciliationSheet, ReconciliationDetail, WalletTransaction } from '../types';
+import {
+  ApiResponse,
+  MerchantWallet,
+  ReconciliationSheet,
+  ReconciliationDetail,
+  WalletTransaction,
+  AccountantWithdrawalItem,
+  WithdrawalStatsResponse,
+} from '../types';
 
 export const billingApi = {
   getWallet: (merchantId?: number) =>
@@ -34,4 +42,42 @@ export const billingApi = {
     api.get<ApiResponse<{ content: WalletTransaction[]; totalElements: number; totalPages: number }>>('/billing/wallet/transactions', { params }),
 
   exportCsvUrl: (id: number) => `${api.defaults.baseURL}/billing/reconciliations/${id}/export-csv`,
+
+  getAccountantWithdrawals: (params?: {
+    day?: string;
+    month?: number;
+    year?: number;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    size?: number;
+  }) =>
+    api.get<ApiResponse<{ content: AccountantWithdrawalItem[]; totalElements: number; totalPages: number }>>(
+      '/billing/accountant/withdrawals',
+      { params }
+    ),
+
+  getAccountantWithdrawalStats: (params?: { date?: string; month?: number; year?: number }) =>
+    api.get<ApiResponse<WithdrawalStatsResponse>>('/billing/accountant/withdrawals/stats', { params }),
+
+  downloadWithdrawalsCsv: async (params?: {
+    day?: string;
+    month?: number;
+    year?: number;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+    search?: string;
+  }) => {
+    const res = await api.get('/billing/accountant/withdrawals/export-csv', {
+      params,
+      responseType: 'blob',
+    });
+    return res.data as Blob;
+  },
+
+  updateWithdrawalStatus: (id: number, data: { status: string; auditNote?: string }) =>
+    api.patch<ApiResponse<AccountantWithdrawalItem>>(`/billing/accountant/withdrawals/${id}/status`, data),
 };

@@ -9,6 +9,7 @@ import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.dto.attendance.*;
 import vn.rikkei.post.entity.AttendanceRecord;
 import vn.rikkei.post.entity.EmployeeFaceProfile;
+import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
 import vn.rikkei.post.entity.Warehouse;
 import vn.rikkei.post.repository.AttendanceRecordRepository;
@@ -45,17 +46,22 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     private static final double MAX_ALLOWED_DISTANCE_KM = 0.8; // Bán kính tối đa 800m quanh kho bưu cục
     private static final double MIN_FACE_SIMILARITY_THRESHOLD = 70.0; // Ngưỡng nhận diện khớp khuôn mặt >= 70%
+    private static final String ERR_EMPLOYEE_NOT_FOUND = "Không tìm thấy thông tin nhân viên!";
+    private static final String ROLE_ADMIN = "ROLE_ADMIN";
+    private static final String ROLE_BRANCH_MANAGER = "ROLE_BRANCH_MANAGER";
+    private static final String ROLE_POST_OFFICE_MANAGER = "ROLE_POST_OFFICE_MANAGER";
 
     @Override
     @Transactional
     public AttendanceResponse checkIn(CheckInRequest request, Long userId) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin nhân viên!"));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_EMPLOYEE_NOT_FOUND));
 
         LocalDate today = LocalDate.now();
         Optional<AttendanceRecord> existingOpt = attendanceRepository.findByUserIdAndWorkDate(userId, today);
         if (existingOpt.isPresent() && existingOpt.get().getCheckInTime() != null) {
-            throw new IllegalStateException("Bạn đã thực hiện Check-in ngày hôm nay lúc: " + existingOpt.get().getCheckInTime().toLocalTime());
+            throw new IllegalStateException(
+                    "Bạn đã thực hiện Check-in ngày hôm nay lúc: " + existingOpt.get().getCheckInTime().toLocalTime());
         }
 
         // 1. Kiểm tra tọa độ GPS từ thiết bị
@@ -72,10 +78,12 @@ public class AttendanceServiceImpl implements AttendanceService {
                     "Tài khoản của bạn chưa được phân công bưu cục công tác hoặc kho chưa có tọa độ GPS! Vui lòng liên hệ quản lý để gán bưu cục trước khi chấm công.");
         }
 
-        double distanceKm = calculateDistanceKm(request.getLat(), request.getLng(), wh.getLatitude(), wh.getLongitude());
+        double distanceKm = calculateDistanceKm(request.getLat(), request.getLng(), wh.getLatitude(),
+                wh.getLongitude());
         if (distanceKm > MAX_ALLOWED_DISTANCE_KM) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    String.format("Vị trí không hợp lệ! Bạn đang cách kho '%s' %.2f km (vượt quá bán kính cho phép %.2f km / %d mét). Chấm công bị từ chối! Vui lòng có mặt tại kho bưu cục để thực hiện.",
+                    String.format(
+                            "Vị trí không hợp lệ! Bạn đang cách kho '%s' %.2f km (vượt quá bán kính cho phép %.2f km / %d mét). Chấm công bị từ chối! Vui lòng có mặt tại kho bưu cục để thực hiện.",
                             wh.getName(), distanceKm, MAX_ALLOWED_DISTANCE_KM, (int) (MAX_ALLOWED_DISTANCE_KM * 1000)));
         }
 
@@ -83,7 +91,8 @@ public class AttendanceServiceImpl implements AttendanceService {
         FaceVerificationResult faceResult = verifyFace(userId, request.getPhotoBase64());
         if (!faceResult.isMatched()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    String.format("Xác thực khuôn mặt thất bại! Khuôn mặt không khớp với hồ sơ FaceID đã đăng ký (Độ khớp đạt %.1f%%, yêu cầu >= %.1f%%). Vui lòng không chấm công hộ người khác!",
+                    String.format(
+                            "Xác thực khuôn mặt thất bại! Khuôn mặt không khớp với hồ sơ FaceID đã đăng ký (Độ khớp đạt %.1f%%, yêu cầu >= %.1f%%). Vui lòng không chấm công hộ người khác!",
                             faceResult.similarityScore(), MIN_FACE_SIMILARITY_THRESHOLD));
         }
 
@@ -92,11 +101,11 @@ public class AttendanceServiceImpl implements AttendanceService {
         String status = now.toLocalTime().isAfter(LocalTime.of(8, 30)) ? "LATE" : "CHECKED_IN";
 
         String primaryRole = user.getRoles().stream()
-                .map(r -> r.getRoleName())
+                .map(Role::getRoleName)
                 .filter(r -> !r.equals("ROLE_MERCHANT"))
                 .findFirst().orElse("ROLE_SHIPPER");
 
-        AttendanceRecord record = existingOpt.orElseGet(() -> AttendanceRecord.builder()
+        AttendanceRecord attRecord = existingOpt.orElseGet(() -> AttendanceRecord.builder()
                 .userId(userId)
                 .employeeName(user.getFullName())
                 .roleName(primaryRole)
@@ -105,20 +114,21 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .workDate(today)
                 .build());
 
-        record.setCheckInTime(now);
-        record.setCheckInPhotoUrl(request.getPhotoBase64());
-        record.setCheckInLat(request.getLat());
-        record.setCheckInLng(request.getLng());
-        record.setDistanceFromWarehouseKm(Math.round(distanceKm * 100.0) / 100.0);
-        record.setIsLocationValid(true);
-        record.setIsFaceMatched(true);
-        record.setFaceMatchConfidence(faceResult.similarityScore());
-        record.setStatus(status);
-        record.setNotes(request.getNotes() != null ? request.getNotes().trim() : null);
+        attRecord.setCheckInTime(now);
+        attRecord.setCheckInPhotoUrl(request.getPhotoBase64());
+        attRecord.setCheckInLat(request.getLat());
+        attRecord.setCheckInLng(request.getLng());
+        attRecord.setDistanceFromWarehouseKm(Math.round(distanceKm * 100.0) / 100.0);
+        attRecord.setIsLocationValid(true);
+        attRecord.setIsFaceMatched(true);
+        attRecord.setFaceMatchConfidence(faceResult.similarityScore());
+        attRecord.setStatus(status);
+        attRecord.setNotes(request.getNotes() != null ? request.getNotes().trim() : null);
 
-        AttendanceRecord saved = attendanceRepository.save(record);
+        AttendanceRecord saved = attendanceRepository.save(attRecord);
         log.info("Nhân viên {} check-in thành công: kho={}, status={}, distance={}km, faceMatch={}%",
-                user.getFullName(), wh.getName(), status, record.getDistanceFromWarehouseKm(), faceResult.similarityScore());
+                user.getFullName(), wh.getName(), status, attRecord.getDistanceFromWarehouseKm(),
+                faceResult.similarityScore());
         return mapToResponse(saved);
     }
 
@@ -129,11 +139,13 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin nhân viên!"));
 
         LocalDate today = LocalDate.now();
-        AttendanceRecord record = attendanceRepository.findByUserIdAndWorkDate(userId, today)
-                .orElseThrow(() -> new IllegalStateException("Bạn chưa thực hiện Check-in ngày hôm nay! Vui lòng Check-in trước khi Check-out."));
+        AttendanceRecord attRecord = attendanceRepository.findByUserIdAndWorkDate(userId, today)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Bạn chưa thực hiện Check-in ngày hôm nay! Vui lòng Check-in trước khi Check-out."));
 
-        if (record.getCheckOutTime() != null) {
-            throw new IllegalStateException("Bạn đã hoàn thành Check-out ngày hôm nay lúc: " + record.getCheckOutTime().toLocalTime());
+        if (attRecord.getCheckOutTime() != null) {
+            throw new IllegalStateException(
+                    "Bạn đã hoàn thành Check-out ngày hôm nay lúc: " + attRecord.getCheckOutTime().toLocalTime());
         }
 
         // 1. Kiểm tra tọa độ GPS từ thiết bị
@@ -150,10 +162,12 @@ public class AttendanceServiceImpl implements AttendanceService {
                     "Tài khoản của bạn chưa được phân công bưu cục công tác hoặc kho chưa có tọa độ GPS! Vui lòng liên hệ quản lý để gán bưu cục trước khi chấm công.");
         }
 
-        double distanceKm = calculateDistanceKm(request.getLat(), request.getLng(), wh.getLatitude(), wh.getLongitude());
+        double distanceKm = calculateDistanceKm(request.getLat(), request.getLng(), wh.getLatitude(),
+                wh.getLongitude());
         if (distanceKm > MAX_ALLOWED_DISTANCE_KM) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    String.format("Vị trí không hợp lệ! Bạn đang cách kho '%s' %.2f km (vượt quá bán kính cho phép %.2f km / %d mét). Chấm công bị từ chối! Vui lòng có mặt tại kho bưu cục để thực hiện.",
+                    String.format(
+                            "Vị trí không hợp lệ! Bạn đang cách kho '%s' %.2f km (vượt quá bán kính cho phép %.2f km / %d mét). Chấm công bị từ chối! Vui lòng có mặt tại kho bưu cục để thực hiện.",
                             wh.getName(), distanceKm, MAX_ALLOWED_DISTANCE_KM, (int) (MAX_ALLOWED_DISTANCE_KM * 1000)));
         }
 
@@ -161,34 +175,35 @@ public class AttendanceServiceImpl implements AttendanceService {
         FaceVerificationResult faceResult = verifyFace(userId, request.getPhotoBase64());
         if (!faceResult.isMatched()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    String.format("Xác thực khuôn mặt thất bại! Khuôn mặt không khớp với hồ sơ FaceID đã đăng ký (Độ khớp đạt %.1f%%, yêu cầu >= %.1f%%). Vui lòng không chấm công hộ người khác!",
+                    String.format(
+                            "Xác thực khuôn mặt thất bại! Khuôn mặt không khớp với hồ sơ FaceID đã đăng ký (Độ khớp đạt %.1f%%, yêu cầu >= %.1f%%). Vui lòng không chấm công hộ người khác!",
                             faceResult.similarityScore(), MIN_FACE_SIMILARITY_THRESHOLD));
         }
 
         // 4. Lưu bản ghi Check-out hợp lệ và tính thời gian làm việc
         LocalDateTime now = LocalDateTime.now();
-        record.setCheckOutTime(now);
-        record.setCheckOutPhotoUrl(request.getPhotoBase64());
-        record.setCheckOutLat(request.getLat());
-        record.setCheckOutLng(request.getLng());
+        attRecord.setCheckOutTime(now);
+        attRecord.setCheckOutPhotoUrl(request.getPhotoBase64());
+        attRecord.setCheckOutLat(request.getLat());
+        attRecord.setCheckOutLng(request.getLng());
 
-        if (record.getCheckInTime() != null) {
-            Duration duration = Duration.between(record.getCheckInTime(), now);
-            double hours = (double) duration.toMinutes() / 60.0;
-            record.setWorkHours(BigDecimal.valueOf(hours).setScale(2, RoundingMode.HALF_UP).doubleValue());
+        if (attRecord.getCheckInTime() != null) {
+            Duration duration = Duration.between(attRecord.getCheckInTime(), now);
+            double hours = duration.toMinutes() / 60.0;
+            attRecord.setWorkHours(BigDecimal.valueOf(hours).setScale(2, RoundingMode.HALF_UP).doubleValue());
         }
 
         String status = now.toLocalTime().isBefore(LocalTime.of(17, 0)) ? "EARLY_LEAVE" : "COMPLETED";
-        record.setStatus(status);
+        attRecord.setStatus(status);
 
         if (request.getNotes() != null && !request.getNotes().isBlank()) {
-            String currentNotes = record.getNotes() != null ? record.getNotes() + " | " : "";
-            record.setNotes(currentNotes + "Checkout note: " + request.getNotes().trim());
+            String currentNotes = attRecord.getNotes() != null ? attRecord.getNotes() + " | " : "";
+            attRecord.setNotes(currentNotes + "Checkout note: " + request.getNotes().trim());
         }
 
-        AttendanceRecord saved = attendanceRepository.save(record);
+        AttendanceRecord saved = attendanceRepository.save(attRecord);
         log.info("Nhân viên {} check-out thành công: status={}, workHours={}",
-                user.getFullName(), status, record.getWorkHours());
+                user.getFullName(), status, attRecord.getWorkHours());
         return mapToResponse(saved);
     }
 
@@ -210,14 +225,16 @@ public class AttendanceServiceImpl implements AttendanceService {
         LocalDate startDate = LocalDate.of(y, m, 1);
         LocalDate endDate = startDate.plusMonths(1).minusDays(1);
 
-        return attendanceRepository.findByUserIdAndWorkDateBetweenOrderByWorkDateAsc(userId, startDate, endDate).stream()
+        return attendanceRepository.findByUserIdAndWorkDateBetweenOrderByWorkDateAsc(userId, startDate, endDate)
+                .stream()
                 .map(this::mapToResponse)
                 .toList();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<AttendanceResponse> getWarehouseAttendance(Long warehouseId, LocalDate date, CustomUserDetails currentUser) {
+    public List<AttendanceResponse> getWarehouseAttendance(Long warehouseId, LocalDate date,
+            CustomUserDetails currentUser) {
         LocalDate targetDate = date != null ? date : LocalDate.now();
         return attendanceRepository.findByWarehouseIdAndWorkDateOrderByCheckInTimeDesc(warehouseId, targetDate).stream()
                 .map(this::mapToResponse)
@@ -226,14 +243,15 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     @Override
     @Transactional
-    public FaceProfileResponse registerOrUpdateFace(RegisterFaceRequest request, Long userId, CustomUserDetails currentUser) {
+    public FaceProfileResponse registerOrUpdateFace(RegisterFaceRequest request, Long userId,
+            CustomUserDetails currentUser) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin nhân viên!"));
+                .orElseThrow(() -> new IllegalArgumentException(ERR_EMPLOYEE_NOT_FOUND));
 
         // Shipper và nhân viên kho không được tự ý sửa ảnh FaceID của mình
-        boolean isAdmin = currentUser != null && currentUser.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase("ROLE_ADMIN"));
-        boolean isBranchManager = currentUser != null && currentUser.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase("ROLE_BRANCH_MANAGER"));
-        boolean isPostOfficeManager = currentUser != null && currentUser.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase("ROLE_POST_OFFICE_MANAGER"));
+        boolean isAdmin = hasAuthority(currentUser, ROLE_ADMIN);
+        boolean isBranchManager = hasAuthority(currentUser, ROLE_BRANCH_MANAGER);
+        boolean isPostOfficeManager = hasAuthority(currentUser, ROLE_POST_OFFICE_MANAGER);
 
         if (!isAdmin && !isBranchManager && !isPostOfficeManager) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -246,7 +264,8 @@ public class AttendanceServiceImpl implements AttendanceService {
 
         BufferedImage img = decodeBase64ToImage(request.getFacePhotoBase64());
         if (img == null || img.getWidth() < 50 || img.getHeight() < 50) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dữ liệu ảnh khuôn mặt mẫu không hợp lệ! Vui lòng chụp lại rõ nét.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Dữ liệu ảnh khuôn mặt mẫu không hợp lệ! Vui lòng chụp lại rõ nét.");
         }
 
         EmployeeFaceProfile profile = faceProfileRepository.findByUserId(userId)
@@ -270,34 +289,16 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     @Override
     @Transactional
-    public FaceProfileResponse registerOrUpdateFaceByManager(RegisterFaceRequest request, Long targetUserId, CustomUserDetails manager) {
-        User targetUser = userRepository.findById(targetUserId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy thông tin nhân viên với ID: " + targetUserId));
-
-        boolean isAdmin = manager != null && manager.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase("ROLE_ADMIN"));
-        boolean isBranchManager = manager != null && manager.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase("ROLE_BRANCH_MANAGER"));
-        boolean isPostOfficeManager = manager != null && manager.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase("ROLE_POST_OFFICE_MANAGER"));
-
-        if (!isAdmin) {
-            User managerEntity = userRepository.findById(manager.getId())
-                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản quản lý!"));
-
-            if (isPostOfficeManager) {
-                if (managerEntity.getAssignedPostOfficeId() == null ||
-                        !managerEntity.getAssignedPostOfficeId().equals(targetUser.getAssignedPostOfficeId())) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                            "Bạn chỉ có quyền cập nhật FaceID cho nhân viên thuộc bưu cục do bạn quản lý!");
-                }
-            } else if (isBranchManager) {
-                if (managerEntity.getManagedProvinceId() == null ||
-                        !managerEntity.getManagedProvinceId().equals(targetUser.getManagedProvinceId())) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                            "Bạn chỉ có quyền cập nhật FaceID cho nhân viên thuộc chi nhánh tỉnh do bạn quản lý!");
-                }
-            } else {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền quản lý hồ sơ FaceID của nhân viên!");
-            }
+    public FaceProfileResponse registerOrUpdateFaceByManager(RegisterFaceRequest request, Long targetUserId,
+            CustomUserDetails manager) {
+        if (manager == null) {
+            throw new IllegalArgumentException("Chưa xác thực tài khoản quản lý!");
         }
+        User targetUser = userRepository.findById(targetUserId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Không tìm thấy thông tin nhân viên với ID: " + targetUserId));
+
+        verifyFaceRegistrationManagerScope(manager, targetUser);
 
         if (request.getFacePhotoBase64() == null || request.getFacePhotoBase64().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dữ liệu ảnh khuôn mặt mẫu không được để trống!");
@@ -305,7 +306,8 @@ public class AttendanceServiceImpl implements AttendanceService {
 
         BufferedImage img = decodeBase64ToImage(request.getFacePhotoBase64());
         if (img == null || img.getWidth() < 50 || img.getHeight() < 50) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dữ liệu ảnh khuôn mặt mẫu không hợp lệ hoặc bị hỏng! Vui lòng chọn ảnh rõ nét.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Dữ liệu ảnh khuôn mặt mẫu không hợp lệ hoặc bị hỏng! Vui lòng chọn ảnh rõ nét.");
         }
 
         EmployeeFaceProfile profile = faceProfileRepository.findByUserId(targetUserId)
@@ -326,6 +328,40 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .createdAt(saved.getCreatedAt())
                 .updatedAt(saved.getUpdatedAt())
                 .build();
+    }
+
+    private boolean hasAuthority(CustomUserDetails user, String role) {
+        return user != null && user.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase(role));
+    }
+
+    private void verifyFaceRegistrationManagerScope(CustomUserDetails manager, User targetUser) {
+        if (manager == null) {
+            throw new IllegalArgumentException("Chưa xác thực tài khoản quản lý!");
+        }
+        if (hasAuthority(manager, ROLE_ADMIN)) {
+            return;
+        }
+        User managerEntity = userRepository.findById(manager.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản quản lý!"));
+
+        if (hasAuthority(manager, ROLE_POST_OFFICE_MANAGER)) {
+            if (managerEntity.getAssignedPostOfficeId() == null
+                    || !managerEntity.getAssignedPostOfficeId().equals(targetUser.getAssignedPostOfficeId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Bạn chỉ có quyền cập nhật FaceID cho nhân viên thuộc bưu cục do bạn quản lý!");
+            }
+            return;
+        }
+        if (hasAuthority(manager, ROLE_BRANCH_MANAGER)) {
+            if (managerEntity.getManagedProvinceId() == null
+                    || !managerEntity.getManagedProvinceId().equals(targetUser.getManagedProvinceId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Bạn chỉ có quyền cập nhật FaceID cho nhân viên thuộc chi nhánh tỉnh do bạn quản lý!");
+            }
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "Bạn không có quyền quản lý hồ sơ FaceID của nhân viên!");
     }
 
     @Override
@@ -349,7 +385,9 @@ public class AttendanceServiceImpl implements AttendanceService {
     private Warehouse resolveUserWarehouse(User user) {
         if (user.getAssignedPostOfficeId() != null) {
             Warehouse wh = warehouseRepository.findById(user.getAssignedPostOfficeId()).orElse(null);
-            if (wh != null) return wh;
+            if (wh != null) {
+                return wh;
+            }
         }
         if (user.getManagedProvinceId() != null) {
             List<Warehouse> list = warehouseRepository.findByProvinceIdAndIsActiveTrue(user.getManagedProvinceId());
@@ -357,18 +395,12 @@ public class AttendanceServiceImpl implements AttendanceService {
                 return list.get(0);
             }
         }
-        if (user.getPostOfficeName() != null && !user.getPostOfficeName().isBlank()) {
-            String pName = user.getPostOfficeName().toLowerCase().trim();
-            List<Warehouse> list = warehouseRepository.findByIsActiveTrue();
-            for (Warehouse w : list) {
-                String wName = w.getName().toLowerCase().trim();
-                if (wName.contains(pName) || pName.contains(wName)) {
-                    return w;
-                }
-            }
+        Warehouse byName = matchWarehouseByPostOfficeName(user.getPostOfficeName());
+        if (byName != null) {
+            return byName;
         }
         boolean isAdmin = user.getRoles() != null && user.getRoles().stream()
-                .anyMatch(r -> r.getRoleName().equalsIgnoreCase("ROLE_ADMIN"));
+                .anyMatch(r -> r.getRoleName().equalsIgnoreCase(ROLE_ADMIN));
         if (isAdmin) {
             List<Warehouse> all = warehouseRepository.findByIsActiveTrue();
             return all.isEmpty() ? null : all.get(0);
@@ -376,13 +408,29 @@ public class AttendanceServiceImpl implements AttendanceService {
         return null;
     }
 
+    private Warehouse matchWarehouseByPostOfficeName(String postOfficeName) {
+        if (postOfficeName == null || postOfficeName.isBlank()) {
+            return null;
+        }
+        String pName = postOfficeName.toLowerCase().trim();
+        for (Warehouse w : warehouseRepository.findByIsActiveTrue()) {
+            String wName = w.getName().toLowerCase().trim();
+            if (wName.contains(pName) || pName.contains(wName)) {
+                return w;
+            }
+        }
+        return null;
+    }
+
     private FaceVerificationResult verifyFace(Long userId, String photoBase64) {
         if (photoBase64 == null || photoBase64.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng chụp ảnh khuôn mặt trước khi thực hiện chấm công!");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Vui lòng chụp ảnh khuôn mặt trước khi thực hiện chấm công!");
         }
 
         Optional<EmployeeFaceProfile> profileOpt = faceProfileRepository.findByUserId(userId);
-        if (profileOpt.isEmpty() || profileOpt.get().getFacePhotoUrl() == null || profileOpt.get().getFacePhotoUrl().isBlank()) {
+        if (profileOpt.isEmpty() || profileOpt.get().getFacePhotoUrl() == null
+                || profileOpt.get().getFacePhotoUrl().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Tài khoản của bạn chưa được Quản lý bưu cục hoặc Admin đăng ký khuôn mặt mẫu FaceID! Vui lòng liên hệ Quản lý bưu cục để được chụp ảnh cập nhật FaceID trước khi chấm công.");
         }
@@ -395,7 +443,8 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     /**
      * Thuật toán so khớp tương đồng ảnh khuôn mặt:
-     * Kết hợp Difference Hash (dHash 32x32) và Normalized Cross-Correlation (NCC) trên vùng khuôn mặt trung tâm.
+     * Kết hợp Difference Hash (dHash 32x32) và Normalized Cross-Correlation (NCC)
+     * trên vùng khuôn mặt trung tâm.
      * Trả về độ tương đồng từ 0% đến 100%.
      */
     private double computeImageSimilarity(String imgBase64A, String imgBase64B) {
@@ -411,63 +460,10 @@ public class AttendanceServiceImpl implements AttendanceService {
             int[][] grayA = toGrayscaleMatrix(imgA, size, size);
             int[][] grayB = toGrayscaleMatrix(imgB, size, size);
 
-            // 1. Difference Hash (dHash) trên toàn bộ ma trận (32x31 = 992 bits)
-            int dHashDiff = 0;
-            int totalDHashBits = size * (size - 1);
-            for (int r = 0; r < size; r++) {
-                for (int c = 0; c < size - 1; c++) {
-                    boolean bitA = grayA[r][c] > grayA[r][c + 1];
-                    boolean bitB = grayB[r][c] > grayB[r][c + 1];
-                    if (bitA != bitB) {
-                        dHashDiff++;
-                    }
-                }
-            }
-            double dHashScore = 100.0 * (1.0 - ((double) dHashDiff / totalDHashBits));
+            double dHashScore = computeDHashScore(grayA, grayB, size);
+            double[] centerScores = computeCenterNccAndPixelScores(grayA, grayB);
+            double totalScore = (0.40 * dHashScore) + (0.35 * centerScores[0]) + (0.25 * centerScores[1]);
 
-            // 2. So sánh vùng trung tâm khuôn mặt (Center 60%: rows 6..25, cols 6..25 = 20x20 pixels)
-            // Đây là vùng tập trung các đặc trưng quan trọng: mắt, mũi, miệng
-            int centerStart = 6;
-            int centerEnd = 26;
-            int centerPixels = (centerEnd - centerStart) * (centerEnd - centerStart);
-            long sumDiff = 0;
-            double meanA = 0;
-            double meanB = 0;
-            for (int r = centerStart; r < centerEnd; r++) {
-                for (int c = centerStart; c < centerEnd; c++) {
-                    meanA += grayA[r][c];
-                    meanB += grayB[r][c];
-                    sumDiff += Math.abs(grayA[r][c] - grayB[r][c]);
-                }
-            }
-            meanA /= centerPixels;
-            meanB /= centerPixels;
-
-            // Normalized Cross-Correlation (NCC) trên vùng trung tâm
-            double num = 0.0;
-            double denA = 0.0;
-            double denB = 0.0;
-            for (int r = centerStart; r < centerEnd; r++) {
-                for (int c = centerStart; c < centerEnd; c++) {
-                    double a = grayA[r][c] - meanA;
-                    double b = grayB[r][c] - meanB;
-                    num += a * b;
-                    denA += a * a;
-                    denB += b * b;
-                }
-            }
-            double ncc = (denA > 0 && denB > 0) ? (num / (Math.sqrt(denA) * Math.sqrt(denB))) : 0.0;
-            double nccScore = Math.max(0.0, Math.min(100.0, ((ncc + 1.0) / 2.0) * 100.0));
-
-            // Pixel Intensity Difference Score trên vùng trung tâm (0-100)
-            double avgDiff = (double) sumDiff / centerPixels;
-            double pixelDiffScore = Math.max(0.0, 100.0 - (avgDiff / 255.0 * 100.0));
-
-            // Kết hợp có trọng số:
-            // 40% dHash cấu trúc đường nét + 35% NCC tương quan + 25% độ tương đồng pixel trung tâm
-            double totalScore = (0.40 * dHashScore) + (0.35 * nccScore) + (0.25 * pixelDiffScore);
-
-            // Giới hạn trong khoảng [0.0, 99.9]
             double finalScore = Math.min(99.9, Math.max(0.0, totalScore));
             return Math.round(finalScore * 10.0) / 10.0;
         } catch (ResponseStatusException rse) {
@@ -477,6 +473,54 @@ public class AttendanceServiceImpl implements AttendanceService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Không thể xử lý ảnh khuôn mặt để đối soát! Vui lòng chụp lại rõ nét.");
         }
+    }
+
+    private double computeDHashScore(int[][] grayA, int[][] grayB, int size) {
+        int dHashDiff = 0;
+        int totalDHashBits = size * (size - 1);
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size - 1; c++) {
+                if ((grayA[r][c] > grayA[r][c + 1]) != (grayB[r][c] > grayB[r][c + 1])) {
+                    dHashDiff++;
+                }
+            }
+        }
+        return 100.0 * (1.0 - ((double) dHashDiff / totalDHashBits));
+    }
+
+    private double[] computeCenterNccAndPixelScores(int[][] grayA, int[][] grayB) {
+        int centerStart = 6;
+        int centerEnd = 26;
+        int centerPixels = (centerEnd - centerStart) * (centerEnd - centerStart);
+        long sumDiff = 0;
+        double meanA = 0;
+        double meanB = 0;
+        for (int r = centerStart; r < centerEnd; r++) {
+            for (int c = centerStart; c < centerEnd; c++) {
+                meanA += grayA[r][c];
+                meanB += grayB[r][c];
+                sumDiff += Math.abs(grayA[r][c] - grayB[r][c]);
+            }
+        }
+        meanA /= centerPixels;
+        meanB /= centerPixels;
+
+        double num = 0.0;
+        double denA = 0.0;
+        double denB = 0.0;
+        for (int r = centerStart; r < centerEnd; r++) {
+            for (int c = centerStart; c < centerEnd; c++) {
+                double a = grayA[r][c] - meanA;
+                double b = grayB[r][c] - meanB;
+                num += a * b;
+                denA += a * a;
+                denB += b * b;
+            }
+        }
+        double ncc = (denA > 0 && denB > 0) ? (num / (Math.sqrt(denA) * Math.sqrt(denB))) : 0.0;
+        double nccScore = Math.max(0.0, Math.min(100.0, ((ncc + 1.0) / 2.0) * 100.0));
+        double pixelDiffScore = Math.max(0.0, 100.0 - (((double) sumDiff / centerPixels) / 255.0 * 100.0));
+        return new double[]{nccScore, pixelDiffScore};
     }
 
     private BufferedImage decodeBase64ToImage(String base64Data) {
@@ -513,7 +557,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         double lonDistance = Math.toRadians(lon2 - lon1);
         double a = Math.sin(latDistance / 2) * Math.sin(latDistance / 2)
                 + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(lonDistance / 2) * Math.sin(lonDistance / 2);
+                        * Math.sin(lonDistance / 2) * Math.sin(lonDistance / 2);
         double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         return R * c;
     }
@@ -546,5 +590,6 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .build();
     }
 
-    private record FaceVerificationResult(boolean isMatched, double similarityScore) {}
+    private record FaceVerificationResult(boolean isMatched, double similarityScore) {
+    }
 }

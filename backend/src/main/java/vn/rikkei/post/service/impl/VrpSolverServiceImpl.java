@@ -60,27 +60,13 @@ public class VrpSolverServiceImpl implements VrpSolverService {
                     .build();
         }
 
-        // Tọa độ điểm xuất phát (Bưu cục hoặc GPS Shipper)
-        double startLat = 21.0285;
-        double startLng = 105.8542; // Hà Nội default
-        if (request.getStartLat() != null && request.getStartLng() != null && request.getStartLat() != 0.0) {
-            startLat = request.getStartLat();
-            startLng = request.getStartLng();
-        } else if (!orders.isEmpty() && orders.get(0).getAssignedPostOfficeId() != null) {
-            Optional<Warehouse> whOpt = warehouseRepository.findById(orders.get(0).getAssignedPostOfficeId());
-            if (whOpt.isPresent() && whOpt.get().getLatitude() != null) {
-                startLat = whOpt.get().getLatitude();
-                startLng = whOpt.get().getLongitude();
-            }
-        }
+        double[] startCoords = resolveStartCoordinates(request, orders);
+        double startLat = startCoords[0];
+        double startLng = startCoords[1];
 
-        // Tạo danh sách điểm giao hàng
-        List<LocationPoint> points = new ArrayList<>();
-        for (Order o : orders) {
-            double lat = (o.getReceiverLat() != null && o.getReceiverLat() != 0.0) ? o.getReceiverLat() : (startLat + (new Random(o.getId()).nextDouble() - 0.5) * 0.04);
-            double lng = (o.getReceiverLng() != null && o.getReceiverLng() != 0.0) ? o.getReceiverLng() : (startLng + (new Random(o.getId() + 7).nextDouble() - 0.5) * 0.04);
-            points.add(new LocationPoint(o, lat, lng));
-        }
+        List<LocationPoint> points = orders.stream()
+                .map(o -> toLocationPoint(o, startLat, startLng))
+                .toList();
 
         // Tính tổng quãng đường ban đầu
         double originalDist = calculateTotalPathDistance(startLat, startLng, points);
@@ -98,7 +84,6 @@ public class VrpSolverServiceImpl implements VrpSolverService {
 
         // Xây dựng danh sách VrpStopDto
         List<VrpStopDto> stops = new ArrayList<>();
-        double runningDistance = 0.0;
         int runningMinutes = 0;
         double prevLat = startLat;
         double prevLng = startLng;
@@ -107,7 +92,6 @@ public class VrpSolverServiceImpl implements VrpSolverService {
             LocationPoint pt = currentRoute.get(i);
             Order o = pt.order;
             double stepDist = haversine(prevLat, prevLng, pt.lat, pt.lng);
-            runningDistance += stepDist;
             int stepTravelMins = (int) Math.round((stepDist / AVERAGE_SPEED_KMH) * 60.0);
             runningMinutes += stepTravelMins + STOP_SERVICE_MINUTES;
 
@@ -266,6 +250,35 @@ public class VrpSolverServiceImpl implements VrpSolverService {
             pLng = route.get(idx).lng;
         }
         return dist;
+    }
+
+    private double[] resolveStartCoordinates(VrpOptimizeRequest request, List<Order> orders) {
+        if (request.getStartLat() != null && request.getStartLng() != null && request.getStartLat() != 0.0) {
+            return new double[]{request.getStartLat(), request.getStartLng()};
+        }
+        if (!orders.isEmpty() && orders.get(0).getAssignedPostOfficeId() != null) {
+            Optional<Warehouse> whOpt = warehouseRepository.findById(orders.get(0).getAssignedPostOfficeId());
+            if (whOpt.isPresent() && whOpt.get().getLatitude() != null && whOpt.get().getLongitude() != null) {
+                return new double[]{whOpt.get().getLatitude(), whOpt.get().getLongitude()};
+            }
+        }
+        return new double[]{21.0285, 105.8542}; // Hà Nội default
+    }
+
+    private LocationPoint toLocationPoint(Order o, double startLat, double startLng) {
+        long seed = o.getId() != null ? o.getId() : 1L;
+        double lat = (o.getReceiverLat() != null && o.getReceiverLat() != 0.0)
+                ? o.getReceiverLat()
+                : startLat + deterministicJitter(seed);
+        double lng = (o.getReceiverLng() != null && o.getReceiverLng() != 0.0)
+                ? o.getReceiverLng()
+                : startLng + deterministicJitter(seed + 7);
+        return new LocationPoint(o, lat, lng);
+    }
+
+    private double deterministicJitter(long seed) {
+        double frac = Math.sin(seed * 12.9898) * 43758.5453;
+        return ((frac - Math.floor(frac)) - 0.5) * 0.04;
     }
 
     private double haversine(double lat1, double lon1, double lat2, double lon2) {
