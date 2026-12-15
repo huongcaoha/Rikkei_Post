@@ -14,7 +14,6 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./documents/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql:ro
     networks:
       - rkp-network
 
@@ -39,16 +38,18 @@ services:
   kafka:
     image: apache/kafka:3.8.0
     container_name: rkp-kafka
+    init: true
     restart: always
     ports:
       - "9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -69,7 +70,7 @@ services:
       - "8089:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: local-rikkei-post
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
     networks:
       - rkp-network
 
@@ -77,7 +78,7 @@ services:
   # 4. OBJECT STORAGE TIER (MinIO S3 Compatible for POD photos & documents)
   # =========================================================================
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:latest
     container_name: rkp-minio
     restart: always
     command: ["server", "/data", "--console-address", ":9001"]
@@ -110,6 +111,9 @@ services:
   # =========================================================================
   backend:
     image: ${DOCKER_USERNAME:-huongcaoha}/rkp-backend:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: rkp-backend
     restart: always
     mem_limit: 650m
@@ -127,23 +131,23 @@ services:
       - SPRING_REDIS_HOST=redis
       - SPRING_REDIS_PORT=6379
       - SPRING_REDIS_PASSWORD=${REDIS_PASSWORD:-rkp_redis_2026}
-      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - APP_JWT_SECRET=${APP_JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
       - SPRING_MAIL_HOST=${SPRING_MAIL_HOST:-smtp.gmail.com}
       - SPRING_MAIL_PORT=${SPRING_MAIL_PORT:-587}
       - SPRING_MAIL_USERNAME=${SPRING_MAIL_USERNAME:-huongcaoha1994@gmail.com}
-      - SPRING_MAIL_PASSWORD=${SPRING_MAIL_PASSWORD}
-      - PAYOS_CLIENT_ID=${PAYOS_CLIENT_ID}
-      - PAYOS_API_KEY=${PAYOS_API_KEY}
-      - PAYOS_CHECKSUM_KEY=${PAYOS_CHECKSUM_KEY}
-      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
-      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
-      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
-      - R2_ACCOUNT_ID=${R2_ACCOUNT_ID}
-      - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID}
-      - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY}
-      - R2_BUCKET_NAME=${R2_BUCKET_NAME}
-      - R2_PUBLIC_URL_PREFIX=${R2_PUBLIC_URL_PREFIX}
+      - SPRING_MAIL_PASSWORD
+      - PAYOS_CLIENT_ID
+      - PAYOS_API_KEY
+      - PAYOS_CHECKSUM_KEY
+      - GOOGLE_CLIENT_ID
+      - GITHUB_CLIENT_ID
+      - GITHUB_CLIENT_SECRET
+      - R2_ACCOUNT_ID
+      - R2_ACCESS_KEY_ID
+      - R2_SECRET_ACCESS_KEY
+      - R2_BUCKET_NAME
+      - R2_PUBLIC_URL_PREFIX
     networks:
       - rkp-network
 
@@ -152,11 +156,14 @@ services:
   # =========================================================================
   frontend:
     image: ${DOCKER_USERNAME:-huongcaoha}/rkp-frontend:latest
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
     container_name: rkp-frontend
     restart: always
     mem_limit: 100m
     ports:
-      - "80:80"
+      - "${FRONTEND_PORT:-80}:80"
     depends_on:
       - backend
     networks:

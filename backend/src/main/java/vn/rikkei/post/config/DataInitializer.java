@@ -179,7 +179,10 @@ public class DataInitializer implements CommandLineRunner {
             log.info("Đã tạo tài khoản demo: accountant_rikkei (ROLE_ACCOUNTANT)");
         }
 
-        // 5. Khởi tạo tài khoản Quản lý bưu cục Cầu Giấy (manager_cg)
+        // 5. Khởi tạo Hub & Bưu cục trước khi gán bưu cục cho nhân sự và xe tải mẫu
+        initWarehousesAndHubs();
+
+        // 5.1. Khởi tạo tài khoản Quản lý bưu cục Cầu Giấy (manager_cg)
         Warehouse spokeCgWh = warehouseRepository.findByCode(WH_CODE_SPOKE_CG).orElse(null);
         Long cgWarehouseId = spokeCgWh != null ? spokeCgWh.getId() : 4L;
         if (!userRepository.existsByUsername("manager_cg")) {
@@ -257,7 +260,6 @@ public class DataInitializer implements CommandLineRunner {
 
         initSampleTrucks(spokeCgWh, driverDemo);
         initPricingData();
-        initWarehousesAndHubs();
 
         // 6. Khởi tạo danh mục 34 Tỉnh/Thành phố & 3321 Xã/Phường Việt Nam (quy chuẩn hành chính mới)
         if (provinceRepository.count() != 34 || wardRepository.count() != 3321) {
