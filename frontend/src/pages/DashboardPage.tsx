@@ -20,11 +20,13 @@ import {
   Route as RouteIcon,
   Layers,
   ExternalLink,
+  Clock,
+  Phone,
 } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
-import { Order, RoleOverviewCard, RoleOverviewResponse } from '../types';
+import { Order, OverdueOrderItem, RoleOverviewCard, RoleOverviewResponse } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from '../components/ContinuousScannerModal';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
@@ -351,9 +353,8 @@ export const DashboardPage: React.FC = () => {
                 key={preset}
                 type="button"
                 onClick={() => handleApplyPreset(preset)}
-                className={`px-3 py-1.5 rounded-lg font-medium transition ${
-                  datePreset === preset ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
-                }`}
+                className={`px-3 py-1.5 rounded-lg font-medium transition ${datePreset === preset ? 'bg-white text-red-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'
+                  }`}
               >
                 {preset === 'today' ? 'Hôm nay' : preset === '7days' ? '7 ngày qua' : preset === '30days' ? '30 ngày qua' : 'Tất cả'}
               </button>
@@ -377,7 +378,14 @@ export const DashboardPage: React.FC = () => {
             <Card
               key={c.key}
               hoverable={Boolean(c.route)}
-              onClick={() => c.route && navigate(c.route)}
+              onClick={() => {
+                if (!c.route) return;
+                if (c.route.startsWith('#')) {
+                  document.getElementById(c.route.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+                } else {
+                  navigate(c.route);
+                }
+              }}
               className={`rounded-2xl border ${tone.border} shadow-xs hover:shadow-md transition cursor-pointer`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -408,6 +416,132 @@ export const DashboardPage: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Overdue Delivery Alert Section for Post Office / Warehouse / Branch Managers */}
+      {overview?.overdueOrders && overview.overdueOrders.length > 0 && (
+        <Card
+          id="overdue-alerts"
+          className="rounded-2xl border-red-200 bg-red-50/40 shadow-xs"
+          title={
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center space-x-2 text-red-700">
+                <AlertCircle size={20} className="shrink-0" />
+                <span className="font-extrabold text-base">
+                  Cảnh báo Đơn hàng Quá hạn Dự kiến Giao ({overview.overdueOrders.length} đơn)
+                </span>
+              </div>
+              <Tag color="error" className="font-bold text-xs">
+                Cần đốc thúc giao gấp
+              </Tag>
+            </div>
+          }
+          extra={
+            <Button size="small" type="link" onClick={() => navigate('/orders')} className="text-red-600 font-semibold">
+              Xem danh sách đơn <ArrowRight size={13} className="ml-1 inline" />
+            </Button>
+          }
+        >
+          <p className="text-xs text-red-700/90 mb-3">
+            Các đơn hàng dưới đây đang trong quá trình vận chuyển/giao hàng nhưng đã vượt quá thời gian dự kiến giao. Quản lý bưu cục / kho vui lòng liên hệ bưu tá phụ trách để đốc thúc giao hàng.
+          </p>
+          <Table<OverdueOrderItem>
+            dataSource={overview.overdueOrders}
+            rowKey="trackingCode"
+            size="small"
+            pagination={{ pageSize: 5, hideOnSinglePage: true }}
+            scroll={{ x: 820 }}
+            columns={[
+              {
+                title: 'Mã vận đơn',
+                dataIndex: 'trackingCode',
+                key: 'trackingCode',
+                render: (code: string) => (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/orders/print/${code}`)}
+                    className="font-mono font-bold text-red-700 hover:underline cursor-pointer"
+                  >
+                    {code}
+                  </button>
+                ),
+              },
+              {
+                title: 'Trạng thái & Bưu cục',
+                key: 'status',
+                render: (_: any, r: OverdueOrderItem) => {
+                  const statusMap: Record<string, { label: string; color: string }> = {
+                    PENDING_PICKUP: { label: 'Chờ lấy hàng', color: 'default' },
+                    PICKED_UP: { label: 'Đã lấy hàng', color: 'cyan' },
+                    IN_WAREHOUSE: { label: 'Nhập kho nguồn', color: 'blue' },
+                    AT_SORTING_HUB: { label: 'Đang tại kho/trạm', color: 'geekblue' },
+                    IN_TRANSIT: { label: 'Đang luân chuyển', color: 'purple' },
+                    DELIVERING: { label: 'Đang giao hàng', color: 'orange' },
+                    DELIVERY_FAILED: { label: 'Giao thất bại', color: 'red' },
+                  };
+                  const st = statusMap[r.currentStatus] || { label: r.currentStatus, color: 'default' };
+                  return (
+                    <div className="space-y-0.5">
+                      <Tag color={st.color}>{st.label}</Tag>
+                      {r.postOfficeName && <div className="text-[11px] text-gray-500">{r.postOfficeName}</div>}
+                    </div>
+                  );
+                },
+              },
+              {
+                title: 'Người nhận',
+                key: 'receiver',
+                render: (_: any, r: OverdueOrderItem) => (
+                  <div>
+                    <div className="font-semibold text-gray-900 text-xs">{r.receiverName}</div>
+                    <div className="text-[11px] text-gray-500">{r.receiverPhone}</div>
+                    <div className="text-[11px] text-gray-400 truncate max-w-[200px]" title={r.receiverAddress}>
+                      {r.receiverAddress}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                title: 'Bưu tá phụ trách',
+                key: 'shipper',
+                render: (_: any, r: OverdueOrderItem) =>
+                  r.assignedShipperName ? (
+                    <div className="text-xs">
+                      <div className="font-semibold text-gray-800">{r.assignedShipperName}</div>
+                      {r.assignedShipperPhone && (
+                        <div className="text-blue-700 font-mono flex items-center gap-1 text-[11px]">
+                          <Phone size={11} /> {r.assignedShipperPhone}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-xs italic text-gray-400">Chưa gán bưu tá</span>
+                  ),
+              },
+              {
+                title: 'Dự kiến giao & Mức quá hạn',
+                key: 'overdue',
+                render: (_: any, r: OverdueOrderItem) => (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-gray-600 flex items-center gap-1">
+                      <Clock size={11} />
+                      {new Date(r.estimatedDeliveryAt).toLocaleString('vi-VN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                      })}
+                    </div>
+                    <Tag color="red" className="font-bold text-[11px]">
+                      Quá hạn {r.overdueHours}g {r.overdueMinutes}p
+                    </Tag>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </Card>
+      )}
 
       {/* Role-Scoped Breakdown Sections */}
       {overview?.sections && overview.sections.length > 0 && (

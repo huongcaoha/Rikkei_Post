@@ -75,6 +75,8 @@ public class ShipperServiceImpl implements ShipperService {
     private static final String DEVICE_MOBILE_SCANNER = "SHIPPER_MOBILE_SCANNER";
     private static final String DEVICE_SHIPPER_APP = "SHIPPER_APP";
     private static final String PARTY_RECEIVER = "RECEIVER";
+    private static final String PARTY_SENDER = "SENDER";
+    private static final String TX_TYPE_COD_SETTLEMENT = "COD_DELIVERY_SETTLEMENT";
     private static final String PAY_METHOD_PAYOS = "PAYOS";
     private static final String PAY_METHOD_VIETQR = "VIETQR";
 
@@ -201,7 +203,12 @@ public class ShipperServiceImpl implements ShipperService {
             case STATUS_IN_WAREHOUSE, STATUS_AT_SORTING_HUB ->
                     filterByStatuses(orders, STATUS_AT_SORTING_HUB, STATUS_IN_TRANSIT, STATUS_PICKED_UP);
             case STATUS_DELIVERING, "DELIVERY" -> filterByStatuses(orders, STATUS_DELIVERING);
-            case STATUS_DELIVERED, CAT_COD_COLLECTED -> filterByStatuses(orders, STATUS_DELIVERED);
+            case STATUS_DELIVERED -> filterByStatuses(orders, STATUS_DELIVERED);
+            case CAT_COD_COLLECTED -> orders.stream()
+                    .filter(o -> (STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
+                            && computeExpectedCustomerCollection(o).compareTo(BigDecimal.ZERO) > 0)
+                            || Boolean.TRUE.equals(o.getIsPickupFeeCollected()))
+                    .toList();
             case STATUS_DELIVERY_FAILED -> filterByStatuses(orders, STATUS_DELIVERY_FAILED, STATUS_RETURNING);
             default -> orders;
         };
@@ -235,26 +242,47 @@ public class ShipperServiceImpl implements ShipperService {
         long delivered = countOrders(orders, STATUS_DELIVERED, startDate, endDate, STATUS_DELIVERED);
         long deliveryFailed = countOrders(orders, STATUS_DELIVERY_FAILED, startDate, endDate, STATUS_DELIVERY_FAILED, STATUS_RETURNING);
 
-        // Tính tiền COD & cước đã thu được từ các đơn giao thành công (DELIVERED)
+        // 1. Tính tiền COD & cước thu từ khách ở bước giao hàng (DELIVERED)
         List<Order> deliveredOrders = orders.stream()
                 .filter(o -> STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
-                        && isMatchDate(o, CAT_COD_COLLECTED, startDate, endDate))
+                        && isMatchDate(o, STATUS_DELIVERED, startDate, endDate))
                 .toList();
 
         BigDecimal totalCodCollected = deliveredOrders.stream()
-                .map(o -> o.getCodAmount() != null ? o.getCodAmount() : BigDecimal.ZERO)
+                .map(o -> safeDecimal(o.getCodAmount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal totalFeeCollected = deliveredOrders.stream()
+        BigDecimal totalFeeFromReceiver = deliveredOrders.stream()
                 .filter(o -> PARTY_RECEIVER.equalsIgnoreCase(o.getPaymentParty()))
-                .map(o -> o.getTotalFee() != null ? o.getTotalFee() : BigDecimal.ZERO)
+                .map(o -> safeDecimal(o.getTotalFee()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal totalCollected = totalCodCollected.add(totalFeeCollected);
+        // 2. Tính tiền ship đã thu của Shop khi quét lấy hàng (đơn 0 COD, SENDER trả phí)
+        Long resolvedTargetShipperId = resolveEffectiveShipperId(currentUser, filterShipperId);
+        List<Order> shopPickupFeeOrders = orders.stream()
+                .filter(o -> Boolean.TRUE.equals(o.getIsPickupFeeCollected())
+                        && isShipperPickupCollector(o, resolvedTargetShipperId)
+                        && isPickupCollectedInDateRange(o, startDate, endDate))
+                .toList();
 
-        long codOrdersCount = deliveredOrders.stream()
-                .filter(o -> computeOrderCashTotal(o).compareTo(BigDecimal.ZERO) > 0)
-                .count();
+        BigDecimal totalFeeFromShopPickup = shopPickupFeeOrders.stream()
+                .map(o -> safeDecimal(o.getTotalFee()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal totalCustomerCollected = totalCodCollected.add(totalFeeFromReceiver);
+        BigDecimal totalFeeCollected = totalFeeFromReceiver.add(totalFeeFromShopPickup);
+        BigDecimal totalCollected = totalCustomerCollected.add(totalFeeFromShopPickup);
+
+        Set<Long> collectedOrderIds = new HashSet<>();
+        deliveredOrders.stream()
+                .filter(o -> computeExpectedCustomerCollection(o).compareTo(BigDecimal.ZERO) > 0)
+                .map(Order::getId)
+                .forEach(collectedOrderIds::add);
+        shopPickupFeeOrders.stream()
+                .filter(o -> safeDecimal(o.getTotalFee()).compareTo(BigDecimal.ZERO) > 0)
+                .map(Order::getId)
+                .forEach(collectedOrderIds::add);
+        long codOrdersCount = collectedOrderIds.size();
 
         long totalAssigned = orders.stream()
                 .filter(o -> isMatchDate(o, null, startDate, endDate))
@@ -269,11 +297,82 @@ public class ShipperServiceImpl implements ShipperService {
         summary.put("delivered", delivered);
         summary.put("deliveryFailed", deliveryFailed);
         summary.put("totalCodCollected", totalCodCollected);
+        summary.put("totalFeeFromReceiver", totalFeeFromReceiver);
+        summary.put("totalFeeFromShopPickup", totalFeeFromShopPickup);
         summary.put("totalFeeCollected", totalFeeCollected);
+        summary.put("totalCustomerCollected", totalCustomerCollected);
         summary.put("totalCollected", totalCollected);
         summary.put("codOrdersCount", codOrdersCount);
 
         return summary;
+    }
+
+    private Long resolveEffectiveShipperId(User currentUser, Long filterShipperId) {
+        if (filterShipperId != null) {
+            return filterShipperId;
+        }
+        if (currentUser != null && hasRole(currentUser, ROLE_SHIPPER) && !isWarehouseAuthorized(currentUser)) {
+            return currentUser.getId();
+        }
+        return null;
+    }
+
+    private boolean isShipperPickupCollector(Order o, Long shipperId) {
+        if (shipperId == null) {
+            return true;
+        }
+        if (o.getPickupFeeCollectedByShipperId() != null) {
+            return shipperId.equals(o.getPickupFeeCollectedByShipperId());
+        }
+        return shipperId.equals(o.getAssignedShipperId());
+    }
+
+    private boolean isPickupCollectedInDateRange(Order o, LocalDate startDate, LocalDate endDate) {
+        if (startDate == null && endDate == null) {
+            return true;
+        }
+        LocalDateTime ts = o.getPickupFeeCollectedAt() != null ? o.getPickupFeeCollectedAt()
+                : (o.getPickupCompletedAt() != null ? o.getPickupCompletedAt() : o.getCreatedAt());
+        if (ts == null) {
+            return true;
+        }
+        LocalDate d = ts.toLocalDate();
+        return (startDate == null || !d.isBefore(startDate)) && (endDate == null || !d.isAfter(endDate));
+    }
+
+    private BigDecimal safeDecimal(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
+    }
+
+    private boolean requiresShopPickupFee(Order order) {
+        boolean zeroCod = order.getCodAmount() == null || order.getCodAmount().compareTo(BigDecimal.ZERO) <= 0;
+        boolean senderPays = PARTY_SENDER.equalsIgnoreCase(order.getPaymentParty());
+        boolean hasFee = order.getTotalFee() != null && order.getTotalFee().compareTo(BigDecimal.ZERO) > 0;
+        return zeroCod && senderPays && hasFee;
+    }
+
+    private BigDecimal computeExpectedCustomerCollection(Order o) {
+        BigDecimal cod = safeDecimal(o.getCodAmount());
+        BigDecimal fee = PARTY_RECEIVER.equalsIgnoreCase(o.getPaymentParty())
+                ? safeDecimal(o.getTotalFee())
+                : BigDecimal.ZERO;
+        return cod.add(fee);
+    }
+
+    private BigDecimal computeOrderCashForShipper(Order o, Long targetShipperId) {
+        BigDecimal cash = BigDecimal.ZERO;
+        boolean includeDeliveryCash = STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
+                && !PAY_METHOD_VIETQR.equalsIgnoreCase(o.getPaymentMethod())
+                && (targetShipperId == null || targetShipperId.equals(o.getAssignedShipperId()));
+        if (includeDeliveryCash) {
+            cash = cash.add(computeExpectedCustomerCollection(o));
+        }
+        boolean includePickupFee = Boolean.TRUE.equals(o.getIsPickupFeeCollected())
+                && isShipperPickupCollector(o, targetShipperId);
+        if (includePickupFee) {
+            cash = cash.add(safeDecimal(o.getTotalFee()));
+        }
+        return cash;
     }
 
     private long countOrders(List<Order> orders, String category, LocalDate startDate, LocalDate endDate, String... statuses) {
@@ -285,11 +384,7 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private BigDecimal computeOrderCashTotal(Order o) {
-        BigDecimal cod = o.getCodAmount() != null ? o.getCodAmount() : BigDecimal.ZERO;
-        BigDecimal fee = (PARTY_RECEIVER.equalsIgnoreCase(o.getPaymentParty()) && o.getTotalFee() != null)
-                ? o.getTotalFee()
-                : BigDecimal.ZERO;
-        return cod.add(fee);
+        return computeOrderCashForShipper(o, null);
     }
 
     private String extractPostOfficeKeyword(String poName) {
@@ -311,9 +406,22 @@ public class ShipperServiceImpl implements ShipperService {
                 && user.getRoles().stream().anyMatch(r -> roleName.equalsIgnoreCase(r.getRoleName()));
     }
 
+    private List<Order> mergeShipperOrders(Long shipperId) {
+        List<Order> assigned = orderRepository.findByAssignedShipperId(shipperId);
+        List<Order> pickupFeeOrders = orderRepository.findByPickupFeeCollectedByShipperId(shipperId);
+        Map<Long, Order> unique = new LinkedHashMap<>();
+        if (assigned != null) {
+            assigned.forEach(o -> unique.put(o.getId(), o));
+        }
+        if (pickupFeeOrders != null) {
+            pickupFeeOrders.forEach(o -> unique.putIfAbsent(o.getId(), o));
+        }
+        return new ArrayList<>(unique.values());
+    }
+
     private List<Order> getOrdersByScopeAndShipper(User currentUser, Long filterShipperId) {
         if (filterShipperId != null) {
-            return orderRepository.findByAssignedShipperId(filterShipperId);
+            return mergeShipperOrders(filterShipperId);
         }
         if (currentUser == null || hasRole(currentUser, ROLE_ADMIN)) {
             return orderRepository.findAll();
@@ -337,9 +445,8 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private List<Order> collectShipperAvailableOrders(User currentUser) {
-        List<Order> assigned = orderRepository.findByAssignedShipperId(currentUser.getId());
-        Set<Long> orderIds = assigned.stream().map(Order::getId).collect(Collectors.toSet());
-        List<Order> result = new ArrayList<>(assigned);
+        List<Order> result = mergeShipperOrders(currentUser.getId());
+        Set<Long> orderIds = result.stream().map(Order::getId).collect(Collectors.toSet());
         if (currentUser.getAssignedPostOfficeId() == null) {
             return result;
         }
@@ -497,7 +604,12 @@ public class ShipperServiceImpl implements ShipperService {
             targetTime = switch (category.toUpperCase()) {
                 case CAT_PICKUP_PENDING, CAT_PICKUP -> o.getCreatedAt();
                 case STATUS_PICKED_UP -> o.getPickupCompletedAt() != null ? o.getPickupCompletedAt() : fallbackTime;
-                case STATUS_DELIVERED, CAT_COD_COLLECTED -> o.getDeliveredAt() != null ? o.getDeliveredAt() : fallbackTime;
+                case STATUS_DELIVERED -> o.getDeliveredAt() != null ? o.getDeliveredAt() : fallbackTime;
+                case CAT_COD_COLLECTED -> Boolean.TRUE.equals(o.getIsPickupFeeCollected())
+                        && (!STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
+                                || computeExpectedCustomerCollection(o).compareTo(BigDecimal.ZERO) <= 0)
+                        ? (o.getPickupFeeCollectedAt() != null ? o.getPickupFeeCollectedAt() : fallbackTime)
+                        : (o.getDeliveredAt() != null ? o.getDeliveredAt() : fallbackTime);
                 default -> fallbackTime;
             };
         }
@@ -600,6 +712,12 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse scanPickupOrder(Long shipperId, String trackingCode) {
+        return scanPickupOrder(shipperId, trackingCode, null);
+    }
+
+    @Override
+    @Transactional
+    public OrderResponse scanPickupOrder(Long shipperId, String trackingCode, Boolean shopShippingFeeConfirmed) {
         final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
@@ -611,6 +729,7 @@ public class ShipperServiceImpl implements ShipperService {
 
         LocalDateTime now = LocalDateTime.now();
         String timeStr = now.format(TIME_FORMATTER);
+        String pickupFeeNote = validateAndApplyShopPickupFee(order, shipperId, cleanCode, shopShippingFeeConfirmed, now);
 
         order.setCurrentStatus(STATUS_PICKED_UP);
         order.setPickupCompletedAt(now);
@@ -630,11 +749,12 @@ public class ShipperServiceImpl implements ShipperService {
 
         String shipperDisplayName = formatPersonName(TITLE_SHIPPER, shipper.getFullName());
         String desc = String.format(
-                "%s (SĐT: %s) đã lấy hàng thành công từ Shop/Người gửi (%s) vào lúc %s. Kiện hàng đang trên đường vận chuyển về kho bưu cục để làm thủ tục nhập kho.",
+                "%s (SĐT: %s) đã lấy hàng thành công từ Shop/Người gửi (%s) vào lúc %s.%s Kiện hàng đang trên đường vận chuyển về kho bưu cục để làm thủ tục nhập kho.",
                 shipperDisplayName,
                 shipper.getPhoneNumber() != null ? shipper.getPhoneNumber() : "N/A",
                 order.getSenderName() != null ? order.getSenderName() : "Shop",
-                timeStr);
+                timeStr,
+                pickupFeeNote);
 
         trackingLogRepository.save(OrderTrackingLog.builder()
                 .trackingCode(cleanCode)
@@ -652,6 +772,28 @@ public class ShipperServiceImpl implements ShipperService {
         OrderResponse res = mapToResponse(saved);
         safeNotifyOrderStatusUpdated(res, STATUS_CREATED, shipper.getFullName(), "Bưu tá đã lấy hàng thành công tại Shop");
         return res;
+    }
+
+    private String validateAndApplyShopPickupFee(
+            Order order,
+            Long collectorId,
+            String cleanCode,
+            Boolean confirmed,
+            LocalDateTime now
+    ) {
+        if (!requiresShopPickupFee(order) || Boolean.TRUE.equals(order.getIsPickupFeeCollected())) {
+            return "";
+        }
+        long feeValue = safeDecimal(order.getTotalFee()).longValue();
+        if (!Boolean.TRUE.equals(confirmed)) {
+            throw new IllegalStateException(String.format(
+                    "CẢNH BÁO THU TIỀN SHIP TẠI SHOP: Đơn hàng [%s] không thu hộ COD và người nhận không trả phí. Bưu tá cần xác nhận đã thu %,d đ tiền ship của Shop trước khi quét lấy hàng!",
+                    cleanCode, feeValue));
+        }
+        order.setIsPickupFeeCollected(true);
+        order.setPickupFeeCollectedAt(now);
+        order.setPickupFeeCollectedByShipperId(collectorId);
+        return String.format(" [Bưu tá đã thu tiền ship của Shop lúc lấy hàng: %,d đ].", feeValue);
     }
 
     @Override
@@ -758,6 +900,12 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse updateDeliveryStatus(Long userId, String trackingCode, String status, String note) {
+        return updateDeliveryStatus(userId, trackingCode, status, note, null);
+    }
+
+    @Override
+    @Transactional
+    public OrderResponse updateDeliveryStatus(Long userId, String trackingCode, String status, String note, Boolean cashConfirmed) {
         final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
@@ -782,7 +930,16 @@ public class ShipperServiceImpl implements ShipperService {
         String timeStr = now.format(TIME_FORMATTER);
         String roleTitle = getRoleTitle(actor);
 
+        if (STATUS_PICKED_UP.equalsIgnoreCase(status)) {
+            validateAndApplyShopPickupFee(order, actor.getId(), cleanCode, cashConfirmed, now);
+        } else if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
+            validateCustomerDeliveryCashConfirmed(order, cleanCode, cashConfirmed);
+        }
+
         applyDeliveryStatusOrderFields(order, status, actor, now);
+        if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
+            settleMerchantWalletOnDelivery(order);
+        }
         OrderTrackingLog logEntry = buildStatusUpdateTrackingLog(order, actor, cleanCode, status, note, timeStr, roleTitle);
         Order saved = saveOrderAndEvictCache(order);
         trackingLogRepository.save(logEntry);
@@ -792,6 +949,72 @@ public class ShipperServiceImpl implements ShipperService {
         OrderResponse res = mapToResponse(saved);
         safeNotifyOrderStatusUpdated(res, order.getCurrentStatus(), actor.getFullName(), note);
         return res;
+    }
+
+    private void validateCustomerDeliveryCashConfirmed(Order order, String cleanCode, Boolean cashConfirmed) {
+        BigDecimal collectible = computeExpectedCustomerCollection(order);
+        if (collectible.compareTo(BigDecimal.ZERO) > 0 && !Boolean.TRUE.equals(cashConfirmed)) {
+            throw new IllegalArgumentException(String.format(
+                    "CẦN XÁC NHẬN THU TIỀN: Đơn [%s] cần thu từ khách %,d đ (tiền hàng COD / tiền ship). Vui lòng xác nhận bưu tá đã thu đủ tiền trước khi hoàn thành đơn hàng!",
+                    cleanCode, collectible.longValue()));
+        }
+    }
+
+    private void settleMerchantWalletOnDelivery(Order order) {
+        if (order.getMerchantId() == null || walletRepository == null || transactionRepository == null) {
+            return;
+        }
+        BigDecimal cod = safeDecimal(order.getCodAmount());
+        if (cod.compareTo(BigDecimal.ZERO) <= 0 || Boolean.TRUE.equals(order.getIsReconciled())) {
+            return;
+        }
+        if (transactionRepository.existsByReferenceCodeAndTransactionType(order.getTrackingCode(), TX_TYPE_COD_SETTLEMENT)) {
+            order.setIsReconciled(true);
+            return;
+        }
+
+        boolean shouldDeductShipFee = PARTY_SENDER.equalsIgnoreCase(order.getPaymentParty())
+                && !Boolean.TRUE.equals(order.getIsPickupFeeCollected());
+        BigDecimal shipDeduction = shouldDeductShipFee ? safeDecimal(order.getTotalFee()) : BigDecimal.ZERO;
+        BigDecimal netCredit = cod.subtract(shipDeduction);
+
+        User merchant = userRepository.findById(order.getMerchantId()).orElse(null);
+        vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(order.getMerchantId())
+                .orElseGet(() -> walletRepository.save(vn.rikkei.post.entity.MerchantWallet.builder()
+                        .merchantId(order.getMerchantId())
+                        .availableBalance(BigDecimal.ZERO)
+                        .holdingCodBalance(BigDecimal.ZERO)
+                        .totalWithdrawn(BigDecimal.ZERO)
+                        .bankName("Ví nội bộ Rikkei Post")
+                        .bankAccountNumber(merchant != null && merchant.getPhoneNumber() != null ? merchant.getPhoneNumber() : "RKP" + order.getMerchantId())
+                        .bankAccountHolder(merchant != null && merchant.getFullName() != null ? merchant.getFullName() : "SHOP #" + order.getMerchantId())
+                        .build()));
+
+        BigDecimal nextBalance = wallet.getAvailableBalance().add(netCredit).max(BigDecimal.ZERO);
+        wallet.setAvailableBalance(nextBalance);
+        wallet = walletRepository.save(wallet);
+
+        String desc = shouldDeductShipFee
+                ? String.format("Cộng tiền COD đơn %s: %,d đ - trừ tiền ship Shop trả %,d đ = Thực nhận %,d đ",
+                        order.getTrackingCode(), cod.longValue(), shipDeduction.longValue(), netCredit.longValue())
+                : String.format("Cộng nguyên tiền COD đơn %s: %,d đ (Người nhận trả cước, không trừ tiền ship của Shop)",
+                        order.getTrackingCode(), cod.longValue());
+
+        transactionRepository.save(vn.rikkei.post.entity.WalletTransaction.builder()
+                .merchantId(order.getMerchantId())
+                .walletId(wallet.getId())
+                .transactionCode("TX-COD-" + System.currentTimeMillis() + "-" + RandomCodeUtil.nextInt(100, 1000))
+                .transactionType(TX_TYPE_COD_SETTLEMENT)
+                .amount(netCredit)
+                .balanceAfter(nextBalance)
+                .status(STATUS_COMPLETED)
+                .referenceCode(order.getTrackingCode())
+                .description(desc)
+                .build());
+
+        order.setIsReconciled(true);
+        order.setReconciliationSheetCode("AUTO-" + order.getTrackingCode());
+        log.info("Đã tự động quyết toán đơn {} vào ví Shop #{}: {} đ", order.getTrackingCode(), order.getMerchantId(), netCredit);
     }
 
     private void applyDeliveryStatusOrderFields(Order order, String status, User actor, LocalDateTime now) {
@@ -1021,17 +1244,41 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private void validateScanOutDebtLock(Long shipperId) {
-        List<Order> cashEligibleDelivered = orderRepository.findByAssignedShipperId(shipperId).stream()
-                .filter(o -> STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
-                        && o.getDeliveredAt() != null
-                        && !PAY_METHOD_VIETQR.equalsIgnoreCase(o.getPaymentMethod()))
-                .toList();
-        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(cashEligibleDelivered, LocalDate.now(), new ArrayList<>());
+        List<Order> cashEligible = getCashEligibleOrdersForShipper(shipperId);
+        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(cashEligible, shipperId, LocalDate.now(), new ArrayList<>());
         if (pastUnsettledDebt.compareTo(BigDecimal.ZERO) > 0) {
             throw new IllegalStateException(String.format(
                     "KHÓA XUẤT KHO: Bạn đang còn nợ %,d đ tiền thu hộ COD từ các ca ngày trước chưa nộp! Vui lòng hoàn tất nộp tiền cuối ca (qua PayOS VietQR hoặc nộp tiền mặt tại bưu cục) trước khi được lấy đơn mới đi giao.",
                     pastUnsettledDebt.longValue()));
         }
+    }
+
+    private List<Order> getCashEligibleOrdersForShipper(Long shipperId) {
+        return mergeShipperOrders(shipperId).stream()
+                .filter(o -> isDeliveredCashOrderForShipper(o, shipperId) || isPickupCashOrderForShipper(o, shipperId))
+                .toList();
+    }
+
+    private boolean isDeliveredCashOrderForShipper(Order o, Long shipperId) {
+        return STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
+                && o.getDeliveredAt() != null
+                && !PAY_METHOD_VIETQR.equalsIgnoreCase(o.getPaymentMethod())
+                && (shipperId == null || shipperId.equals(o.getAssignedShipperId()))
+                && computeExpectedCustomerCollection(o).compareTo(BigDecimal.ZERO) > 0;
+    }
+
+    private boolean isPickupCashOrderForShipper(Order o, Long shipperId) {
+        return Boolean.TRUE.equals(o.getIsPickupFeeCollected())
+                && safeDecimal(o.getTotalFee()).compareTo(BigDecimal.ZERO) > 0
+                && isShipperPickupCollector(o, shipperId);
+    }
+
+    private LocalDateTime resolveCashCollectionTimestamp(Order o, Long shipperId) {
+        if (isDeliveredCashOrderForShipper(o, shipperId) && o.getDeliveredAt() != null) {
+            return o.getDeliveredAt();
+        }
+        return o.getPickupFeeCollectedAt() != null ? o.getPickupFeeCollectedAt()
+                : (o.getPickupCompletedAt() != null ? o.getPickupCompletedAt() : o.getCreatedAt());
     }
 
     private void validateScanOutOrderStatus(Order order, String cleanCode) {
@@ -1053,14 +1300,15 @@ public class ShipperServiceImpl implements ShipperService {
         }
     }
 
-    private BigDecimal computePastUnsettledDebt(List<Order> cashEligibleDelivered, LocalDate beforeDate,
+    private BigDecimal computePastUnsettledDebt(List<Order> cashEligibleOrders, Long shipperId, LocalDate beforeDate,
             List<Order> pastOrdersOut) {
         BigDecimal pastDebt = BigDecimal.ZERO;
-        for (Order po : cashEligibleDelivered) {
-            if (po.getDeliveredAt().toLocalDate().isBefore(beforeDate)
+        for (Order po : cashEligibleOrders) {
+            LocalDateTime ts = resolveCashCollectionTimestamp(po, shipperId);
+            if (ts != null && ts.toLocalDate().isBefore(beforeDate)
                     && !Boolean.TRUE.equals(po.getIsCashSettled())) {
-                BigDecimal totalOrderCash = computeOrderCashTotal(po);
-                BigDecimal settled = po.getSettledCashAmount() != null ? po.getSettledCashAmount() : BigDecimal.ZERO;
+                BigDecimal totalOrderCash = computeOrderCashForShipper(po, shipperId);
+                BigDecimal settled = safeDecimal(po.getSettledCashAmount());
                 BigDecimal remaining = totalOrderCash.subtract(settled);
                 if (remaining.compareTo(BigDecimal.ZERO) > 0) {
                     pastDebt = pastDebt.add(remaining);
@@ -1277,6 +1525,7 @@ public class ShipperServiceImpl implements ShipperService {
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
 
         validateStatusTransition(order, STATUS_DELIVERED, shipper);
+        validateCustomerDeliveryCashConfirmed(order, cleanCode, request.getCashCollectedConfirmed());
         validateHighValueDeliveryOtp(order, request);
 
         LocalDateTime now = LocalDateTime.now();
@@ -1295,6 +1544,7 @@ public class ShipperServiceImpl implements ShipperService {
             order.setNotes(request.getNotes().trim());
         }
 
+        settleMerchantWalletOnDelivery(order);
         Order saved = saveOrderAndEvictCache(order);
         updateAssignmentOnDeliverySuccess(cleanCode, now, request);
         recordCompleteDeliveryLog(saved, shipper, cleanCode, timeStr, request);
@@ -1691,23 +1941,21 @@ public class ShipperServiceImpl implements ShipperService {
         LocalDate effectiveStart = startDate != null ? startDate : fallbackDate;
         LocalDate effectiveEnd = endDate != null ? endDate : effectiveStart;
 
-        List<Order> allDeliveredOrders = orderRepository.findByAssignedShipperId(targetShipperId).stream()
-                .filter(o -> STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
-                        && o.getDeliveredAt() != null
-                        && !PAY_METHOD_VIETQR.equalsIgnoreCase(o.getPaymentMethod()))
-                .toList();
+        List<Order> allCashOrders = getCashEligibleOrdersForShipper(targetShipperId);
 
         List<Order> pastUnsettledOrders = new ArrayList<>();
-        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(allDeliveredOrders, effectiveStart, pastUnsettledOrders);
+        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(allCashOrders, targetShipperId, effectiveStart, pastUnsettledOrders);
 
-        List<Order> periodOrders = allDeliveredOrders.stream()
+        List<Order> periodOrders = allCashOrders.stream()
                 .filter(o -> {
-                    LocalDate d = o.getDeliveredAt().toLocalDate();
+                    LocalDateTime ts = resolveCashCollectionTimestamp(o, targetShipperId);
+                    if (ts == null) return false;
+                    LocalDate d = ts.toLocalDate();
                     return !d.isBefore(effectiveStart) && !d.isAfter(effectiveEnd);
                 })
                 .toList();
 
-        CashTotals totals = aggregateCashTotals(periodOrders);
+        CashTotals totals = aggregateCashTotals(periodOrders, targetShipperId);
         BigDecimal totalCashToSubmit = totals.unsettled().add(pastUnsettledDebt);
         List<Order> displayOrders = new ArrayList<>(periodOrders);
         for (Order po : pastUnsettledOrders) {
@@ -1726,6 +1974,10 @@ public class ShipperServiceImpl implements ShipperService {
                 .totalOrdersDelivered(periodOrders.size())
                 .totalCodCollected(totals.cod())
                 .totalFeeCollected(totals.fee())
+                .totalFeeFromReceiver(totals.feeFromReceiver())
+                .totalFeeFromShopPickup(totals.feeFromShopPickup())
+                .totalCustomerCollected(totals.cod().add(totals.feeFromReceiver()))
+                .totalCollected(totals.cod().add(totals.fee()))
                 .totalCashToSubmit(totalCashToSubmit)
                 .pastUnsettledDebt(pastUnsettledDebt)
                 .isBlockedFromDelivery(pastUnsettledDebt.compareTo(BigDecimal.ZERO) > 0)
@@ -1749,7 +2001,7 @@ public class ShipperServiceImpl implements ShipperService {
                 : PAY_METHOD_PAYOS;
 
         List<Order> unsettledOrders = findUnsettledDeliveredOrdersUpToDate(shipperId, shiftDate, request);
-        CashTotals totals = aggregateCashTotals(unsettledOrders);
+        CashTotals totals = aggregateCashTotals(unsettledOrders, shipperId);
 
         BigDecimal amountToSubmit = (request != null && request.getAmountSubmitted() != null
                 && request.getAmountSubmitted().compareTo(BigDecimal.ZERO) > 0)
@@ -1805,25 +2057,40 @@ public class ShipperServiceImpl implements ShipperService {
         return res;
     }
 
-    private record CashTotals(BigDecimal cod, BigDecimal fee, BigDecimal unsettled, int settledCount, int unsettledCount) {}
+    private record CashTotals(
+            BigDecimal cod,
+            BigDecimal fee,
+            BigDecimal feeFromReceiver,
+            BigDecimal feeFromShopPickup,
+            BigDecimal unsettled,
+            int settledCount,
+            int unsettledCount
+    ) {}
 
-    private CashTotals aggregateCashTotals(List<Order> orders) {
+    private CashTotals aggregateCashTotals(List<Order> orders, Long shipperId) {
         BigDecimal totalCod = BigDecimal.ZERO;
-        BigDecimal totalFee = BigDecimal.ZERO;
+        BigDecimal totalFeeFromReceiver = BigDecimal.ZERO;
+        BigDecimal totalFeeFromShopPickup = BigDecimal.ZERO;
         BigDecimal totalUnsettled = BigDecimal.ZERO;
         int settledCount = 0;
         int unsettledCount = 0;
 
         for (Order o : orders) {
-            BigDecimal orderCod = o.getCodAmount() != null ? o.getCodAmount() : BigDecimal.ZERO;
-            BigDecimal orderFee = (PARTY_RECEIVER.equalsIgnoreCase(o.getPaymentParty()) && o.getTotalFee() != null)
-                    ? o.getTotalFee()
+            boolean deliveryMatch = isDeliveredCashOrderForShipper(o, shipperId);
+            boolean pickupMatch = isPickupCashOrderForShipper(o, shipperId);
+
+            BigDecimal orderCod = deliveryMatch ? safeDecimal(o.getCodAmount()) : BigDecimal.ZERO;
+            BigDecimal orderReceiverFee = (deliveryMatch && PARTY_RECEIVER.equalsIgnoreCase(o.getPaymentParty()))
+                    ? safeDecimal(o.getTotalFee())
                     : BigDecimal.ZERO;
-            BigDecimal settled = o.getSettledCashAmount() != null ? o.getSettledCashAmount() : BigDecimal.ZERO;
-            BigDecimal remaining = orderCod.add(orderFee).subtract(settled);
+            BigDecimal orderShopPickupFee = pickupMatch ? safeDecimal(o.getTotalFee()) : BigDecimal.ZERO;
+
+            BigDecimal settled = safeDecimal(o.getSettledCashAmount());
+            BigDecimal remaining = orderCod.add(orderReceiverFee).add(orderShopPickupFee).subtract(settled);
 
             totalCod = totalCod.add(orderCod);
-            totalFee = totalFee.add(orderFee);
+            totalFeeFromReceiver = totalFeeFromReceiver.add(orderReceiverFee);
+            totalFeeFromShopPickup = totalFeeFromShopPickup.add(orderShopPickupFee);
             if (remaining.compareTo(BigDecimal.ZERO) <= 0 && Boolean.TRUE.equals(o.getIsCashSettled())) {
                 settledCount++;
             } else {
@@ -1833,16 +2100,24 @@ public class ShipperServiceImpl implements ShipperService {
                 }
             }
         }
-        return new CashTotals(totalCod, totalFee, totalUnsettled, settledCount, unsettledCount);
+        return new CashTotals(
+                totalCod,
+                totalFeeFromReceiver.add(totalFeeFromShopPickup),
+                totalFeeFromReceiver,
+                totalFeeFromShopPickup,
+                totalUnsettled,
+                settledCount,
+                unsettledCount
+        );
     }
 
     private List<Order> findUnsettledDeliveredOrdersUpToDate(Long shipperId, LocalDate shiftDate, CashSubmitRequest request) {
-        List<Order> unsettled = orderRepository.findByAssignedShipperId(shipperId).stream()
-                .filter(o -> STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
-                        && o.getDeliveredAt() != null
-                        && !o.getDeliveredAt().toLocalDate().isAfter(shiftDate)
-                        && !Boolean.TRUE.equals(o.getIsCashSettled())
-                        && !PAY_METHOD_VIETQR.equalsIgnoreCase(o.getPaymentMethod()))
+        List<Order> unsettled = getCashEligibleOrdersForShipper(shipperId).stream()
+                .filter(o -> {
+                    LocalDateTime ts = resolveCashCollectionTimestamp(o, shipperId);
+                    return ts != null && !ts.toLocalDate().isAfter(shiftDate)
+                            && !Boolean.TRUE.equals(o.getIsCashSettled());
+                })
                 .toList();
         if (request != null && request.getTrackingCodes() != null && !request.getTrackingCodes().isEmpty()) {
             Set<String> selectedCodes = new HashSet<>(request.getTrackingCodes());
@@ -2123,6 +2398,7 @@ public class ShipperServiceImpl implements ShipperService {
                 .billableWeightGram(order.getBillableWeightGram())
                 .shippingFee(order.getShippingFee())
                 .insuranceFee(order.getInsuranceFee())
+                .codFee(safeDecimal(order.getCodFee()))
                 .pickupType(order.getPickupType())
                 .pickupFee(order.getPickupFee())
                 .totalFee(order.getTotalFee())
@@ -2156,8 +2432,12 @@ public class ShipperServiceImpl implements ShipperService {
                 .settledCashAmount(settled)
                 .remainingCashAmount(remaining)
                 .cashSubmissionCode(order.getCashSubmissionCode())
+                .isPickupFeeCollected(order.getIsPickupFeeCollected())
+                .pickupFeeCollectedByShipperId(order.getPickupFeeCollectedByShipperId())
+                .pickupFeeCollectedAt(order.getPickupFeeCollectedAt())
                 .pickupCompletedAt(order.getPickupCompletedAt())
                 .deliveredAt(order.getDeliveredAt())
+                .estimatedDeliveryAt(order.getEstimatedDeliveryAt())
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();

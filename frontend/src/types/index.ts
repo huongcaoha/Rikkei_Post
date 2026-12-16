@@ -96,6 +96,7 @@ export interface Order {
   billableWeightGram: number;
   shippingFee: number;
   insuranceFee: number;
+  codFee?: number;
   totalFee: number;
   codAmount: number;
   paymentParty: 'SENDER' | 'RECEIVER';
@@ -113,6 +114,7 @@ export interface Order {
   postOfficeName?: string;
   assignedRouteId?: number;
   pickupCompletedAt?: string;
+  estimatedDeliveryAt?: string;
   deliveredAt?: string;
   podPhotoUrl?: string;
   podSignatureUrl?: string;
@@ -129,6 +131,9 @@ export interface Order {
   settledCashAmount?: number;
   remainingCashAmount?: number;
   cashSubmissionCode?: string;
+  isPickupFeeCollected?: boolean;
+  pickupFeeCollectedByShipperId?: number;
+  pickupFeeCollectedAt?: string;
   isShopReturnFeeCollected?: boolean;
   returnFeePaidMethod?: string;
   returnFeeAmount?: number;
@@ -146,6 +151,7 @@ export interface CompleteDeliveryRequest {
   notes?: string;
   otpCode?: string;
   paymentMethod?: 'CASH' | 'VIETQR' | string;
+  cashCollectedConfirmed?: boolean;
 }
 
 export interface CompleteReturnRequest {
@@ -182,6 +188,10 @@ export interface CashReconciliationResponse {
   totalOrdersDelivered: number;
   totalCodCollected: number;
   totalFeeCollected: number;
+  totalFeeFromReceiver?: number;
+  totalFeeFromShopPickup?: number;
+  totalCustomerCollected?: number;
+  totalCollected?: number;
   totalCashToSubmit: number;
   pastUnsettledDebt?: number;
   isBlockedFromDelivery?: boolean;
@@ -268,14 +278,19 @@ export interface PriceEstimate {
   volumetricWeightGram: number;
   billableWeightGram: number;
   zoneType: string;
+  zoneLabel?: string;
   shippingFee: number;
   insuranceFee: number;
+  codFee?: number;
   pickupType?: string;
   pickupFee?: number;
   isPickupFree?: boolean;
   pickupFeeNote?: string;
   totalFee: number;
+  estimatedDeliveryMinHours?: number;
   estimatedDeliveryHours: number;
+  estimatedDeliveryText?: string;
+  estimatedDeliveryAt?: string;
 }
 
 export interface DashboardStats {
@@ -381,6 +396,9 @@ export interface ShipperSummary {
   deliveryFailed: number;
   totalCodCollected: number;
   totalFeeCollected?: number;
+  totalFeeFromReceiver?: number;
+  totalFeeFromShopPickup?: number;
+  totalCustomerCollected?: number;
   totalCollected?: number;
   codOrdersCount?: number;
 }
@@ -390,9 +408,14 @@ export interface PricingMatrixItem {
   serviceType: string;
   zoneType: string;
   baseWeightGram: number;
+  priceUpTo250g?: number;
   basePrice: number;
+  priceUpTo1000g?: number;
+  priceUpTo1500g?: number;
+  priceUpTo2000g?: number;
   stepWeightGram: number;
   stepPrice: number;
+  estimatedDeliveryMinHours?: number;
   estimatedDeliveryHours: number;
   isActive: boolean;
 }
@@ -401,9 +424,14 @@ export interface PricingMatrixRequest {
   serviceType: string;
   zoneType: string;
   baseWeightGram: number;
+  priceUpTo250g?: number;
   basePrice: number;
+  priceUpTo1000g?: number;
+  priceUpTo1500g?: number;
+  priceUpTo2000g?: number;
   stepWeightGram: number;
   stepPrice: number;
+  estimatedDeliveryMinHours?: number;
   estimatedDeliveryHours: number;
   isActive?: boolean;
 }
@@ -419,6 +447,7 @@ export interface PricingPolicy {
   oversizeDimensionFee: number;
   insuranceValueThreshold: number;
   insurancePercentRate: number;
+  codFeePercentRate?: number;
 }
 
 export interface BagItem {
@@ -1319,6 +1348,21 @@ export interface RoleOverviewSection {
   items: RoleOverviewItem[];
 }
 
+export interface OverdueOrderItem {
+  trackingCode: string;
+  currentStatus: string;
+  receiverName: string;
+  receiverPhone: string;
+  receiverAddress: string;
+  assignedShipperName?: string;
+  assignedShipperPhone?: string;
+  postOfficeName?: string;
+  estimatedDeliveryAt: string;
+  overdueHours: number;
+  overdueMinutes: number;
+  codAmount?: number;
+}
+
 export interface RoleOverviewResponse {
   primaryRole: string;
   scopeTitle: string;
@@ -1327,6 +1371,7 @@ export interface RoleOverviewResponse {
   orderStats: DashboardStats;
   cards: RoleOverviewCard[];
   sections: RoleOverviewSection[];
+  overdueOrders?: OverdueOrderItem[];
 }
 
 export interface AccountantWithdrawalItem {

@@ -18,10 +18,12 @@ public interface ShipperService {
     Map<String, Object> getShipperSummary(Long userId, Long filterShipperId, LocalDate startDate, LocalDate endDate);
     List<Map<String, Object>> getPostOfficeShippers(Long currentUserId);
     OrderResponse scanPickupOrder(Long shipperId, String trackingCode);
+    OrderResponse scanPickupOrder(Long shipperId, String trackingCode, Boolean shopShippingFeeConfirmed);
     OrderResponse scanInboundToPostOffice(Long shipperId, String trackingCode, Long warehouseId);
     OrderResponse scanOutForDelivery(Long shipperId, String trackingCode);
     OrderResponse scanReturnToWarehouse(Long userId, String trackingCode, String reason, String note);
     OrderResponse updateDeliveryStatus(Long shipperId, String trackingCode, String status, String note);
+    OrderResponse updateDeliveryStatus(Long shipperId, String trackingCode, String status, String note, Boolean cashConfirmed);
 
     // Sprint 3 - US-13: Thuật toán Tự động Điều phối lấy hàng (Smart Dispatch)
     OrderResponse smartDispatchOrder(String trackingCode, Long manualShipperId, Long currentUserId);

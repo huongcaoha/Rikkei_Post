@@ -28,8 +28,20 @@ public class PricingMatrix {
     @Builder.Default
     private Integer baseWeightGram = 500;
 
+    @Column(name = "price_up_to_250g", precision = 10, scale = 2)
+    private BigDecimal priceUpTo250g;
+
     @Column(name = "base_price", precision = 10, scale = 2, nullable = false)
     private BigDecimal basePrice;
+
+    @Column(name = "price_up_to_1000g", precision = 10, scale = 2)
+    private BigDecimal priceUpTo1000g;
+
+    @Column(name = "price_up_to_1500g", precision = 10, scale = 2)
+    private BigDecimal priceUpTo1500g;
+
+    @Column(name = "price_up_to_2000g", precision = 10, scale = 2)
+    private BigDecimal priceUpTo2000g;
 
     @Column(name = "step_weight_gram", nullable = false)
     @Builder.Default
@@ -37,6 +49,9 @@ public class PricingMatrix {
 
     @Column(name = "step_price", precision = 10, scale = 2, nullable = false)
     private BigDecimal stepPrice;
+
+    @Column(name = "estimated_delivery_min_hours")
+    private Integer estimatedDeliveryMinHours;
 
     @Column(name = "estimated_delivery_hours", nullable = false)
     private Integer estimatedDeliveryHours;

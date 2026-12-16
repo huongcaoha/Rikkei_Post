@@ -10,6 +10,7 @@ export const pricingApi = {
     widthCm: number;
     heightCm: number;
     itemValue?: number;
+    codAmount?: number;
     serviceType?: string;
     pickupType?: string;
     merchantTotalOrders?: number;

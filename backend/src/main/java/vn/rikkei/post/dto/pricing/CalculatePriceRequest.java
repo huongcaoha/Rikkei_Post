@@ -34,6 +34,9 @@ public class CalculatePriceRequest {
     private BigDecimal itemValue = BigDecimal.ZERO;
 
     @Builder.Default
+    private BigDecimal codAmount = BigDecimal.ZERO;
+
+    @Builder.Default
     private String serviceType = "STANDARD"; // "STANDARD", "EXPRESS", "ROAD_FREIGHT"
 
     @Builder.Default

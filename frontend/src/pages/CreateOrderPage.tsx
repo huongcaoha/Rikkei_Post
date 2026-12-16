@@ -239,7 +239,7 @@ export const CreateOrderPage: React.FC = () => {
   }, []);
 
   const triggerPriceCalculation = async (values: any, totalOrdersParam?: number) => {
-    if (!values.senderProvinceId || !values.receiverProvinceId || !values.actualWeightGram) {
+    if (!values.senderProvinceId || !values.receiverProvinceId) {
       return;
     }
     setCalculating(true);
@@ -252,6 +252,7 @@ export const CreateOrderPage: React.FC = () => {
         widthCm: values.widthCm || 10,
         heightCm: values.heightCm || 10,
         itemValue: values.itemValue || 0,
+        codAmount: values.codAmount || 0,
         serviceType: values.serviceType || 'STANDARD',
         pickupType: values.pickupType || 'DROP_OFF',
         merchantTotalOrders: typeof totalOrdersParam === 'number' ? totalOrdersParam : merchantTotalOrders,
@@ -780,14 +781,32 @@ export const CreateOrderPage: React.FC = () => {
                     <span>Trọng lượng tính cước (Max):</span>
                     <span className="font-bold text-red-600">{priceEstimate.billableWeightGram}g</span>
                   </div>
-                  <div className="flex justify-between text-gray-600">
-                    <span>Vùng cước:</span>
-                    <span className="font-bold text-blue-600">{priceEstimate.zoneType}</span>
+                  <div className="flex justify-between text-gray-600 gap-2">
+                    <span className="shrink-0">Tuyến cước:</span>
+                    <span className="font-bold text-blue-600 text-right">
+                      {priceEstimate.zoneLabel || priceEstimate.zoneType}
+                    </span>
                   </div>
                   <div className="flex justify-between text-gray-600">
-                    <span>Dự kiến giao:</span>
-                    <span className="font-bold text-green-700">{priceEstimate.estimatedDeliveryHours} giờ</span>
+                    <span>Thời gian giao dự kiến:</span>
+                    <span className="font-bold text-green-700">
+                      {priceEstimate.estimatedDeliveryText || `${priceEstimate.estimatedDeliveryHours} giờ`}
+                    </span>
                   </div>
+                  {priceEstimate.estimatedDeliveryAt && (
+                    <div className="flex justify-between text-gray-600">
+                      <span>Dự kiến giao trước:</span>
+                      <span className="font-semibold text-emerald-700">
+                        {new Date(priceEstimate.estimatedDeliveryAt).toLocaleString('vi-VN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                        })}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <Divider className="my-2" />
@@ -796,6 +815,14 @@ export const CreateOrderPage: React.FC = () => {
                   <div className="flex justify-between text-gray-600">
                     <span>Cước vận chuyển chính:</span>
                     <span>{Number(priceEstimate.shippingFee).toLocaleString('vi-VN')} đ</span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
+                    <span>Phí thu hộ COD (1%):</span>
+                    <span className={priceEstimate.codFee && priceEstimate.codFee > 0 ? 'font-bold text-orange-600' : ''}>
+                      {priceEstimate.codFee && priceEstimate.codFee > 0
+                        ? `+${Number(priceEstimate.codFee).toLocaleString('vi-VN')} đ`
+                        : '0 đ'}
+                    </span>
                   </div>
                   <div className="flex justify-between text-gray-600">
                     <span>Phí bảo hiểm khai giá:</span>

@@ -67,4 +67,9 @@ public class PricingPolicy {
     @Column(name = "insurance_percent_rate", precision = 6, scale = 4, nullable = false)
     @Builder.Default
     private BigDecimal insurancePercentRate = BigDecimal.valueOf(0.005);
+
+    // Tỷ lệ % phí thu hộ COD (Ví dụ: 0.01 tương đương 1% số tiền thu hộ COD)
+    @Column(name = "cod_fee_percent_rate", precision = 6, scale = 4)
+    @Builder.Default
+    private BigDecimal codFeePercentRate = BigDecimal.valueOf(0.01);
 }

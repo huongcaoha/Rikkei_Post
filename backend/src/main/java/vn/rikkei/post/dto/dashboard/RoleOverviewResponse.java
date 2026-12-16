@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 import vn.rikkei.post.dto.order.DashboardStatsResponse;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Data
@@ -21,6 +22,26 @@ public class RoleOverviewResponse {
     private DashboardStatsResponse orderStats;
     private List<OverviewCard> cards;
     private List<OverviewSection> sections;
+    private List<OverdueOrderItem> overdueOrders;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class OverdueOrderItem {
+        private String trackingCode;
+        private String currentStatus;
+        private String receiverName;
+        private String receiverPhone;
+        private String receiverAddress;
+        private String assignedShipperName;
+        private String assignedShipperPhone;
+        private String postOfficeName;
+        private LocalDateTime estimatedDeliveryAt;
+        private long overdueHours;
+        private long overdueMinutes;
+        private BigDecimal codAmount;
+    }
 
     @Data
     @Builder

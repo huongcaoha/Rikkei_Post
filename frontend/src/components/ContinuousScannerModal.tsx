@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { shipperApi } from '../api/shipper';
+import { orderApi } from '../api/order';
 import { Order } from '../types';
 
 interface ContinuousScannerModalProps {
@@ -30,7 +31,7 @@ interface ContinuousScannerModalProps {
 }
 
 interface PopupFeedback {
-  type: 'SUCCESS' | 'WARNING' | 'ERROR';
+  type: 'SUCCESS' | 'WARNING' | 'ERROR' | 'CONFIRM_PICKUP_FEE';
   title?: string;
   message: string;
   routingCode?: string;
@@ -324,7 +325,32 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
       let chuteGateInfo: string | undefined;
 
       if (activeScanMode === 'PICKUP') {
-        updatedOrder = await shipperApi.scanPickup(code);
+        try {
+          const previewOrder = await orderApi.getOrderByTrackingCode(code);
+          const zeroCod = (previewOrder.codAmount || 0) <= 0;
+          const senderPays = previewOrder.paymentParty === 'SENDER';
+          const hasFee = (previewOrder.totalFee || 0) > 0;
+          if (
+            zeroCod &&
+            senderPays &&
+            hasFee &&
+            !previewOrder.isPickupFeeCollected &&
+            previewOrder.currentStatus === 'CREATED'
+          ) {
+            playSound(false);
+            setPopupFeedback({
+              type: 'CONFIRM_PICKUP_FEE',
+              title: 'Cảnh Báo Thu Tiền Ship Của Shop',
+              message: `Đơn [${code}] không thu hộ COD và không thu tiền của khách nhận. Bưu tá cần thu ${Number(previewOrder.totalFee).toLocaleString('vi-VN')} đ tiền ship từ Shop (${previewOrder.senderName || 'Người gửi'}) trước khi xác nhận lấy hàng!`,
+              order: previewOrder,
+            });
+            setIsProcessing(false);
+            return;
+          }
+        } catch {
+          // Nếu không tra cứu trước được, backend vẫn kiểm tra và báo lỗi rõ ràng nếu thiếu xác nhận
+        }
+        updatedOrder = await shipperApi.scanPickup(code, false);
         successMsg = `Đã lấy hàng thành công đơn [${code}] từ Shop!`;
       } else if (activeScanMode === 'DELIVERY') {
         updatedOrder = await shipperApi.scanDelivery(code);
@@ -371,6 +397,33 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
         type: 'ERROR',
         title: 'Thông Báo',
         message: errMsg,
+      });
+    } finally {
+      setIsProcessing(false);
+      setBarcodeInput('');
+    }
+  };
+
+  const handleConfirmShopPickupFee = async () => {
+    const ord = popupFeedback?.order;
+    if (!ord) return;
+    setIsProcessing(true);
+    try {
+      const updatedOrder = await shipperApi.scanPickup(ord.trackingCode, true);
+      playSound(true);
+      setPopupFeedback({
+        type: 'SUCCESS',
+        title: 'Đã Thu Tiền Ship & Lấy Hàng Thành Công',
+        message: `Đã ghi nhận bưu tá thu ${Number(updatedOrder.totalFee || ord.totalFee || 0).toLocaleString('vi-VN')} đ tiền ship của Shop cho đơn [${ord.trackingCode}] và cộng vào tiền thu trong ngày!`,
+        order: updatedOrder,
+      });
+      onOrderUpdated?.();
+    } catch (err: any) {
+      playSound(false);
+      setPopupFeedback({
+        type: 'ERROR',
+        title: 'Thông Báo',
+        message: err.response?.data?.message || err.message || 'Lỗi xác nhận lấy hàng!',
       });
     } finally {
       setIsProcessing(false);
@@ -558,19 +611,40 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
                     )}
 
                     <div className="flex flex-col sm:flex-row items-center gap-2 mt-2">
-                      <Button
-                        type="primary"
-                        size="middle"
-                        autoFocus
-                        onClick={dismissFeedback}
-                        className={`min-w-[130px] h-8 rounded-lg font-bold text-xs shadow-md transition-all active:scale-95 ${
-                          popupFeedback.type === 'SUCCESS'
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                            : 'bg-amber-600 hover:bg-amber-700 text-white'
-                        }`}
-                      >
-                        OK (Tiếp tục quét)
-                      </Button>
+                      {popupFeedback.type === 'CONFIRM_PICKUP_FEE' ? (
+                        <>
+                          <Button
+                            type="primary"
+                            size="middle"
+                            loading={isProcessing}
+                            onClick={handleConfirmShopPickupFee}
+                            className="bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-xs shadow-md"
+                          >
+                            Xác nhận đã thu {(popupFeedback.order?.totalFee || 0).toLocaleString('vi-VN')} đ & Lấy hàng
+                          </Button>
+                          <Button
+                            size="middle"
+                            onClick={dismissFeedback}
+                            className="rounded-lg font-semibold text-xs"
+                          >
+                            Hủy / Chưa thu
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="primary"
+                          size="middle"
+                          autoFocus
+                          onClick={dismissFeedback}
+                          className={`min-w-[130px] h-8 rounded-lg font-bold text-xs shadow-md transition-all active:scale-95 ${
+                            popupFeedback.type === 'SUCCESS'
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-amber-600 hover:bg-amber-700 text-white'
+                          }`}
+                        >
+                          OK (Tiếp tục quét)
+                        </Button>
+                      )}
 
                       {popupFeedback.order && onOpenReturnProof && (scanMode === 'OUTBOUND_RETURN' || scanModeRef.current === 'OUTBOUND_RETURN') && popupFeedback.type === 'SUCCESS' && (
                         <Button
@@ -613,14 +687,33 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
               </div>
 
               {popupFeedback && (
-                <div className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
-                  popupFeedback.type === 'SUCCESS' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-amber-50 border-amber-300 text-amber-800'
+                <div className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                  popupFeedback.type === 'SUCCESS'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : popupFeedback.type === 'CONFIRM_PICKUP_FEE'
+                    ? 'bg-red-50 border-red-300 text-red-900'
+                    : 'bg-amber-50 border-amber-300 text-amber-800'
                 }`}>
                   <div className="space-y-0.5">
                     <div className="font-bold">{popupFeedback.title}</div>
                     <div>{popupFeedback.message}</div>
                   </div>
-                  <Button size="small" type="primary" onClick={dismissFeedback} className="ml-2 font-bold">OK</Button>
+                  {popupFeedback.type === 'CONFIRM_PICKUP_FEE' ? (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={isProcessing}
+                        onClick={handleConfirmShopPickupFee}
+                        className="bg-red-600 hover:bg-red-700 font-bold"
+                      >
+                        Đã thu ship & Lấy hàng
+                      </Button>
+                      <Button size="small" onClick={dismissFeedback}>Hủy</Button>
+                    </div>
+                  ) : (
+                    <Button size="small" type="primary" onClick={dismissFeedback} className="ml-2 font-bold shrink-0">OK</Button>
+                  )}
                 </div>
               )}
 

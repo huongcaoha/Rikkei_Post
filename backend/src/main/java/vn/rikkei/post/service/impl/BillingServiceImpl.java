@@ -89,8 +89,11 @@ public class BillingServiceImpl implements BillingService {
         String sheetCode = "REC-" + datePart + "-" + RandomCodeUtil.nextFourDigits();
 
         BigDecimal totalCod = sumOrderField(eligibleOrders, Order::getCodAmount);
-        BigDecimal totalShippingFee = sumOrderField(eligibleOrders, Order::getShippingFee);
-        BigDecimal totalInsuranceFee = sumOrderField(eligibleOrders, Order::getInsuranceFee);
+        BigDecimal totalShippingFee = sumOrderField(eligibleOrders, this::computeSenderShippingFeeDeduction);
+        BigDecimal totalInsuranceFee = sumOrderField(eligibleOrders, o ->
+                isSenderPayUncollected(o) && (o.getTotalFee() == null || o.getTotalFee().compareTo(BigDecimal.ZERO) <= 0)
+                        ? safeAmount(o.getInsuranceFee())
+                        : BigDecimal.ZERO);
         BigDecimal netPayout = totalCod.subtract(totalShippingFee).subtract(totalInsuranceFee);
 
         ReconciliationSheet savedSheet = sheetRepository.save(ReconciliationSheet.builder()
@@ -134,12 +137,32 @@ public class BillingServiceImpl implements BillingService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    private boolean isSenderPayUncollected(Order o) {
+        return "SENDER".equalsIgnoreCase(o.getPaymentParty()) && !Boolean.TRUE.equals(o.getIsPickupFeeCollected());
+    }
+
+    private BigDecimal computeSenderShippingFeeDeduction(Order o) {
+        if (!isSenderPayUncollected(o)) {
+            return BigDecimal.ZERO;
+        }
+        if (o.getTotalFee() != null && o.getTotalFee().compareTo(BigDecimal.ZERO) > 0) {
+            return o.getTotalFee();
+        }
+        return safeAmount(o.getShippingFee());
+    }
+
+    private BigDecimal safeAmount(BigDecimal val) {
+        return val != null ? val : BigDecimal.ZERO;
+    }
+
     private void persistReconciliationItems(List<Order> eligibleOrders, Long sheetId, String sheetCode) {
         List<ReconciliationItem> items = new ArrayList<>();
         for (Order o : eligibleOrders) {
-            BigDecimal cod = o.getCodAmount() != null ? o.getCodAmount() : BigDecimal.ZERO;
-            BigDecimal ship = o.getShippingFee() != null ? o.getShippingFee() : BigDecimal.ZERO;
-            BigDecimal ins = o.getInsuranceFee() != null ? o.getInsuranceFee() : BigDecimal.ZERO;
+            BigDecimal cod = safeAmount(o.getCodAmount());
+            BigDecimal ship = computeSenderShippingFeeDeduction(o);
+            BigDecimal ins = isSenderPayUncollected(o) && (o.getTotalFee() == null || o.getTotalFee().compareTo(BigDecimal.ZERO) <= 0)
+                    ? safeAmount(o.getInsuranceFee())
+                    : BigDecimal.ZERO;
             items.add(ReconciliationItem.builder()
                     .sheetId(sheetId)
                     .orderId(o.getId())

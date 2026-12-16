@@ -34,8 +34,8 @@ export const shipperApi = {
     return res.data.data;
   },
 
-  scanPickup: async (trackingCode: string): Promise<Order> => {
-    const res = await apiClient.post('/shipper/scan-pickup', { trackingCode });
+  scanPickup: async (trackingCode: string, shopShippingFeeConfirmed?: boolean): Promise<Order> => {
+    const res = await apiClient.post('/shipper/scan-pickup', { trackingCode, shopShippingFeeConfirmed });
     return res.data.data;
   },
 
@@ -64,8 +64,8 @@ export const shipperApi = {
     return res.data.data;
   },
 
-  updateStatus: async (trackingCode: string, status: string, note?: string): Promise<Order> => {
-    const res = await apiClient.post('/shipper/update-status', { trackingCode, status, note });
+  updateStatus: async (trackingCode: string, status: string, note?: string, cashConfirmed?: boolean): Promise<Order> => {
+    const res = await apiClient.post('/shipper/update-status', { trackingCode, status, note, cashConfirmed });
     return res.data.data;
   },
 

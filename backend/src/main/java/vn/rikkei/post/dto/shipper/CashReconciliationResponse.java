@@ -24,6 +24,10 @@ public class CashReconciliationResponse {
     private Integer totalOrdersDelivered;
     private BigDecimal totalCodCollected;
     private BigDecimal totalFeeCollected;
+    private BigDecimal totalFeeFromReceiver;
+    private BigDecimal totalFeeFromShopPickup;
+    private BigDecimal totalCustomerCollected;
+    private BigDecimal totalCollected;
     /**
      * Tổng số tiền cần nộp hôm nay (chỉ tính các đơn CHƯA nộp: isCashSettled = false)
      */

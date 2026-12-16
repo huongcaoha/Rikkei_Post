@@ -51,4 +51,7 @@ public class PricingPolicyRequest {
     @NotNull(message = "Tỷ lệ % phí bảo hiểm không được để trống")
     @DecimalMin(value = "0.0", message = "Tỷ lệ phí bảo hiểm không được âm")
     private BigDecimal insurancePercentRate;
+
+    @DecimalMin(value = "0.0", message = "Tỷ lệ phí thu hộ COD không được âm")
+    private BigDecimal codFeePercentRate;
 }

@@ -46,9 +46,9 @@ const { Option } = Select;
 // Định nghĩa nhãn hiển thị cho vùng cước
 const ZONE_LABELS: Record<string, { label: string; color: string }> = {
   INTRA_PROVINCE: { label: 'Nội tỉnh', color: 'blue' },
-  INTRA_REGION: { label: 'Nội vùng', color: 'cyan' },
-  INTER_REGION_NEAR: { label: 'Liên vùng gần', color: 'orange' },
-  INTER_REGION_FAR: { label: 'Liên vùng xa', color: 'volcano' },
+  INTRA_REGION: { label: 'Nội miền (Cùng miền)', color: 'cyan' },
+  INTER_REGION_NEAR: { label: 'Liên miền (Trục chính: HN - ĐN - HCM)', color: 'orange' },
+  INTER_REGION_FAR: { label: 'Liên miền (Các tỉnh khác)', color: 'volcano' },
 };
 
 // Định nghĩa nhãn cho loại dịch vụ
@@ -113,6 +113,7 @@ export const PricingManagementPage: React.FC = () => {
           oversizeDimensionFee: policyData.oversizeDimensionFee,
           insuranceValueThreshold: policyData.insuranceValueThreshold,
           insurancePercentRate: Number(policyData.insurancePercentRate) * 100, // đổi ra % hiển thị
+          codFeePercentRate: Number(policyData.codFeePercentRate ?? 0.01) * 100,
         });
       }
     } catch (err: any) {
@@ -129,9 +130,14 @@ export const PricingManagementPage: React.FC = () => {
       serviceType: 'STANDARD',
       zoneType: 'INTRA_PROVINCE',
       baseWeightGram: 500,
-      basePrice: 16000,
+      priceUpTo250g: 17000,
+      basePrice: 17000,
+      priceUpTo1000g: 21000,
+      priceUpTo1500g: 25000,
+      priceUpTo2000g: 27000,
       stepWeightGram: 500,
-      stepPrice: 3000,
+      stepPrice: 2500,
+      estimatedDeliveryMinHours: 12,
       estimatedDeliveryHours: 24,
       isActive: true,
     });
@@ -144,9 +150,14 @@ export const PricingManagementPage: React.FC = () => {
       serviceType: item.serviceType,
       zoneType: item.zoneType,
       baseWeightGram: item.baseWeightGram,
+      priceUpTo250g: item.priceUpTo250g ?? item.basePrice,
       basePrice: item.basePrice,
+      priceUpTo1000g: item.priceUpTo1000g,
+      priceUpTo1500g: item.priceUpTo1500g,
+      priceUpTo2000g: item.priceUpTo2000g,
       stepWeightGram: item.stepWeightGram,
       stepPrice: item.stepPrice,
+      estimatedDeliveryMinHours: item.estimatedDeliveryMinHours,
       estimatedDeliveryHours: item.estimatedDeliveryHours,
       isActive: item.isActive,
     });
@@ -162,9 +173,14 @@ export const PricingManagementPage: React.FC = () => {
         serviceType: values.serviceType,
         zoneType: values.zoneType,
         baseWeightGram: values.baseWeightGram,
+        priceUpTo250g: values.priceUpTo250g,
         basePrice: values.basePrice,
+        priceUpTo1000g: values.priceUpTo1000g,
+        priceUpTo1500g: values.priceUpTo1500g,
+        priceUpTo2000g: values.priceUpTo2000g,
         stepWeightGram: values.stepWeightGram,
         stepPrice: values.stepPrice,
+        estimatedDeliveryMinHours: values.estimatedDeliveryMinHours,
         estimatedDeliveryHours: values.estimatedDeliveryHours,
         isActive: values.isActive,
       };
@@ -225,6 +241,7 @@ export const PricingManagementPage: React.FC = () => {
         oversizeDimensionFee: values.oversizeDimensionFee,
         insuranceValueThreshold: values.insuranceValueThreshold,
         insurancePercentRate: Number(values.insurancePercentRate) / 100, // đổi từ % về thập phân (0.5% -> 0.005)
+        codFeePercentRate: Number(values.codFeePercentRate ?? 1) / 100,
       };
 
       const updated = await pricingApi.updatePricingPolicy(payload);
@@ -249,6 +266,7 @@ export const PricingManagementPage: React.FC = () => {
         widthCm: values.widthCm || 10,
         heightCm: values.heightCm || 10,
         itemValue: values.itemValue || 0,
+        codAmount: values.codAmount || 0,
         serviceType: values.serviceType || 'STANDARD',
         pickupType: values.pickupType || 'DROP_OFF',
         merchantTotalOrders: values.merchantTotalOrders || 0,
@@ -302,19 +320,42 @@ export const PricingManagementPage: React.FC = () => {
       },
     },
     {
-      title: 'Cước cơ sở',
+      title: 'Biểu cước bậc thang (0 - 2.000g)',
       key: 'baseRate',
-      render: (_: any, record: PricingMatrixItem) => (
-        <div>
-          <span className="font-bold text-red-600 text-base">
-            {Number(record.basePrice).toLocaleString('vi-VN')} đ
-          </span>
-          <div className="text-xs text-gray-500">Mức đầu: {record.baseWeightGram}g</div>
-        </div>
-      ),
+      render: (_: any, record: PricingMatrixItem) =>
+        record.priceUpTo250g != null ? (
+          <div className="text-xs space-y-0.5 min-w-[200px]">
+            <div>
+              <span className="text-gray-500">Đến 250g:</span>{' '}
+              <b className="text-red-600">{Number(record.priceUpTo250g).toLocaleString('vi-VN')}đ</b>
+              {' | '}
+              <span className="text-gray-500">250-500g:</span>{' '}
+              <b className="text-red-600">{Number(record.basePrice).toLocaleString('vi-VN')}đ</b>
+            </div>
+            <div>
+              <span className="text-gray-500">500-1.000g:</span>{' '}
+              <b>{Number(record.priceUpTo1000g ?? record.basePrice).toLocaleString('vi-VN')}đ</b>
+            </div>
+            <div>
+              <span className="text-gray-500">1.000-1.500g:</span>{' '}
+              <b>{Number(record.priceUpTo1500g ?? record.basePrice).toLocaleString('vi-VN')}đ</b>
+            </div>
+            <div>
+              <span className="text-gray-500">1.500-2.000g:</span>{' '}
+              <b>{Number(record.priceUpTo2000g ?? record.basePrice).toLocaleString('vi-VN')}đ</b>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <span className="font-bold text-red-600 text-base">
+              {Number(record.basePrice).toLocaleString('vi-VN')} đ
+            </span>
+            <div className="text-xs text-gray-500">Mức đầu: {record.baseWeightGram}g</div>
+          </div>
+        ),
     },
     {
-      title: 'Cước nấc tăng thêm',
+      title: 'Mỗi nấc tăng thêm',
       key: 'stepRate',
       render: (_: any, record: PricingMatrixItem) => (
         <div>
@@ -326,13 +367,27 @@ export const PricingManagementPage: React.FC = () => {
       ),
     },
     {
-      title: 'Thời gian giao',
+      title: 'Thời gian giao dự kiến',
       dataIndex: 'estimatedDeliveryHours',
       key: 'estimatedDeliveryHours',
-      render: (hours: number) => (
+      render: (hours: number, record: PricingMatrixItem) => (
         <span className="inline-flex items-center gap-1.5 font-medium text-gray-700">
           <Clock size={15} className="text-blue-500" />
-          {hours} giờ ({Math.round((hours / 24) * 10) / 10} ngày)
+          {record.estimatedDeliveryMinHours ? (
+            hours >= 48 && record.estimatedDeliveryMinHours >= 48 ? (
+              <span>
+                {Math.round(record.estimatedDeliveryMinHours / 24)} – {Math.round(hours / 24)} ngày
+              </span>
+            ) : (
+              <span>
+                {record.estimatedDeliveryMinHours} – {hours} giờ
+              </span>
+            )
+          ) : (
+            <span>
+              {hours} giờ ({Math.round((hours / 24) * 10) / 10} ngày)
+            </span>
+          )}
         </span>
       ),
     },
@@ -514,9 +569,9 @@ export const PricingManagementPage: React.FC = () => {
                         >
                           <Option value="ALL">Tất cả vùng cước</Option>
                           <Option value="INTRA_PROVINCE">Nội tỉnh</Option>
-                          <Option value="INTRA_REGION">Nội vùng</Option>
-                          <Option value="INTER_REGION_NEAR">Liên vùng gần</Option>
-                          <Option value="INTER_REGION_FAR">Liên vùng xa</Option>
+                          <Option value="INTRA_REGION">Nội miền (Cùng miền)</Option>
+                          <Option value="INTER_REGION_NEAR">Liên miền (Trục chính: HN - ĐN - HCM)</Option>
+                          <Option value="INTER_REGION_FAR">Liên miền (Các tỉnh khác)</Option>
                         </Select>
                       </div>
                     </div>
@@ -683,10 +738,10 @@ export const PricingManagementPage: React.FC = () => {
                       </div>
 
                       <Row gutter={16}>
-                        <Col xs={24} sm={12}>
+                        <Col xs={24} sm={8}>
                           <Form.Item
                             name="insuranceValueThreshold"
-                            label="Ngưỡng giá trị hàng hóa bắt đầu tính bảo hiểm (VNĐ)"
+                            label="Ngưỡng giá trị tính bảo hiểm (VNĐ)"
                             rules={[{ required: true, message: 'Nhập ngưỡng giá trị bảo hiểm' }]}
                             tooltip="Dưới ngưỡng này sẽ được miễn phí bảo hiểm khai giá hoàn toàn"
                           >
@@ -700,12 +755,28 @@ export const PricingManagementPage: React.FC = () => {
                             />
                           </Form.Item>
                         </Col>
-                        <Col xs={24} sm={12}>
+                        <Col xs={24} sm={8}>
                           <Form.Item
                             name="insurancePercentRate"
-                            label="Tỷ lệ % phí bảo hiểm (trên phần giá trị bưu gửi)"
+                            label="Tỷ lệ % phí bảo hiểm"
                             rules={[{ required: true, message: 'Nhập tỷ lệ %' }]}
                             tooltip="Ví dụ: 0.5% tương đương 5.000 đ cho mỗi 1.000.000 đ giá trị bưu gửi"
+                          >
+                            <InputNumber
+                              style={{ width: '100%' }}
+                              addonAfter="%"
+                              min={0}
+                              max={100}
+                              step={0.1}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={8}>
+                          <Form.Item
+                            name="codFeePercentRate"
+                            label="Tỷ lệ % phí thu hộ (COD)"
+                            rules={[{ required: true, message: 'Nhập tỷ lệ % phí COD' }]}
+                            tooltip="Mặc định 1% trên tổng tiền thu hộ COD của đơn hàng"
                           >
                             <InputNumber
                               style={{ width: '100%' }}
@@ -854,9 +925,25 @@ export const PricingManagementPage: React.FC = () => {
                             </Col>
                           </Row>
 
-                          <Form.Item name="merchantTotalOrders" label="Số đơn Shop đã gửi trước đó (kiểm tra ưu đãi)">
-                            <InputNumber style={{ width: '100%' }} addonAfter="đơn" min={0} />
-                          </Form.Item>
+                          <Row gutter={12}>
+                            <Col xs={12}>
+                              <Form.Item name="codAmount" label="Tiền thu hộ COD (VNĐ)">
+                                <InputNumber
+                                  style={{ width: '100%' }}
+                                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                                  parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                                  addonAfter="đ"
+                                  min={0}
+                                  step={10000}
+                                />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={12}>
+                              <Form.Item name="merchantTotalOrders" label="Số đơn Shop đã gửi">
+                                <InputNumber style={{ width: '100%' }} addonAfter="đơn" min={0} />
+                              </Form.Item>
+                            </Col>
+                          </Row>
 
                           <Button
                             type="primary"
@@ -877,9 +964,9 @@ export const PricingManagementPage: React.FC = () => {
                           <div className="space-y-4">
                             <div className="p-4 bg-gray-50 rounded-xl space-y-2 border border-gray-100">
                               <div className="flex justify-between">
-                                <span className="text-gray-500">Vùng cước xác định:</span>
+                                <span className="text-gray-500">Tuyến / vùng cước:</span>
                                 <Tag color={ZONE_LABELS[simResult.zoneType]?.color || 'blue'}>
-                                  {ZONE_LABELS[simResult.zoneType]?.label || simResult.zoneType}
+                                  {simResult.zoneLabel || ZONE_LABELS[simResult.zoneType]?.label || simResult.zoneType}
                                 </Tag>
                               </div>
                               <div className="flex justify-between">
@@ -902,6 +989,12 @@ export const PricingManagementPage: React.FC = () => {
                                 <span className="font-semibold">{Number(simResult.shippingFee).toLocaleString('vi-VN')} đ</span>
                               </div>
                               <div className="flex justify-between">
+                                <span className="text-gray-600">Phí thu hộ COD (1%):</span>
+                                <span className="font-semibold text-orange-600">
+                                  {Number(simResult.codFee || 0).toLocaleString('vi-VN')} đ
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
                                 <span className="text-gray-600">Phí bảo hiểm khai giá:</span>
                                 <span className="font-semibold">{Number(simResult.insuranceFee).toLocaleString('vi-VN')} đ</span>
                               </div>
@@ -920,8 +1013,8 @@ export const PricingManagementPage: React.FC = () => {
                                   {Number(simResult.totalFee).toLocaleString('vi-VN')} đ
                                 </span>
                               </div>
-                              <div className="text-xs text-gray-500 text-right">
-                                Thời gian giao dự kiến: {simResult.estimatedDeliveryHours} giờ
+                              <div className="text-xs text-emerald-700 font-semibold text-right">
+                                Thời gian giao dự kiến: {simResult.estimatedDeliveryText || `${simResult.estimatedDeliveryHours} giờ`}
                               </div>
                             </div>
                           </div>
@@ -982,30 +1075,81 @@ export const PricingManagementPage: React.FC = () => {
               >
                 <Select disabled={!!editingMatrix}>
                   <Option value="INTRA_PROVINCE">INTRA_PROVINCE - Nội tỉnh</Option>
-                  <Option value="INTRA_REGION">INTRA_REGION - Nội vùng</Option>
-                  <Option value="INTER_REGION_NEAR">INTER_REGION_NEAR - Liên vùng gần</Option>
-                  <Option value="INTER_REGION_FAR">INTER_REGION_FAR - Liên vùng xa</Option>
+                  <Option value="INTRA_REGION">INTRA_REGION - Nội miền (Cùng miền)</Option>
+                  <Option value="INTER_REGION_NEAR">INTER_REGION_NEAR - Liên miền (Trục chính: HN - ĐN - HCM)</Option>
+                  <Option value="INTER_REGION_FAR">INTER_REGION_FAR - Liên miền (Các tỉnh khác)</Option>
                 </Select>
               </Form.Item>
             </Col>
           </Row>
 
-          <Row gutter={16}>
-            <Col xs={12}>
+          <Row gutter={12}>
+            <Col xs={12} sm={8}>
               <Form.Item
                 name="baseWeightGram"
-                label="Khối lượng cơ sở (g)"
+                label="Mốc cơ sở (g)"
                 rules={[{ required: true, message: 'Nhập khối lượng cơ sở' }]}
               >
-                <InputNumber style={{ width: '100%' }} addonAfter="g" min={1} step={100} />
+                <InputNumber style={{ width: '100%' }} addonAfter="g" min={1} step={50} />
               </Form.Item>
             </Col>
-            <Col xs={12}>
+            <Col xs={12} sm={8}>
+              <Form.Item name="priceUpTo250g" label="Cước đến 250g (đ)">
+                <InputNumber
+                  style={{ width: '100%' }}
+                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                  parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                  addonAfter="đ"
+                  min={0}
+                  step={1000}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={12} sm={8}>
               <Form.Item
                 name="basePrice"
-                label="Cước phí cơ sở (VNĐ)"
-                rules={[{ required: true, message: 'Nhập cước phí cơ sở' }]}
+                label="Cước 250g – 500g (đ)"
+                rules={[{ required: true, message: 'Nhập cước phí 250g – 500g' }]}
               >
+                <InputNumber
+                  style={{ width: '100%' }}
+                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                  parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                  addonAfter="đ"
+                  min={0}
+                  step={1000}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col xs={12} sm={8}>
+              <Form.Item name="priceUpTo1000g" label="500g – 1.000g (đ)">
+                <InputNumber
+                  style={{ width: '100%' }}
+                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                  parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                  addonAfter="đ"
+                  min={0}
+                  step={1000}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={12} sm={8}>
+              <Form.Item name="priceUpTo1500g" label="1.000g – 1.500g (đ)">
+                <InputNumber
+                  style={{ width: '100%' }}
+                  formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                  parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                  addonAfter="đ"
+                  min={0}
+                  step={1000}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={12} sm={8}>
+              <Form.Item name="priceUpTo2000g" label="1.500g – 2.000g (đ)">
                 <InputNumber
                   style={{ width: '100%' }}
                   formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
@@ -1047,16 +1191,24 @@ export const PricingManagementPage: React.FC = () => {
           </Row>
 
           <Row gutter={16}>
-            <Col xs={12}>
+            <Col xs={8}>
+              <Form.Item
+                name="estimatedDeliveryMinHours"
+                label="Giao tối thiểu (Giờ)"
+              >
+                <InputNumber style={{ width: '100%' }} addonAfter="giờ" min={1} step={6} />
+              </Form.Item>
+            </Col>
+            <Col xs={8}>
               <Form.Item
                 name="estimatedDeliveryHours"
-                label="Thời gian giao dự kiến (Giờ)"
+                label="Giao tối đa (Giờ)"
                 rules={[{ required: true, message: 'Nhập số giờ dự kiến' }]}
               >
                 <InputNumber style={{ width: '100%' }} addonAfter="giờ" min={1} step={6} />
               </Form.Item>
             </Col>
-            <Col xs={12}>
+            <Col xs={8}>
               <Form.Item name="isActive" label="Trạng thái áp dụng" valuePropName="checked">
                 <Switch checkedChildren="Đang áp dụng" unCheckedChildren="Tạm dừng" />
               </Form.Item>

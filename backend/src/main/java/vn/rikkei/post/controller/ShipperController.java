@@ -64,12 +64,14 @@ public class ShipperController {
 
     @PostMapping("/scan-pickup")
     public ResponseEntity<ApiResponse<OrderResponse>> scanPickup(
-            @RequestBody Map<String, String> payload,
+            @RequestBody Map<String, Object> payload,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         Long shipperId = userDetails != null ? userDetails.getId() : 1L;
-        String trackingCode = payload.get("trackingCode");
-        OrderResponse response = shipperService.scanPickupOrder(shipperId, trackingCode);
+        String trackingCode = payload.get("trackingCode") != null ? payload.get("trackingCode").toString() : "";
+        Object confirmRaw = payload.get("shopShippingFeeConfirmed");
+        Boolean confirmed = confirmRaw != null && Boolean.parseBoolean(confirmRaw.toString());
+        OrderResponse response = shipperService.scanPickupOrder(shipperId, trackingCode, confirmed);
         return ResponseEntity.ok(ApiResponse.success(response, "Đã quét nhận hàng tại Shop thành công!"));
     }
 
@@ -98,14 +100,16 @@ public class ShipperController {
 
     @PostMapping("/update-status")
     public ResponseEntity<ApiResponse<OrderResponse>> updateStatus(
-            @RequestBody Map<String, String> payload,
+            @RequestBody Map<String, Object> payload,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         Long shipperId = userDetails != null ? userDetails.getId() : 1L;
-        String trackingCode = payload.get("trackingCode");
-        String status = payload.get("status");
-        String note = payload.get("note");
-        OrderResponse response = shipperService.updateDeliveryStatus(shipperId, trackingCode, status, note);
+        String trackingCode = payload.get("trackingCode") != null ? payload.get("trackingCode").toString() : null;
+        String status = payload.get("status") != null ? payload.get("status").toString() : null;
+        String note = payload.get("note") != null ? payload.get("note").toString() : null;
+        Object confirmRaw = payload.get("cashConfirmed");
+        Boolean cashConfirmed = confirmRaw != null && Boolean.parseBoolean(confirmRaw.toString());
+        OrderResponse response = shipperService.updateDeliveryStatus(shipperId, trackingCode, status, note, cashConfirmed);
         return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật trạng thái giao hàng thành công!"));
     }
 

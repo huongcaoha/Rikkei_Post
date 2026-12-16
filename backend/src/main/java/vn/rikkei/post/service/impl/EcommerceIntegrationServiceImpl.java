@@ -173,17 +173,18 @@ public class EcommerceIntegrationServiceImpl implements EcommerceIntegrationServ
                 .senderProvinceId(request.getFromProvinceId())
                 .receiverProvinceId(request.getToProvinceId())
                 .actualWeightGram(request.getWeightGram())
+                .codAmount(request.getCodAmount())
                 .serviceType(request.getServiceType() != null ? request.getServiceType() : "STANDARD")
                 .build();
 
         PriceEstimateResponse estimate = pricingService.calculatePrice(priceReq);
 
         return EcommerceShippingRateResponse.builder()
-                .shippingFee(estimate.getTotalFee())
-                .codFee(BigDecimal.ZERO)
-                .insuranceFee(BigDecimal.ZERO)
+                .shippingFee(estimate.getShippingFee())
+                .codFee(estimate.getCodFee() != null ? estimate.getCodFee() : BigDecimal.ZERO)
+                .insuranceFee(estimate.getInsuranceFee() != null ? estimate.getInsuranceFee() : BigDecimal.ZERO)
                 .totalAmount(estimate.getTotalFee())
-                .estimatedDays(estimate.getEstimatedDeliveryHours() != null ? Math.max(1, estimate.getEstimatedDeliveryHours() / 24) : 2)
+                .estimatedDays(estimate.getEstimatedDeliveryHours() != null ? Math.max(1, (int) Math.ceil(estimate.getEstimatedDeliveryHours() / 24.0)) : 2)
                 .serviceType(request.getServiceType())
                 .carrierName("Rikkei Post Express Logistics")
                 .build();

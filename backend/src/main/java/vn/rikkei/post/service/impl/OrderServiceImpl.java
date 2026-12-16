@@ -38,6 +38,7 @@ import vn.rikkei.post.service.WebSocketNotificationService;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -68,6 +69,7 @@ public class OrderServiceImpl implements OrderService {
     private static final String STATUS_CREATED = "CREATED";
     private static final String STATUS_DELIVERED = "DELIVERED";
     private static final String STATUS_RETURNED = "RETURNED";
+    private static final Set<String> COMPLETED_OR_CLOSED_STATUSES = Set.of(STATUS_DELIVERED, STATUS_RETURNED, "CANCELLED");
     private static final String WH_TYPE_SPOKE = "SPOKE_POST_OFFICE";
     private static final String KEY_INDEX = "index";
     private static final String KEY_ADDRESS = "address";
@@ -117,6 +119,7 @@ public class OrderServiceImpl implements OrderService {
                 .widthCm(request.getWidthCm())
                 .heightCm(request.getHeightCm())
                 .itemValue(request.getItemValue())
+                .codAmount(request.getCodAmount())
                 .serviceType(request.getServiceType())
                 .pickupType(request.getPickupType() != null ? request.getPickupType() : "DROP_OFF")
                 .merchantId(merchantId)
@@ -246,12 +249,14 @@ public class OrderServiceImpl implements OrderService {
                 .billableWeightGram(priceRes.getBillableWeightGram())
                 .shippingFee(priceRes.getShippingFee())
                 .insuranceFee(priceRes.getInsuranceFee())
+                .codFee(defaultDecimal(priceRes.getCodFee()))
                 .totalFee(priceRes.getTotalFee())
                 .codAmount(defaultDecimal(request.getCodAmount()))
                 .paymentParty(defaultStr(request.getPaymentParty(), "RECEIVER"))
                 .serviceType(defaultStr(request.getServiceType(), "STANDARD"))
                 .pickupType(defaultStr(priceRes.getPickupType(), "DOOR_PICKUP"))
                 .pickupFee(defaultDecimal(priceRes.getPickupFee()))
+                .estimatedDeliveryAt(resolveEstimatedDeliveryAt(priceRes))
                 .routingCode(ctx.routingCode())
                 .currentStatus(STATUS_CREATED)
                 .deliveryAttempts(0)
@@ -262,6 +267,16 @@ public class OrderServiceImpl implements OrderService {
                 .assignedShipperName(shipper != null ? shipper.getFullName() : null)
                 .assignedShipperPhone(shipper != null ? shipper.getPhoneNumber() : null)
                 .build();
+    }
+
+    private LocalDateTime resolveEstimatedDeliveryAt(PriceEstimateResponse priceRes) {
+        if (priceRes != null && priceRes.getEstimatedDeliveryAt() != null) {
+            return priceRes.getEstimatedDeliveryAt();
+        }
+        int hours = (priceRes != null && priceRes.getEstimatedDeliveryHours() != null && priceRes.getEstimatedDeliveryHours() > 0)
+                ? priceRes.getEstimatedDeliveryHours()
+                : 48;
+        return LocalDateTime.now().plusHours(hours);
     }
 
     private void createInitialShipperAssignment(Long shipperId, String trackingCode) {
@@ -459,6 +474,18 @@ public class OrderServiceImpl implements OrderService {
                 .totalShippingFee(feeSum)
                 .successRate(Math.round(rate * 10.0) / 10.0)
                 .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Order> getOverdueOrdersForScope(CustomUserDetails currentUser) {
+        LocalDateTime now = LocalDateTime.now();
+        return getOrdersForUserScope(currentUser).stream()
+                .filter(o -> o.getEstimatedDeliveryAt() != null && o.getEstimatedDeliveryAt().isBefore(now))
+                .filter(o -> o.getCurrentStatus() == null
+                        || !COMPLETED_OR_CLOSED_STATUSES.contains(o.getCurrentStatus().toUpperCase()))
+                .sorted(Comparator.comparing(Order::getEstimatedDeliveryAt))
+                .toList();
     }
 
     private List<Order> filterOrdersByDateRange(List<Order> orders, LocalDate startDate, LocalDate endDate) {
@@ -910,6 +937,7 @@ public class OrderServiceImpl implements OrderService {
                 .billableWeightGram(order.getBillableWeightGram())
                 .shippingFee(order.getShippingFee())
                 .insuranceFee(order.getInsuranceFee())
+                .codFee(defaultDecimal(order.getCodFee()))
                 .totalFee(order.getTotalFee())
                 .codAmount(order.getCodAmount())
                 .paymentParty(order.getPaymentParty())
@@ -940,6 +968,9 @@ public class OrderServiceImpl implements OrderService {
                 .estimatedDeliveryAt(order.getEstimatedDeliveryAt())
                 .isReconciled(order.getIsReconciled())
                 .reconciliationSheetCode(order.getReconciliationSheetCode())
+                .isPickupFeeCollected(order.getIsPickupFeeCollected())
+                .pickupFeeCollectedByShipperId(order.getPickupFeeCollectedByShipperId())
+                .pickupFeeCollectedAt(order.getPickupFeeCollectedAt())
                 .isShopReturnFeeCollected(order.getIsShopReturnFeeCollected())
                 .returnFeePaidMethod(order.getReturnFeePaidMethod())
                 .returnFeeAmount(order.getReturnFeeAmount())

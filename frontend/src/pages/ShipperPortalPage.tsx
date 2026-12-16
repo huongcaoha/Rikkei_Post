@@ -622,8 +622,8 @@ export const ShipperPortalPage: React.FC = () => {
             <div className="text-xl font-black text-yellow-800 mt-1 truncate">
               {(summary?.totalCollected ?? summary?.totalCodCollected ?? 0).toLocaleString()} đ
             </div>
-            <div className="text-[10px] text-yellow-700 font-medium">
-              COD: {(summary?.totalCodCollected ?? 0).toLocaleString()} đ
+            <div className="text-[10px] text-yellow-700 font-medium truncate">
+              COD: {(summary?.totalCodCollected ?? 0).toLocaleString()}đ | Ship: {(summary?.totalFeeCollected ?? 0).toLocaleString()}đ
             </div>
           </div>
         </Col>
@@ -709,14 +709,18 @@ export const ShipperPortalPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-black/15 p-3 rounded-xl text-xs backdrop-blur-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-black/15 p-3 rounded-xl text-xs backdrop-blur-xs">
                 <div>
                   <div className="text-amber-200 font-medium">Tiền thu hộ COD:</div>
                   <div className="text-base font-bold">{(summary?.totalCodCollected ?? 0).toLocaleString()} đ</div>
                 </div>
                 <div>
-                  <div className="text-amber-200 font-medium">Cước người nhận trả:</div>
-                  <div className="text-base font-bold">{(summary?.totalFeeCollected ?? 0).toLocaleString()} đ</div>
+                  <div className="text-amber-200 font-medium">Cước thu người nhận:</div>
+                  <div className="text-base font-bold">{(summary?.totalFeeFromReceiver ?? summary?.totalFeeCollected ?? 0).toLocaleString()} đ</div>
+                </div>
+                <div>
+                  <div className="text-amber-200 font-medium">Cước thu Shop (lấy):</div>
+                  <div className="text-base font-bold">{(summary?.totalFeeFromShopPickup ?? 0).toLocaleString()} đ</div>
                 </div>
                 <div>
                   <div className="text-amber-200 font-medium">Số đơn đã thu:</div>
@@ -849,11 +853,22 @@ export const ShipperPortalPage: React.FC = () => {
                         {(task.totalFee || 0).toLocaleString()} đ ({task.paymentParty === 'RECEIVER' ? 'Khách trả' : 'Shop trả'})
                       </strong>
                     </div>
-                    {task.currentStatus === 'DELIVERED' && (
+                    {task.currentStatus === 'CREATED' && (task.codAmount || 0) <= 0 && task.paymentParty === 'SENDER' && (task.totalFee || 0) > 0 && !task.isPickupFeeCollected && (
+                      <Tag color="red" className="m-0 font-bold text-[11px]">
+                        ⚠ Phải thu {(task.totalFee || 0).toLocaleString()} đ tiền ship của Shop khi lấy hàng
+                      </Tag>
+                    )}
+                    {task.isPickupFeeCollected && (
+                      <Tag color="green" className="m-0 font-semibold text-[11px]">
+                        ✓ Đã thu ship Shop lúc lấy: {(task.totalFee || 0).toLocaleString()} đ
+                      </Tag>
+                    )}
+                    {(task.currentStatus === 'DELIVERING' || task.currentStatus === 'DELIVERED') && (
                       <div className="text-emerald-700 font-semibold flex items-center space-x-1">
                         <Check size={14} className="text-emerald-600" />
                         <span>
-                          Tổng thực thu: {((task.codAmount || 0) + (task.paymentParty === 'RECEIVER' ? (task.totalFee || 0) : 0)).toLocaleString()} đ
+                          {task.currentStatus === 'DELIVERED' ? 'Thu từ khách' : 'Cần thu khách'}:{' '}
+                          {((task.codAmount || 0) + (task.paymentParty === 'RECEIVER' ? (task.totalFee || 0) : 0)).toLocaleString()} đ
                         </span>
                       </div>
                     )}

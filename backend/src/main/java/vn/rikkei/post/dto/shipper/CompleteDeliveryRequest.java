@@ -19,4 +19,5 @@ public class CompleteDeliveryRequest {
     private String notes;
     private String otpCode;
     private String paymentMethod; // "CASH", "VIETQR"
+    private Boolean cashCollectedConfirmed;
 }

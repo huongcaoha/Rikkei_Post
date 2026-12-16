@@ -131,6 +131,10 @@ public class Order {
     @Builder.Default
     private BigDecimal insuranceFee = BigDecimal.ZERO;
 
+    @Column(name = "cod_fee", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal codFee = BigDecimal.ZERO;
+
     @Column(name = "other_surcharge", precision = 12, scale = 2, nullable = false)
     @Builder.Default
     private BigDecimal otherSurcharge = BigDecimal.ZERO;
@@ -243,6 +247,17 @@ public class Order {
 
     @Column(name = "cash_submission_code", length = 50)
     private String cashSubmissionCode;
+
+    // --- Thu tiền ship tại Shop lúc lấy hàng (đơn 0 COD, SENDER trả cước) ---
+    @Column(name = "is_pickup_fee_collected", columnDefinition = "boolean default false")
+    @Builder.Default
+    private Boolean isPickupFeeCollected = false;
+
+    @Column(name = "pickup_fee_collected_by_shipper_id")
+    private Long pickupFeeCollectedByShipperId;
+
+    @Column(name = "pickup_fee_collected_at")
+    private LocalDateTime pickupFeeCollectedAt;
 
     // --- US-23: Mô hình AI Dự báo Thời gian Giao hàng (Predictive ETA) ---
     @Column(name = "estimated_delivery_at")

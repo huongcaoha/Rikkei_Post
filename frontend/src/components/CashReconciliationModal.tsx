@@ -233,15 +233,22 @@ export const CashReconciliationModal: React.FC<CashReconciliationModalProps> = (
       ),
     },
     {
-      title: 'Cước thu khách',
+      title: 'Cước đã thu',
       dataIndex: 'totalFee',
       key: 'totalFee',
       align: 'right' as const,
       render: (fee: number, record: Order) => {
+        if (record.isPickupFeeCollected && record.paymentParty === 'SENDER') {
+          return (
+            <Tag color="gold" className="m-0 text-[11px] font-semibold">
+              Shop lúc lấy: {(fee || 0).toLocaleString('vi-VN')} đ
+            </Tag>
+          );
+        }
         if (record.paymentParty === 'RECEIVER') {
           return <span className="font-bold text-gray-700">{(fee || 0).toLocaleString('vi-VN')} đ</span>;
         }
-        return <span className="text-gray-400 text-xs">Người gửi trả</span>;
+        return <span className="text-gray-400 text-xs">Trừ COD Shop</span>;
       },
     },
     {
@@ -259,7 +266,8 @@ export const CashReconciliationModal: React.FC<CashReconciliationModalProps> = (
       align: 'right' as const,
       render: (_: any, record: Order) => {
         const orderCod = record.codAmount || 0;
-        const orderFee = record.paymentParty === 'RECEIVER' ? (record.totalFee || 0) : 0;
+        const orderFee =
+          record.paymentParty === 'RECEIVER' || record.isPickupFeeCollected ? (record.totalFee || 0) : 0;
         const totalOrder = orderCod + orderFee;
         const settled = record.settledCashAmount || 0;
         const remaining = record.remainingCashAmount !== undefined ? record.remainingCashAmount : Math.max(0, totalOrder - settled);
@@ -571,12 +579,15 @@ export const CashReconciliationModal: React.FC<CashReconciliationModalProps> = (
 
                 <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-center shadow-xs">
                   <div className="text-xs text-gray-500 font-bold uppercase tracking-wide">
-                    CƯỚC THU NGƯỜI NHẬN
+                    TIỀN CƯỚC SHIP ĐÃ THU
                   </div>
                   <div className="text-2xl font-black text-blue-700 mt-1">
                     {(data?.totalFeeCollected || 0).toLocaleString('vi-VN')} đ
                   </div>
-                  <div className="text-[11px] text-gray-500 mt-0.5">Tiền cước vận chuyển</div>
+                  <div className="text-[11px] text-gray-500 mt-0.5">
+                    Khách: {(data?.totalFeeFromReceiver || 0).toLocaleString('vi-VN')}đ | Shop lúc lấy:{' '}
+                    {(data?.totalFeeFromShopPickup || 0).toLocaleString('vi-VN')}đ
+                  </div>
                 </div>
               </div>
 

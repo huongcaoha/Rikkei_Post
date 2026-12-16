@@ -93,11 +93,11 @@ export const OrdersListPage: React.FC = () => {
     setStatusModalOpen(true);
   };
 
-  const handleSaveStatus = async (values: any) => {
+  const executeStatusUpdate = async (values: any, cashConfirmed?: boolean) => {
     if (!selectedOrder) return;
     setUpdatingStatus(true);
     try {
-      await shipperApi.updateStatus(selectedOrder.trackingCode, values.status, values.note);
+      await shipperApi.updateStatus(selectedOrder.trackingCode, values.status, values.note, cashConfirmed);
       message.success(`Đã cập nhật trạng thái đơn [${selectedOrder.trackingCode}] thành công!`);
       setStatusModalOpen(false);
       fetchOrders();
@@ -106,6 +106,44 @@ export const OrdersListPage: React.FC = () => {
     } finally {
       setUpdatingStatus(false);
     }
+  };
+
+  const handleSaveStatus = async (values: any) => {
+    if (!selectedOrder) return;
+    const isZeroCodSenderPays =
+      (selectedOrder.codAmount || 0) <= 0 &&
+      selectedOrder.paymentParty === 'SENDER' &&
+      (selectedOrder.totalFee || 0) > 0 &&
+      !selectedOrder.isPickupFeeCollected;
+
+    if (values.status === 'PICKED_UP' && isZeroCodSenderPays) {
+      Modal.confirm({
+        title: 'Cảnh báo thu tiền ship của Shop trước khi lấy hàng',
+        content: `Đơn [${selectedOrder.trackingCode}] không thu hộ COD và không thu tiền của khách. Vui lòng xác nhận bưu tá đã thu đủ ${Number(selectedOrder.totalFee).toLocaleString('vi-VN')} đ tiền ship của Shop chưa?`,
+        okText: `Đã thu ${Number(selectedOrder.totalFee).toLocaleString('vi-VN')} đ & Lấy hàng`,
+        cancelText: 'Chưa thu / Hủy',
+        onOk: () => executeStatusUpdate(values, true),
+      });
+      return;
+    }
+
+    if (values.status === 'DELIVERED') {
+      const totalCollectible =
+        (selectedOrder.codAmount || 0) + (selectedOrder.paymentParty === 'RECEIVER' ? (selectedOrder.totalFee || 0) : 0);
+      Modal.confirm({
+        title: 'Xác nhận đã thu tiền trước khi hoàn thành đơn hàng',
+        content:
+          totalCollectible > 0
+            ? `Đơn [${selectedOrder.trackingCode}] cần thu từ khách ${totalCollectible.toLocaleString('vi-VN')} đ (COD: ${(selectedOrder.codAmount || 0).toLocaleString('vi-VN')} đ${selectedOrder.paymentParty === 'RECEIVER' ? ` + Ship: ${(selectedOrder.totalFee || 0).toLocaleString('vi-VN')} đ` : ''}). Xác nhận bưu tá đã thu đủ tiền hàng & tiền ship chưa?`
+            : `Đơn [${selectedOrder.trackingCode}] không thu tiền COD/tiền ship của người nhận (0 đ). Xác nhận hoàn thành giao hàng?`,
+        okText: 'Xác nhận đã thu & Hoàn thành',
+        cancelText: 'Quay lại kiểm tra',
+        onOk: () => executeStatusUpdate(values, true),
+      });
+      return;
+    }
+
+    await executeStatusUpdate(values);
   };
 
   const getStatusTag = (status: string) => {
@@ -186,6 +224,11 @@ export const OrdersListPage: React.FC = () => {
       render: (val: number, record: Order) => (
         <div>
           <div className="font-semibold text-gray-800">{Number(val).toLocaleString('vi-VN')} đ</div>
+          {record.codFee && record.codFee > 0 ? (
+            <div className="text-[11px] text-orange-600">
+              (gồm phí COD 1%: {Number(record.codFee).toLocaleString('vi-VN')} đ)
+            </div>
+          ) : null}
           <div className="text-[11px] text-gray-400">
             {record.paymentParty === 'SENDER' ? 'Shop trả' : 'Khách trả'}
           </div>
@@ -216,6 +259,25 @@ export const OrdersListPage: React.FC = () => {
           <div className="text-[11px] text-gray-500">
             {record.pickupType === 'DOOR_PICKUP' ? '⚡ Bưu tá đến lấy tại Shop' : '🏢 Shop gửi tại bưu cục'}
           </div>
+          {record.estimatedDeliveryAt && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <span className="text-[11px] text-emerald-700 font-medium">
+                Dự kiến giao:{' '}
+                {new Date(record.estimatedDeliveryAt).toLocaleString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  day: '2-digit',
+                  month: '2-digit',
+                })}
+              </span>
+              {!['DELIVERED', 'COMPLETED', 'CANCELLED', 'RETURNED', 'RETURNED_TO_SENDER'].includes(record.currentStatus) &&
+                new Date(record.estimatedDeliveryAt).getTime() < Date.now() && (
+                  <Tag color="red" className="text-[10px] font-bold m-0">
+                    Quá hạn dự kiến
+                  </Tag>
+                )}
+            </div>
+          )}
         </div>
       ),
     },

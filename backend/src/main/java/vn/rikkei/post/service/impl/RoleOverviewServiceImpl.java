@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.dto.dashboard.RoleOverviewResponse;
+import vn.rikkei.post.dto.dashboard.RoleOverviewResponse.OverdueOrderItem;
 import vn.rikkei.post.dto.dashboard.RoleOverviewResponse.OverviewCard;
 import vn.rikkei.post.dto.dashboard.RoleOverviewResponse.OverviewItem;
 import vn.rikkei.post.dto.dashboard.RoleOverviewResponse.OverviewSection;
@@ -21,6 +22,7 @@ import vn.rikkei.post.service.SupplyService;
 
 import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -137,6 +139,7 @@ public class RoleOverviewServiceImpl implements RoleOverviewService {
 
         List<OverviewCard> cards = new ArrayList<>();
         List<OverviewSection> sections = new ArrayList<>();
+        List<OverdueOrderItem> overdueOrders = Collections.emptyList();
         String scopeTitle;
         String scopeSubtitle;
 
@@ -145,18 +148,21 @@ public class RoleOverviewServiceImpl implements RoleOverviewService {
                 scopeTitle = "Tổng quan Toàn Hệ thống Rikkei_Post";
                 scopeSubtitle = "Nắm bắt toàn diện nhân sự, dòng tiền thực tế công ty, đơn hàng, mạng lưới kho bưu cục, kho vật tư & đội xe";
                 buildAdminOverview(orderStats, startDate, endDate, cards, sections);
+                overdueOrders = buildOverdueItems(currentUser, "admin_overdue", "Đơn quá hạn dự kiến giao", cards);
             }
             case ROLE_BRANCH_MANAGER -> {
                 String prov = user != null && user.getManagedProvinceName() != null ? user.getManagedProvinceName() : "Khu vực";
                 scopeTitle = "Tổng quan Chi nhánh " + prov;
                 scopeSubtitle = "Giám sát bưu cục trực thuộc, đơn hàng toàn tỉnh, nhân sự, đội xe và vật tư chi nhánh";
                 buildBranchManagerOverview(user, orderStats, cards, sections);
+                overdueOrders = buildOverdueItems(currentUser, "branch_overdue", "Cảnh báo Đơn quá hạn khu vực", cards);
             }
             case ROLE_POST_OFFICE_MANAGER, ROLE_WAREHOUSE_STAFF -> {
                 String poName = user != null && user.getPostOfficeName() != null ? user.getPostOfficeName() : "Bưu cục / Kho";
                 scopeTitle = "Tổng quan " + poName;
-                scopeSubtitle = "Theo dõi đơn tiếp nhận/giao/thất bại, vật tư được cấp, nhân sự trực thuộc, bao tải & xe tải tại bưu cục";
+                scopeSubtitle = "Theo dõi đơn tiếp nhận/giao/thất bại, cảnh báo quá hạn SLA, vật tư được cấp, nhân sự & xe tải tại bưu cục";
                 buildPostOfficeOverview(user, orderStats, cards, sections);
+                overdueOrders = buildOverdueItems(currentUser, "po_overdue", "Cảnh báo Đơn quá hạn giao", cards);
             }
             case ROLE_ACCOUNTANT -> {
                 scopeTitle = "Tổng quan Kế toán & Ngân quỹ Doanh nghiệp";
@@ -177,6 +183,7 @@ public class RoleOverviewServiceImpl implements RoleOverviewService {
                 scopeTitle = "Tổng quan Điều phối Vận tải (TMS)";
                 scopeSubtitle = "Giám sát lệnh điều vận DO, đội xe liên tuyến, bao tải sẵn sàng xuất bến và đối tác 3PL";
                 buildDispatcherOverview(orderStats, cards, sections);
+                overdueOrders = buildOverdueItems(currentUser, "disp_overdue", "Đơn quá hạn dự kiến giao", cards);
             }
             case ROLE_SHIPPER -> {
                 scopeTitle = "Tổng quan Bưu tá Giao nhận (Last-Mile)";
@@ -204,6 +211,7 @@ public class RoleOverviewServiceImpl implements RoleOverviewService {
                 .orderStats(orderStats)
                 .cards(cards)
                 .sections(sections)
+                .overdueOrders(overdueOrders)
                 .build();
     }
 
@@ -664,6 +672,58 @@ public class RoleOverviewServiceImpl implements RoleOverviewService {
             }
         }
         return counts;
+    }
+
+    private List<OverdueOrderItem> buildOverdueItems(
+            CustomUserDetails currentUser,
+            String cardKey,
+            String cardTitle,
+            List<OverviewCard> cards
+    ) {
+        List<Order> rawOverdue;
+        try {
+            rawOverdue = orderService.getOverdueOrdersForScope(currentUser);
+            if (rawOverdue == null) {
+                rawOverdue = Collections.emptyList();
+            }
+        } catch (Exception e) {
+            log.warn("Không lấy được danh sách đơn quá hạn: {}", e.getMessage());
+            rawOverdue = Collections.emptyList();
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        Map<Long, String> poNames = new HashMap<>();
+        List<OverdueOrderItem> items = rawOverdue.stream().map(o -> {
+            long totalMinutes = o.getEstimatedDeliveryAt() != null
+                    ? Math.max(1L, Duration.between(o.getEstimatedDeliveryAt(), now).toMinutes())
+                    : 0L;
+            String poName = null;
+            if (o.getAssignedPostOfficeId() != null) {
+                poName = poNames.computeIfAbsent(o.getAssignedPostOfficeId(),
+                        id -> warehouseRepository.findById(id).map(Warehouse::getName).orElse("Bưu cục #" + id));
+            }
+            return OverdueOrderItem.builder()
+                    .trackingCode(o.getTrackingCode())
+                    .currentStatus(o.getCurrentStatus())
+                    .receiverName(o.getReceiverName())
+                    .receiverPhone(o.getReceiverPhone())
+                    .receiverAddress(o.getReceiverAddress())
+                    .assignedShipperName(o.getAssignedShipperName())
+                    .assignedShipperPhone(o.getAssignedShipperPhone())
+                    .postOfficeName(poName)
+                    .estimatedDeliveryAt(o.getEstimatedDeliveryAt())
+                    .overdueHours(totalMinutes / 60)
+                    .overdueMinutes(totalMinutes % 60)
+                    .codAmount(safeBigDecimal(o.getCodAmount()))
+                    .build();
+        }).toList();
+
+        String subtitle = items.isEmpty()
+                ? "Tất cả đơn đang vận chuyển đều đúng hạn SLA"
+                : String.format("%d đơn quá hạn cần đôn đốc giao ngay", items.size());
+        cards.add(card(cardKey, cardTitle, String.valueOf(items.size()), BigDecimal.valueOf(items.size()),
+                "đơn", subtitle, ICON_ALERT, items.isEmpty() ? TONE_EMERALD : "red", "#overdue-alerts"));
+        return items;
     }
 
     private DashboardStatsResponse safeOrderStats(CustomUserDetails currentUser, LocalDate startDate, LocalDate endDate) {

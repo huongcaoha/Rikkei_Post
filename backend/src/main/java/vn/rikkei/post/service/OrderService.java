@@ -22,6 +22,7 @@ public interface OrderService {
     Page<OrderResponse> getMerchantOrders(Long merchantId, String status, Pageable pageable);
     DashboardStatsResponse getDashboardStats(Long merchantId);
     DashboardStatsResponse getDashboardStats(CustomUserDetails currentUser, LocalDate startDate, LocalDate endDate);
+    List<vn.rikkei.post.entity.Order> getOverdueOrdersForScope(CustomUserDetails currentUser);
     List<OrderTrackingLog> getOrderTimeline(String trackingCode);
     java.util.Map<String, Object> getPublicTrackingData(String trackingCode);
     MerchantAddress getDefaultSenderAddress(Long merchantId);

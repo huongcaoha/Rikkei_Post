@@ -340,29 +340,20 @@ public class DataInitializer implements CommandLineRunner {
     }
 
     private void initPricingData() {
-        if (pricingMatrixRepository.count() == 0) {
-            List<PricingMatrix> matrices = List.of(
-                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTRA_PROVINCE").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(16000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(3000)).estimatedDeliveryHours(24).isActive(true).build(),
-                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTRA_REGION").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(26000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(5000)).estimatedDeliveryHours(48).isActive(true).build(),
-                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTER_REGION_NEAR").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(32000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(6000)).estimatedDeliveryHours(72).isActive(true).build(),
-                    PricingMatrix.builder().serviceType(SERVICE_STANDARD).zoneType("INTER_REGION_FAR").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(38000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(7000)).estimatedDeliveryHours(96).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("EXPRESS").zoneType("INTRA_PROVINCE").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(24000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(4500)).estimatedDeliveryHours(12).isActive(true).build(),
-                    PricingMatrix.builder().serviceType("EXPRESS").zoneType("INTER_REGION_FAR").baseWeightGram(500)
-                            .basePrice(BigDecimal.valueOf(49000)).stepWeightGram(500)
-                            .stepPrice(BigDecimal.valueOf(9500)).estimatedDeliveryHours(24).isActive(true).build());
-            pricingMatrixRepository.saveAll(matrices);
-            log.info("Đã khởi tạo ma trận giá cước tiêu chuẩn (Standard & Express)");
+        List<PricingMatrix> standardSpecs = List.of(
+                buildProgressiveMatrix(SERVICE_STANDARD, "INTRA_PROVINCE", 17000, 17000, 21000, 25000, 27000, 2500, 12, 24),
+                buildProgressiveMatrix(SERVICE_STANDARD, "INTRA_REGION", 30000, 31000, 43000, 52000, 64000, 5000, 24, 48),
+                buildProgressiveMatrix(SERVICE_STANDARD, "INTER_REGION_NEAR", 33000, 37000, 53000, 68000, 83000, 12000, 24, 48),
+                buildProgressiveMatrix(SERVICE_STANDARD, "INTER_REGION_FAR", 35000, 38000, 56000, 72000, 87000, 12500, 48, 72),
+                buildProgressiveMatrix("EXPRESS", "INTRA_PROVINCE", 25500, 25500, 31500, 37500, 40500, 3750, 6, 12),
+                buildProgressiveMatrix("EXPRESS", "INTRA_REGION", 45000, 46500, 64500, 78000, 96000, 7500, 12, 24),
+                buildProgressiveMatrix("EXPRESS", "INTER_REGION_NEAR", 49500, 55500, 79500, 102000, 124500, 18000, 12, 24),
+                buildProgressiveMatrix("EXPRESS", "INTER_REGION_FAR", 52500, 57000, 84000, 108000, 130500, 18750, 24, 36)
+        );
+        for (PricingMatrix spec : standardSpecs) {
+            seedOrUpgradePricingMatrix(spec);
         }
+        log.info("Đã đồng bộ ma trận giá cước 6 nấc chuẩn & thời gian giao hàng dự kiến (Standard & Express)");
 
         if (pricingPolicyRepository.count() == 0) {
             vn.rikkei.post.entity.PricingPolicy defaultPolicy = vn.rikkei.post.entity.PricingPolicy.builder()
@@ -375,10 +366,59 @@ public class DataInitializer implements CommandLineRunner {
                     .oversizeDimensionFee(BigDecimal.valueOf(10000))
                     .insuranceValueThreshold(BigDecimal.valueOf(1000000))
                     .insurancePercentRate(BigDecimal.valueOf(0.005))
+                    .codFeePercentRate(BigDecimal.valueOf(0.01))
                     .build();
             pricingPolicyRepository.save(defaultPolicy);
             log.info("Đã khởi tạo chính sách phụ phí vận hành tiêu chuẩn (PricingPolicy)");
+        } else {
+            pricingPolicyRepository.findFirstByOrderByIdAsc().ifPresent(policy -> {
+                if (policy.getCodFeePercentRate() == null) {
+                    policy.setCodFeePercentRate(BigDecimal.valueOf(0.01));
+                    pricingPolicyRepository.save(policy);
+                }
+            });
         }
+    }
+
+    private PricingMatrix buildProgressiveMatrix(
+            String serviceType, String zoneType,
+            long p250, long p500, long p1000, long p1500, long p2000, long step500,
+            int minHours, int maxHours
+    ) {
+        return PricingMatrix.builder()
+                .serviceType(serviceType)
+                .zoneType(zoneType)
+                .baseWeightGram(500)
+                .priceUpTo250g(BigDecimal.valueOf(p250))
+                .basePrice(BigDecimal.valueOf(p500))
+                .priceUpTo1000g(BigDecimal.valueOf(p1000))
+                .priceUpTo1500g(BigDecimal.valueOf(p1500))
+                .priceUpTo2000g(BigDecimal.valueOf(p2000))
+                .stepWeightGram(500)
+                .stepPrice(BigDecimal.valueOf(step500))
+                .estimatedDeliveryMinHours(minHours)
+                .estimatedDeliveryHours(maxHours)
+                .isActive(true)
+                .build();
+    }
+
+    private void seedOrUpgradePricingMatrix(PricingMatrix spec) {
+        pricingMatrixRepository.findByServiceTypeAndZoneType(spec.getServiceType(), spec.getZoneType())
+                .ifPresentOrElse(existing -> {
+                    if (existing.getPriceUpTo250g() == null) {
+                        existing.setBaseWeightGram(spec.getBaseWeightGram());
+                        existing.setPriceUpTo250g(spec.getPriceUpTo250g());
+                        existing.setBasePrice(spec.getBasePrice());
+                        existing.setPriceUpTo1000g(spec.getPriceUpTo1000g());
+                        existing.setPriceUpTo1500g(spec.getPriceUpTo1500g());
+                        existing.setPriceUpTo2000g(spec.getPriceUpTo2000g());
+                        existing.setStepWeightGram(spec.getStepWeightGram());
+                        existing.setStepPrice(spec.getStepPrice());
+                        existing.setEstimatedDeliveryMinHours(spec.getEstimatedDeliveryMinHours());
+                        existing.setEstimatedDeliveryHours(spec.getEstimatedDeliveryHours());
+                        pricingMatrixRepository.save(existing);
+                    }
+                }, () -> pricingMatrixRepository.save(spec));
     }
 
     private void initWarehousesAndHubs() {

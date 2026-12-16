@@ -39,6 +39,7 @@ public class OrderResponse {
 
     private BigDecimal shippingFee;
     private BigDecimal insuranceFee;
+    private BigDecimal codFee;
     private BigDecimal totalFee;
     private BigDecimal codAmount;
     private String paymentParty;
@@ -80,6 +81,11 @@ public class OrderResponse {
     private BigDecimal settledCashAmount;
     private BigDecimal remainingCashAmount;
     private String cashSubmissionCode;
+
+    // Thu cước ship tại Shop khi bưu tá lấy hàng (0 COD, SENDER trả)
+    private Boolean isPickupFeeCollected;
+    private Long pickupFeeCollectedByShipperId;
+    private LocalDateTime pickupFeeCollectedAt;
 
     // Hoàn hàng & Thu cước Shop
     private Boolean isShopReturnFeeCollected;

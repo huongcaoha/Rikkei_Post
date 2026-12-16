@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Modal, Button, Input, Radio, Typography, Space, message, Alert, Spin } from 'antd';
+import { Modal, Button, Input, Radio, Typography, Space, message, Alert, Spin, Checkbox } from 'antd';
 import {
   CheckCircle2,
   Camera,
@@ -44,6 +44,7 @@ export const PodModal: React.FC<PodModalProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [otpSent, setOtpSent] = useState<boolean>(false);
   const [otpCountdown, setOtpCountdown] = useState<number>(0);
+  const [cashCollectedConfirmed, setCashCollectedConfirmed] = useState<boolean>(false);
 
   // Canvas chữ ký điện tử
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -57,6 +58,7 @@ export const PodModal: React.FC<PodModalProps> = ({
       setOtpCode('');
       setPhotoUrl('');
       setHasSignature(false);
+      setCashCollectedConfirmed(false);
 
       // Tự động lấy tọa độ GPS hiện tại của thiết bị shipper
       if (navigator.geolocation) {
@@ -101,6 +103,9 @@ export const PodModal: React.FC<PodModalProps> = ({
 
   // Kiểm tra đơn giá trị cao (> 2 triệu VNĐ)
   const isHighValue = (order.itemValue && order.itemValue >= 2000000) || (order.codAmount && order.codAmount >= 2000000);
+  const codAmount = order.codAmount || 0;
+  const receiverFee = order.paymentParty === 'RECEIVER' ? (order.totalFee || 0) : 0;
+  const totalCustomerCollection = codAmount + receiverFee;
 
   // Vẽ chữ ký
   const getCoordinates = (e: React.MouseEvent | React.TouchEvent) => {
@@ -223,6 +228,15 @@ export const PodModal: React.FC<PodModalProps> = ({
 
   // Hoàn tất giao hàng
   const handleComplete = async () => {
+    if (!cashCollectedConfirmed) {
+      message.error(
+        totalCustomerCollection > 0
+          ? `Vui lòng xác nhận đã thu đủ ${totalCustomerCollection.toLocaleString('vi-VN')} đ (tiền hàng COD / tiền ship) của khách hàng trước khi hoàn thành!`
+          : 'Vui lòng tích xác nhận kiểm tra đối soát tiền hàng & tiền ship trước khi hoàn thành đơn hàng!'
+      );
+      return;
+    }
+
     if (isHighValue && !otpCode.trim()) {
       message.error('Đơn hàng giá trị cao bắt buộc phải nhập mã xác thực OTP 6 số!');
       return;
@@ -245,6 +259,7 @@ export const PodModal: React.FC<PodModalProps> = ({
         otpCode: otpCode.trim() || undefined,
         paymentMethod,
         notes: notes.trim() || undefined,
+        cashCollectedConfirmed,
       };
 
       await shipperApi.completeDelivery(payload);
@@ -281,7 +296,23 @@ export const PodModal: React.FC<PodModalProps> = ({
           </div>
           <div className="flex justify-between items-center text-xs text-gray-700">
             <span>Khách: <b>{order.receiverName}</b> ({order.receiverPhone})</span>
-            <span>Thu hộ COD: <b className="text-red-600 font-bold">{order.codAmount?.toLocaleString('vi-VN')} đ</b></span>
+            <span>
+              Tổng cần thu khách:{' '}
+              <b className="text-red-600 font-black text-sm">
+                {totalCustomerCollection.toLocaleString('vi-VN')} đ
+              </b>
+            </span>
+          </div>
+          <div className="text-[11px] text-gray-600 mt-1 flex flex-wrap gap-x-3">
+            <span>Thu hộ COD: <b>{codAmount.toLocaleString('vi-VN')} đ</b></span>
+            {order.paymentParty === 'RECEIVER' ? (
+              <span>+ Tiền ship khách trả: <b className="text-blue-700">{(order.totalFee || 0).toLocaleString('vi-VN')} đ</b></span>
+            ) : (
+              <span>
+                (Ship Shop trả {(order.totalFee || 0).toLocaleString('vi-VN')} đ —{' '}
+                {codAmount > 0 ? 'tự trừ vào ví Shop' : 'đã thu tại Shop lúc lấy'})
+              </span>
+            )}
           </div>
         </div>
 
@@ -440,6 +471,31 @@ export const PodModal: React.FC<PodModalProps> = ({
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Ví dụ: Đã gửi cho bảo vệ chung cư, khách kiểm tra nguyên seal..."
           />
+        </div>
+
+        {/* Xác nhận thu tiền hàng / tiền ship trước khi hoàn thành */}
+        <div className={`p-3 rounded-xl border-2 ${totalCustomerCollection > 0 ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200'}`}>
+          <Checkbox
+            checked={cashCollectedConfirmed}
+            onChange={(e) => setCashCollectedConfirmed(e.target.checked)}
+            className="text-xs font-semibold text-gray-800"
+          >
+            {totalCustomerCollection > 0 ? (
+              <span>
+                Tôi xác nhận <b>ĐÃ THU ĐỦ {totalCustomerCollection.toLocaleString('vi-VN')} đ</b> (
+                {codAmount > 0 && receiverFee > 0
+                  ? 'tiền hàng COD + tiền ship khách trả'
+                  : codAmount > 0
+                  ? 'tiền hàng COD'
+                  : 'tiền ship khách trả'}
+                ) của đơn hàng này trước khi hoàn tất giao hàng.
+              </span>
+            ) : (
+              <span>
+                Tôi xác nhận đã kiểm tra đối soát: đơn hàng này <b>không thu tiền COD / tiền ship của người nhận (0 đ)</b> và sẵn sàng hoàn tất.
+              </span>
+            )}
+          </Checkbox>
         </div>
 
         {/* Footer buttons */}
