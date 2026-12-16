@@ -18,8 +18,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 import vn.rikkei.post.dto.auth.*;
+import vn.rikkei.post.entity.RefreshToken;
 import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
+import vn.rikkei.post.repository.RefreshTokenRepository;
 import vn.rikkei.post.repository.RoleRepository;
 import vn.rikkei.post.repository.UserRepository;
 import vn.rikkei.post.security.CustomUserDetails;
@@ -28,6 +30,7 @@ import vn.rikkei.post.service.AuthService;
 import vn.rikkei.post.service.EmailService;
 
 import java.security.SecureRandom;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -36,6 +39,8 @@ import java.util.stream.Collectors;
 @Slf4j
 public class AuthServiceImpl implements AuthService {
 
+    private static final long REFRESH_TOKEN_DAYS = 30L;
+
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
@@ -43,6 +48,7 @@ public class AuthServiceImpl implements AuthService {
     private final JwtTokenProvider tokenProvider;
     private final EmailService emailService;
     private final RestTemplate restTemplate;
+    private final RefreshTokenRepository refreshTokenRepository;
 
     @Value("${oauth2.github.client-id:Ov23li7ujz4ZyEXugVa5}")
     private String githubClientId;
@@ -79,6 +85,7 @@ public class AuthServiceImpl implements AuthService {
 
             return AuthResponse.builder()
                     .accessToken(jwt)
+                    .refreshToken(issueRefreshToken(userDetails.getId()))
                     .tokenType("Bearer")
                     .userId(userDetails.getId())
                     .username(userDetails.getUsername())
@@ -178,16 +185,7 @@ public class AuthServiceImpl implements AuthService {
             // Đã kích hoạt trước đó, sinh token đăng nhập luôn
             String jwt = tokenProvider.generateTokenForUser(user);
             Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
-            return AuthResponse.builder()
-                    .accessToken(jwt)
-                    .tokenType("Bearer")
-                    .userId(user.getId())
-                    .username(user.getUsername())
-                    .fullName(user.getFullName())
-                    .phoneNumber(user.getPhoneNumber())
-                    .email(user.getEmail())
-                    .roles(roles)
-                    .build();
+            return buildUserAuthResponse(user, jwt, issueRefreshToken(user.getId()), roles);
         }
 
         if (user.getOtp() == null || !user.getOtp().trim().equals(request.getOtp().trim())) {
@@ -212,16 +210,7 @@ public class AuthServiceImpl implements AuthService {
         String jwt = tokenProvider.generateTokenForUser(user);
         Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
 
-        return AuthResponse.builder()
-                .accessToken(jwt)
-                .tokenType("Bearer")
-                .userId(user.getId())
-                .username(user.getUsername())
-                .fullName(user.getFullName())
-                .phoneNumber(user.getPhoneNumber())
-                .email(user.getEmail())
-                .roles(roles)
-                .build();
+        return buildUserAuthResponse(user, jwt, issueRefreshToken(user.getId()), roles);
     }
 
     @Override
@@ -272,16 +261,7 @@ public class AuthServiceImpl implements AuthService {
         String jwt = tokenProvider.generateTokenForUser(user);
         Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
 
-        return AuthResponse.builder()
-                .accessToken(jwt)
-                .tokenType("Bearer")
-                .userId(user.getId())
-                .username(user.getUsername())
-                .fullName(user.getFullName())
-                .phoneNumber(user.getPhoneNumber())
-                .email(user.getEmail())
-                .roles(roles)
-                .build();
+        return buildUserAuthResponse(user, jwt, issueRefreshToken(user.getId()), roles);
     }
 
     private Map<String, Object> handleGoogleLogin(String token) {
@@ -387,6 +367,80 @@ public class AuthServiceImpl implements AuthService {
         } catch (Exception e) {
             log.warn("Không thể lấy email phụ từ GitHub: {}", e.getMessage());
         }
+    }
+
+    @Override
+    @Transactional
+    public AuthResponse refreshToken(RefreshTokenRequest request) {
+        if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+            throw new IllegalArgumentException("Refresh token không hợp lệ!");
+        }
+        RefreshToken existing = refreshTokenRepository.findByToken(request.getRefreshToken().trim())
+                .orElseThrow(() -> new IllegalArgumentException("Phiên đăng nhập không tồn tại. Vui lòng đăng nhập lại!"));
+
+        if (existing.isRevoked() || existing.getExpiryDate().isBefore(LocalDateTime.now())) {
+            throw new IllegalArgumentException("Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại!");
+        }
+
+        User user = userRepository.findById(existing.getUserId())
+                .orElseThrow(() -> new UsernameNotFoundException("Không tìm thấy user ID: " + existing.getUserId()));
+        if (Boolean.FALSE.equals(user.getIsActive())) {
+            throw new IllegalArgumentException("Tài khoản đã bị khóa hoặc chưa kích hoạt!");
+        }
+
+        // Quay vòng refresh token để đảm bảo an toàn thiết bị di động
+        existing.setRevoked(true);
+        refreshTokenRepository.save(existing);
+
+        String newAccess = tokenProvider.generateTokenForUser(user);
+        String newRefresh = issueRefreshToken(user.getId());
+        Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
+        return buildUserAuthResponse(user, newAccess, newRefresh, roles);
+    }
+
+    @Override
+    @Transactional
+    public void logout(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return;
+        }
+        refreshTokenRepository.findByToken(refreshToken.trim()).ifPresent(rt -> {
+            rt.setRevoked(true);
+            refreshTokenRepository.save(rt);
+        });
+    }
+
+    private String issueRefreshToken(Long userId) {
+        if (refreshTokenRepository == null || userId == null) {
+            return null;
+        }
+        String tokenStr = UUID.randomUUID() + "-" + UUID.randomUUID();
+        RefreshToken rt = RefreshToken.builder()
+                .userId(userId)
+                .token(tokenStr)
+                .expiryDate(LocalDateTime.now().plusDays(REFRESH_TOKEN_DAYS))
+                .revoked(false)
+                .build();
+        refreshTokenRepository.save(rt);
+        return tokenStr;
+    }
+
+    private AuthResponse buildUserAuthResponse(User user, String accessToken, String refreshToken, Set<String> roles) {
+        return AuthResponse.builder()
+                .accessToken(accessToken)
+                .refreshToken(refreshToken)
+                .tokenType("Bearer")
+                .userId(user.getId())
+                .username(user.getUsername())
+                .fullName(user.getFullName())
+                .phoneNumber(user.getPhoneNumber())
+                .email(user.getEmail())
+                .managedProvinceId(user.getManagedProvinceId())
+                .managedProvinceName(user.getManagedProvinceName())
+                .assignedPostOfficeId(user.getAssignedPostOfficeId())
+                .postOfficeName(user.getPostOfficeName())
+                .roles(roles)
+                .build();
     }
 
     @Override

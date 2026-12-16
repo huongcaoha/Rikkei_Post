@@ -49,6 +49,18 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(response, "Đăng nhập qua " + request.getType() + " thành công!"));
     }
 
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<AuthResponse>> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
+        AuthResponse response = authService.refreshToken(request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Làm mới phiên đăng nhập thành công"));
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<ApiResponse<Void>> logout(@RequestBody(required = false) RefreshTokenRequest request) {
+        authService.logout(request != null ? request.getRefreshToken() : null);
+        return ResponseEntity.ok(ApiResponse.success(null, "Đã đăng xuất thành công"));
+    }
+
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<AuthResponse>> getCurrentUser(@AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {

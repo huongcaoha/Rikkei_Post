@@ -8,5 +8,7 @@ public interface AuthService {
     AuthResponse verifyOtp(VerifyOtpRequest request);
     void resendOtp(ResendOtpRequest request);
     AuthResponse processOAuth2Login(LoginOAuth2Request request);
+    AuthResponse refreshToken(RefreshTokenRequest request);
+    void logout(String refreshToken);
     AuthResponse getCurrentUser(String username);
 }
