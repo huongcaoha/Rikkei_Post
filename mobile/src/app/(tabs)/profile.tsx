@@ -169,7 +169,7 @@ export default function ProfileScreen() {
         <TouchableOpacity
           style={[
             styles.navRow,
-            isInternalStaff ? { borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 12 } : undefined,
+            isInternalStaff && { borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 12 },
           ]}
           onPress={() => router.push('/notifications')}
         >

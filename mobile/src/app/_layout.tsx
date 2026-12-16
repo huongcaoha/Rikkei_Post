@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Stack, router } from 'expo-router';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ErrorBoundaryProps, Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import NetInfo from '@react-native-community/netinfo';
-import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ShieldCheck, WifiOff } from 'lucide-react-native';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { COLORS, RADIUS } from '../theme/tokens';
@@ -45,18 +46,29 @@ const AppShell: React.FC = () => {
 
     getOfflineQueue().then((q) => setPendingSyncCount(q.length));
 
-    const notifSub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data as Record<string, any> | undefined;
-      if (data?.trackingCode) {
-        router.push({ pathname: '/(tabs)/track', params: { code: String(data.trackingCode) } });
-      } else if (user) {
-        router.push('/notifications');
+    let notifSub: { remove?: () => void } | null = null;
+    const isAndroidExpoGo =
+      Platform.OS === 'android' && Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+    if (Platform.OS !== 'web' && !isAndroidExpoGo) {
+      try {
+        notifSub = Notifications.addNotificationResponseReceivedListener((response) => {
+          const data = response.notification.request.content.data as Record<string, any> | undefined;
+          if (data?.trackingCode) {
+            router.push({ pathname: '/(tabs)/track', params: { code: String(data.trackingCode) } });
+          } else if (user) {
+            router.push('/notifications');
+          }
+        });
+      } catch {
+        // Bỏ qua nếu môi trường runtime không hỗ trợ Notifications listener
       }
-    });
+    }
 
     return () => {
       unsub();
-      notifSub.remove();
+      if (notifSub && typeof notifSub.remove === 'function') {
+        notifSub.remove();
+      }
     };
   }, [user, syncPending]);
 
@@ -117,9 +129,21 @@ const AppShell: React.FC = () => {
   );
 };
 
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={styles.center}>
+      <Text style={styles.lockTitle}>Đã xảy ra sự cố hiển thị</Text>
+      <Text style={[styles.loadingText, { paddingHorizontal: 24, textAlign: 'center' }]}>{error?.message}</Text>
+      <TouchableOpacity style={[styles.unlockBtn, { width: 'auto', paddingHorizontal: 24 }]} onPress={retry}>
+        <Text style={styles.unlockBtnText}>Thử tải lại</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 export default function RootLayout() {
   return (
-    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+    <SafeAreaProvider style={{ flex: 1 }}>
       <AuthProvider>
         <AppShell />
       </AuthProvider>

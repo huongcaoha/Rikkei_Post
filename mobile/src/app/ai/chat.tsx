@@ -11,11 +11,12 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bot, Send, Sparkles } from 'lucide-react-native';
+import { Bot, Eye, FileText, Send } from 'lucide-react-native';
 import { aiApi } from '../../api/endpoints';
 import { AiChatMessage } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
+import { MarkdownPreview } from '../../components/MarkdownPreview';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 const DEFAULT_SUGGESTIONS = [
@@ -29,6 +30,7 @@ export default function AiChatScreen() {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [viewMode, setViewMode] = useState<'preview' | 'text'>('preview');
   const [messages, setMessages] = useState<AiChatMessage[]>([
     {
       id: 'welcome',
@@ -104,8 +106,22 @@ export default function AiChatScreen() {
         <View style={styles.headerWrap}>
           <ScreenHeader
             title="Trợ Lý AI Rikkei Post"
-            subtitle="Hỏi đáp RAG quy định, cước phí & vận đơn"
-            rightSlot={<Sparkles size={20} color={COLORS.purple} />}
+            subtitle="Hỏi đáp quy định, cước phí & vận đơn"
+            rightSlot={
+              <TouchableOpacity
+                style={styles.modeToggleBtn}
+                onPress={() => setViewMode((m) => (m === 'preview' ? 'text' : 'preview'))}
+              >
+                {viewMode === 'preview' ? (
+                  <Eye size={14} color={COLORS.purple} />
+                ) : (
+                  <FileText size={14} color={COLORS.secondary} />
+                )}
+                <Text style={styles.modeToggleText}>
+                  {viewMode === 'preview' ? 'Preview' : 'Văn bản'}
+                </Text>
+              </TouchableOpacity>
+            }
           />
         </View>
 
@@ -124,7 +140,11 @@ export default function AiChatScreen() {
                     <Text style={styles.botTag}>AI Assistant</Text>
                   </View>
                 )}
-                <Text style={[styles.msgText, m.sender === 'user' && { color: '#FFFFFF' }]}>{m.content}</Text>
+                {m.sender === 'ai' ? (
+                  <MarkdownPreview content={m.content} mode={viewMode} />
+                ) : (
+                  <Text style={[styles.msgText, { color: '#FFFFFF' }]}>{m.content}</Text>
+                )}
               </View>
 
               {m.suggestions && m.suggestions.length > 0 && (
@@ -169,6 +189,16 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: COLORS.bg },
   container: { flex: 1, backgroundColor: COLORS.bg },
   headerWrap: { paddingHorizontal: SPACING.lg },
+  modeToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.purpleSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+  },
+  modeToggleText: { fontSize: 11, fontWeight: '800', color: COLORS.purple },
   chatArea: { flex: 1 },
   chatContent: { padding: SPACING.lg, gap: 12 },
   bubble: { maxWidth: '88%', padding: SPACING.md, borderRadius: RADIUS.lg, gap: 4 },

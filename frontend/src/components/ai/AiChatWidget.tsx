@@ -22,6 +22,7 @@ export const AiChatWidget: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [inputMessage, setInputMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [displayMode, setDisplayMode] = useState<'preview' | 'text'>('preview');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Vị trí kéo thả tự do của Widget (Drag & Drop)
@@ -125,42 +126,103 @@ export const AiChatWidget: React.FC = () => {
     ]);
   };
 
-  // Simple Markdown renderer for tables, lists, bold text
-  const renderFormattedContent = (content: string) => {
-    const lines = content.split('\n');
+  const toPlainText = (content: string) => {
+    return content
+      .replace(/```[\w-]*\r?\n?/g, '')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
+      .split(/\r?\n/)
+      .filter((line) => !/^\|?(\s*:?-+:?\s*\|)+\s*$/.test(line.trim()))
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return '';
+        if (/^[-*_]{3,}$/.test(trimmed)) return '────────────────';
+        return trimmed
+          .replace(/^#{1,4}\s+/, '')
+          .replace(/^[-*•]\s+/, '• ')
+          .replace(/\|/g, ' • ')
+          .replace(/\*\*([^*]+)\*\*/g, '$1')
+          .replace(/\*([^*\n]+)\*/g, '$1')
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  };
+
+  // Rich Preview / Clean Plain Text renderer for AI responses
+  const renderFormattedContent = (content: string, isUser = false) => {
+    if (!isUser && displayMode === 'text') {
+      return (
+        <div className="whitespace-pre-wrap text-xs sm:text-sm leading-relaxed text-gray-800 select-text">
+          {toPlainText(content)}
+        </div>
+      );
+    }
+
+    const lines = content.replace(/```[\w-]*\r?\n?/g, '').split(/\r?\n/);
     return (
       <div className="space-y-1.5 text-xs sm:text-sm leading-relaxed">
-        {lines.map((line, idx) => {
-          if (line.startsWith('### ')) {
+        {lines.map((rawLine, idx) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed) return null;
+          if (/^[-*_]{3,}$/.test(trimmed)) {
+            return <hr key={idx} className="border-gray-200 my-1.5" />;
+          }
+          const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+          if (headingMatch) {
             return (
-              <h4 key={idx} className="font-bold text-gray-900 mt-2 mb-1 text-sm">
-                {line.replace('### ', '')}
+              <h4 key={idx} className="font-bold text-gray-900 mt-2 mb-1 text-sm border-b border-red-100 pb-0.5">
+                {renderInlineStyles(headingMatch[2])}
               </h4>
             );
           }
-          if (line.startsWith('- ')) {
+          const bulletMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+          if (bulletMatch) {
             return (
               <div key={idx} className="flex items-start gap-1.5 ml-1">
                 <span className="text-red-500 font-bold">•</span>
-                <span>{renderInlineStyles(line.replace('- ', ''))}</span>
+                <span>{renderInlineStyles(bulletMatch[1])}</span>
               </div>
             );
           }
-          if (line.startsWith('|')) {
+          const orderedMatch = /^(\d+)[.)]\s+(.+)$/.exec(trimmed);
+          if (orderedMatch) {
             return (
-              <div key={idx} className="font-mono text-2xs bg-gray-100 p-0.5 rounded overflow-x-auto">
-                {line}
+              <div key={idx} className="flex items-start gap-1.5 ml-1">
+                <span className="text-blue-600 font-bold shrink-0">{orderedMatch[1]}.</span>
+                <span>{renderInlineStyles(orderedMatch[2])}</span>
               </div>
             );
           }
-          return <p key={idx} className="my-0.5">{renderInlineStyles(line)}</p>;
+          if (trimmed.startsWith('|')) {
+            if (/^\|?(\s*:?-+:?\s*\|)+\s*$/.test(trimmed)) return null;
+            const cells = trimmed
+              .replace(/^\|/, '')
+              .replace(/\|$/, '')
+              .split('|')
+              .map((c) => c.trim())
+              .filter(Boolean);
+            return (
+              <div key={idx} className="grid grid-cols-2 gap-2 text-xs bg-slate-50 border border-slate-200 px-2 py-1 rounded">
+                {cells.map((c, ci) => (
+                  <span key={ci} className={ci === 0 ? 'font-semibold text-blue-700' : 'text-gray-800'}>
+                    {renderInlineStyles(c)}
+                  </span>
+                ))}
+              </div>
+            );
+          }
+          return <p key={idx} className="my-0.5">{renderInlineStyles(trimmed)}</p>;
         })}
       </div>
     );
   };
 
   const renderInlineStyles = (text: string) => {
-    const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+    const normalized = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)');
+    const parts = normalized.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
     return parts.map((part, i) => {
       if (part.startsWith('`') && part.endsWith('`')) {
         return (
@@ -171,6 +233,9 @@ export const AiChatWidget: React.FC = () => {
       }
       if (part.startsWith('**') && part.endsWith('**')) {
         return <strong key={i} className="font-semibold text-gray-900">{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith('*') && part.endsWith('*') && part.length >= 2) {
+        return <em key={i}>{part.slice(1, -1)}</em>;
       }
       return part;
     });
@@ -293,6 +358,13 @@ export const AiChatWidget: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1">
+              <button
+                onClick={() => setDisplayMode((m) => (m === 'preview' ? 'text' : 'preview'))}
+                className="px-2 py-1 text-[11px] font-semibold bg-white/15 hover:bg-white/25 text-white rounded-md transition-colors"
+                title="Chuyển chế độ hiển thị Preview / Văn bản thuần"
+              >
+                {displayMode === 'preview' ? 'Preview' : 'Văn bản'}
+              </button>
               <Tooltip title="Làm mới cuộc trò chuyện">
                 <button
                   onClick={handleClearHistory}
@@ -331,7 +403,7 @@ export const AiChatWidget: React.FC = () => {
                         : 'bg-white text-gray-800 border border-gray-100 rounded-tl-none'
                     }`}
                   >
-                    {renderFormattedContent(msg.content)}
+                    {renderFormattedContent(msg.content, msg.sender === 'user')}
                     <div
                       className={`text-3xs text-right mt-1 ${
                         msg.sender === 'user' ? 'text-red-200' : 'text-gray-400'
