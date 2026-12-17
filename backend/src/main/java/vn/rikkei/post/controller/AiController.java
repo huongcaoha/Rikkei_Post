@@ -35,7 +35,7 @@ public class AiController {
     }
 
     @PostMapping("/vrp/optimize")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'SHIPPER')")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'DISPATCHER', 'SHIPPER')")
     public ResponseEntity<ApiResponse<VrpOptimizeResponse>> optimizeRoute(
             @RequestBody @Valid VrpOptimizeRequest request
     ) {
@@ -44,7 +44,7 @@ public class AiController {
     }
 
     @PostMapping("/vrp/shipper/{shipperId}/optimize")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'SHIPPER')")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'DISPATCHER', 'SHIPPER')")
     public ResponseEntity<ApiResponse<VrpOptimizeResponse>> optimizeShipperRoute(
             @PathVariable Long shipperId,
             @RequestParam(required = false, defaultValue = "21.0285") Double lat,

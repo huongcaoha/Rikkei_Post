@@ -39,8 +39,13 @@ export const TruckManagementPage: React.FC = () => {
   const isBranchManager = user?.roles?.includes('ROLE_BRANCH_MANAGER');
   // Chỉ Admin và Quản lý chi nhánh mới có quyền tạo và chỉnh sửa thông tin các xe tải
   const canManageFleet = !!(isAdmin || isBranchManager);
-  // Quản lý kho chỉ được xem và phân công tài xế cho xe thuộc kho mình quản lý
-  const isPostOfficeManager = user?.roles?.some(r => ['ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF'].includes(r));
+  // Quản lý kho và Điều phối viên được xem và phân công tài xế cho xe thuộc kho mình quản lý
+  const canAssignDriverRole = user?.roles?.some(r =>
+    ['ROLE_POST_OFFICE_MANAGER', 'ROLE_DISPATCHER'].includes(r)
+  );
+  const isPostOfficeOrWarehouse = user?.roles?.some(r =>
+    ['ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_DISPATCHER'].includes(r)
+  );
   const userWarehouseId = user?.assignedPostOfficeId || (user as any)?.warehouseId;
 
   const [trucks, setTrucks] = useState<Truck[]>([]);
@@ -294,12 +299,12 @@ export const TruckManagementPage: React.FC = () => {
       key: 'actions',
       render: (_: any, r: Truck) => {
         const isBelongToUserWarehouse = !userWarehouseId || r.currentWarehouseId === userWarehouseId;
-        const canAssignThisTruck = canManageFleet || (isPostOfficeManager && isBelongToUserWarehouse);
+        const canAssignThisTruck = canManageFleet || (canAssignDriverRole && isBelongToUserWarehouse);
 
         return (
           <Space size="small">
-            {/* Phân công tài xế: Admin, Quản lý chi nhánh hoặc Quản lý kho (đối với xe thuộc kho mình) */}
-            {(canManageFleet || isPostOfficeManager) && (
+            {/* Phân công tài xế: Admin, Quản lý chi nhánh, Quản lý kho hoặc Điều phối viên (đối với xe thuộc kho mình) */}
+            {(canManageFleet || canAssignDriverRole) && (
               <Tooltip title={canAssignThisTruck ? "Phân công tài xế quản lý xe" : "Chỉ được phân công tài xế cho xe thuộc kho của bạn"}>
                 <Button
                   size="small"
@@ -322,8 +327,8 @@ export const TruckManagementPage: React.FC = () => {
               </Tooltip>
             )}
 
-            {/* Chuyển trạng thái bảo dưỡng: Admin, Quản lý chi nhánh hoặc Quản lý kho (thuộc kho mình) */}
-            {(canManageFleet || (isPostOfficeManager && isBelongToUserWarehouse)) && (
+            {/* Chuyển trạng thái bảo dưỡng: Admin, Quản lý chi nhánh hoặc Quản lý kho / Nhân viên kho / Điều phối viên (thuộc kho mình) */}
+            {(canManageFleet || (isPostOfficeOrWarehouse && isBelongToUserWarehouse)) && (
               <>
                 {r.status === 'AT_WAREHOUSE' && (
                   <Tooltip title="Chuyển vào bảo dưỡng">
@@ -624,9 +629,9 @@ export const TruckManagementPage: React.FC = () => {
         <div className="mb-3 text-xs text-gray-500 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
           <div><span className="font-semibold text-gray-700">Xe:</span> {assigningTruck?.licensePlate} ({assigningTruck?.truckType})</div>
           <div><span className="font-semibold text-gray-700">Kho trực thuộc:</span> {assigningTruck?.currentWarehouseName || 'Chưa rõ'}</div>
-          {isPostOfficeManager && !canManageFleet && (
+          {canAssignDriverRole && !canManageFleet && (
             <div className="text-purple-600 font-medium mt-1">
-              * Quản lý kho: Chỉ hiển thị và phân công tài xế thuộc kho trực thuộc của bạn.
+              * Quản lý kho / Điều phối viên: Chỉ hiển thị và phân công tài xế thuộc kho trực thuộc của bạn.
             </div>
           )}
         </div>

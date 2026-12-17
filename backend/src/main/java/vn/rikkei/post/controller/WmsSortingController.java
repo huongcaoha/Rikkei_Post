@@ -21,7 +21,7 @@ import java.util.Optional;
 @RequestMapping("/api/v1/wms/sorting")
 @RequiredArgsConstructor
 @Slf4j
-@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
+@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
 public class WmsSortingController {
 
     private static final String WH_TYPE_SPOKE = "SPOKE_POST_OFFICE";

@@ -144,8 +144,9 @@ export const DispatchManagementPage: React.FC = () => {
   const isPostOfficeManager = userRoles.includes('ROLE_POST_OFFICE_MANAGER');
   const isTruckDriver = userRoles.includes('ROLE_TRUCK_DRIVER');
   const isWarehouseStaff = userRoles.includes('ROLE_WAREHOUSE_STAFF');
-  // Chỉ quản lý kho Hub trở lên (Admin, Quản lý chi nhánh, Quản lý kho/Hub) mới được tạo lệnh điều vận
-  const canCreateDispatch = isAdmin || isBranchManager || isPostOfficeManager;
+  const isDispatcher = userRoles.includes('ROLE_DISPATCHER');
+  // Quản lý kho Hub trở lên & Điều phối viên được tạo lệnh điều vận
+  const canCreateDispatch = isAdmin || isBranchManager || isPostOfficeManager || isDispatcher;
 
   // Lọc tài xế và xe tải trực thuộc kho bưu cục quản lý
   const effectiveOriginWhId = (!user?.roles?.includes('ROLE_ADMIN') && userWarehouseId) ? userWarehouseId : selectedOriginId;

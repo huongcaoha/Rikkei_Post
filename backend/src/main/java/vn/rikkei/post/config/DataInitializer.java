@@ -113,6 +113,7 @@ public class DataInitializer implements CommandLineRunner {
         Role rolePostOfficeManager = initRole("ROLE_POST_OFFICE_MANAGER", "Quản lý bưu cục kho vận");
         Role roleTruckDriver = initRole("ROLE_TRUCK_DRIVER", "Tài xế lái xe tải trung chuyển liên bưu cục và Hub");
         Role roleInventoryManager = initRole("ROLE_INVENTORY_MANAGER", "Quản lý kho vật tư & trang thiết bị doanh nghiệp");
+        initRole("ROLE_SECURITY_GUARD", "Bảo vệ / Kiểm soát an ninh cổng kho bưu cục");
         Role roleAdmin = initRole("ROLE_ADMIN", "Quản trị viên toàn quyền hệ thống");
 
         String encodedSeedPwd = resolveEncodedSeedPassword();

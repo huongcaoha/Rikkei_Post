@@ -247,6 +247,18 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
     }
   };
 
+  const extractScannedCode = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const match = /\b((?:RKP|BAG|DSP|MNF)[A-Z0-9_-]{3,})\b/i.exec(trimmed);
+    if (match) return match[1].toUpperCase();
+    if (/^https?:\/\//i.test(trimmed)) {
+      const seg = trimmed.split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop();
+      if (seg) return seg.trim().toUpperCase();
+    }
+    return trimmed.toUpperCase();
+  };
+
   // Xử lý khi camera phát hiện mã
   const handleCameraDecoded = (decodedText: string) => {
     // Nếu đang xử lý hoặc đang có Popup mở -> Chặn ngay lập tức bằng Ref đồng bộ
@@ -254,7 +266,7 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
       return;
     }
 
-    const cleanCode = decodedText.trim().toUpperCase();
+    const cleanCode = extractScannedCode(decodedText);
     const now = Date.now();
     // Chặn quét lặp cùng 1 mã trong vòng 2.5 giây
     if (cleanCode === lastScannedCodeRef.current && now - lastScannedTimeRef.current < 2500) {
@@ -306,7 +318,7 @@ export const ContinuousScannerModal: React.FC<ContinuousScannerModalProps> = ({
 
   // Xử lý mã vận đơn (Gọi API và hiển thị Popup thông báo thành công hoặc lỗi)
   const processBarcode = async (rawCode: string) => {
-    const code = rawCode.trim().toUpperCase();
+    const code = extractScannedCode(rawCode);
     if (!code) {
       message.warning('Vui lòng nhập mã vận đơn!');
       return;

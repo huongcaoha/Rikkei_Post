@@ -34,6 +34,7 @@ import vn.rikkei.post.service.OrderService;
 import vn.rikkei.post.service.PricingService;
 import vn.rikkei.post.service.RedisService;
 import vn.rikkei.post.service.WebSocketNotificationService;
+import vn.rikkei.post.util.TrackingCodeUtil;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
@@ -65,11 +66,16 @@ public class OrderServiceImpl implements OrderService {
     private static final String ROLE_ADMIN = "ROLE_ADMIN";
     private static final String ROLE_BRANCH_MANAGER = "ROLE_BRANCH_MANAGER";
     private static final String ROLE_POST_OFFICE_MANAGER = "ROLE_POST_OFFICE_MANAGER";
+    private static final String ROLE_WAREHOUSE_STAFF = "ROLE_WAREHOUSE_STAFF";
+    private static final String ROLE_DISPATCHER = "ROLE_DISPATCHER";
     private static final String ROLE_SHIPPER = "ROLE_SHIPPER";
     private static final String STATUS_CREATED = "CREATED";
     private static final String STATUS_DELIVERED = "DELIVERED";
     private static final String STATUS_RETURNED = "RETURNED";
-    private static final Set<String> COMPLETED_OR_CLOSED_STATUSES = Set.of(STATUS_DELIVERED, STATUS_RETURNED, "CANCELLED");
+    private static final Set<String> COMPLETED_OR_CLOSED_STATUSES = Set.of(STATUS_DELIVERED, STATUS_RETURNED,
+            "CANCELLED");
+    private static final Set<String> SHIPPER_UNSCANNED_HUB_STATUSES = Set.of(
+            "AT_SORTING_HUB", "IN_WAREHOUSE", "IN_TRANSIT");
     private static final String WH_TYPE_SPOKE = "SPOKE_POST_OFFICE";
     private static final String KEY_INDEX = "index";
     private static final String KEY_ADDRESS = "address";
@@ -77,33 +83,16 @@ public class OrderServiceImpl implements OrderService {
     private static final String KEY_STATUS_LABEL = "statusLabel";
     private static final String KEY_TIMESTAMP = "timestamp";
     private static final String KEY_IS_COMPLETED = "isCompleted";
-    private static final List<Map.Entry<String, String>> PO_KEYWORD_RULES = List.of(
-            Map.entry("bến thành", "Bến Thành"),
-            Map.entry("cầu giấy", "Cầu Giấy"),
-            Map.entry("hai bà trưng", "Hai Bà Trưng"),
-            Map.entry("hoài đức", "Hoài Đức"),
-            Map.entry("tân bình", "Tân Bình"),
-            Map.entry("hải châu", "Hải Châu"),
-            Map.entry("ninh kiều", "Ninh Kiều"),
-            Map.entry("the pride", "The Pride"),
-            Map.entry("thanh xuân", "Thanh Xuân"),
-            Map.entry("hoàng mai", "Hoàng Mai")
-    );
-
-    private static final Pattern PO_PREFIX_PATTERN = Pattern.compile(
-            "^(bưu cục|kho|hub|trung tâm khai thác)\\s*",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.CANON_EQ
-    );
 
     @Lazy
     @Autowired
     private OrderService self;
 
     private String getWarehouseName(Long warehouseId) {
-        if (warehouseId == null) return null;
-        return warehouseNameCache.computeIfAbsent(warehouseId, id ->
-                warehouseRepository.findById(id).map(Warehouse::getName).orElse(null)
-        );
+        if (warehouseId == null)
+            return null;
+        return warehouseNameCache.computeIfAbsent(warehouseId,
+                id -> warehouseRepository.findById(id).map(Warehouse::getName).orElse(null));
     }
 
     @Override
@@ -139,8 +128,10 @@ public class OrderServiceImpl implements OrderService {
         Order order = buildNewOrder(request, priceRes, ctx);
         final Order savedOrder = orderRepository.save(order);
 
-        createInitialShipperAssignment(assignedShipper != null ? assignedShipper.getId() : null, savedOrder.getTrackingCode());
-        recordOrderCreationTrackingLog(savedOrder, nearestPostOffice, assignedShipper, merchantId, request.getSenderName());
+        createInitialShipperAssignment(assignedShipper != null ? assignedShipper.getId() : null,
+                savedOrder.getTrackingCode());
+        recordOrderCreationTrackingLog(savedOrder, nearestPostOffice, assignedShipper, merchantId,
+                request.getSenderName());
         safePersistDefaultSenderAndNotify(merchantId, request, savedOrder);
 
         OrderResponse response = mapToResponse(savedOrder);
@@ -161,14 +152,21 @@ public class OrderServiceImpl implements OrderService {
         if (caller == null) {
             return;
         }
-        boolean hasStaffOrAdminRole = caller.getRoles().stream().anyMatch(r ->
-                ROLE_ADMIN.equals(r.getRoleName()) ||
-                ROLE_BRANCH_MANAGER.equals(r.getRoleName()) ||
-                ROLE_POST_OFFICE_MANAGER.equals(r.getRoleName()) ||
-                ROLE_SHIPPER.equals(r.getRoleName()) ||
-                "ROLE_WAREHOUSE_STAFF".equals(r.getRoleName())
-        );
-        boolean isMerchant = caller.getRoles().stream().anyMatch(r -> "ROLE_MERCHANT".equals(r.getRoleName()));
+        boolean hasStaffOrAdminRole = caller.getRoles().stream()
+                .anyMatch(r -> ROLE_ADMIN.equalsIgnoreCase(r.getRoleName()) ||
+                        ROLE_BRANCH_MANAGER.equalsIgnoreCase(r.getRoleName()) ||
+                        ROLE_POST_OFFICE_MANAGER.equalsIgnoreCase(r.getRoleName()) ||
+                        ROLE_SHIPPER.equalsIgnoreCase(r.getRoleName()) ||
+                        ROLE_WAREHOUSE_STAFF.equalsIgnoreCase(r.getRoleName()) ||
+                        ROLE_DISPATCHER.equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_TRUCK_DRIVER".equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_ACCOUNTANT".equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_INVENTORY_MANAGER".equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_SECURITY_GUARD".equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_SECURITY".equalsIgnoreCase(r.getRoleName()));
+        boolean isMerchant = caller.getRoles().stream()
+                .anyMatch(r -> "ROLE_MERCHANT".equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_CUSTOMER".equalsIgnoreCase(r.getRoleName()));
         if (hasStaffOrAdminRole || !isMerchant) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Tài khoản quản trị / bưu cục / shipper không có quyền tạo đơn hàng! Chỉ tài khoản Shop hoặc Khách hàng mới được phép tạo đơn.");
@@ -200,8 +198,8 @@ public class OrderServiceImpl implements OrderService {
             String routingCode,
             DeliveryRoute matchedRoute,
             Long finalPostOfficeId,
-            User assignedShipper
-    ) {}
+            User assignedShipper) {
+    }
 
     private int defaultInt(Integer value, int fallback) {
         return value != null ? value : fallback;
@@ -273,9 +271,10 @@ public class OrderServiceImpl implements OrderService {
         if (priceRes != null && priceRes.getEstimatedDeliveryAt() != null) {
             return priceRes.getEstimatedDeliveryAt();
         }
-        int hours = (priceRes != null && priceRes.getEstimatedDeliveryHours() != null && priceRes.getEstimatedDeliveryHours() > 0)
-                ? priceRes.getEstimatedDeliveryHours()
-                : 48;
+        int hours = (priceRes != null && priceRes.getEstimatedDeliveryHours() != null
+                && priceRes.getEstimatedDeliveryHours() > 0)
+                        ? priceRes.getEstimatedDeliveryHours()
+                        : 48;
         return LocalDateTime.now().plusHours(hours);
     }
 
@@ -297,8 +296,7 @@ public class OrderServiceImpl implements OrderService {
             Warehouse nearestPostOffice,
             User assignedShipper,
             Long merchantId,
-            String senderName
-    ) {
+            String senderName) {
         String poName = nearestPostOffice != null ? nearestPostOffice.getName() : "Bưu cục điều phối";
         String initialDesc;
         if (assignedShipper != null) {
@@ -308,7 +306,8 @@ public class OrderServiceImpl implements OrderService {
                     poName, assignedShipper.getFullName(), shipperPhone);
         } else {
             initialDesc = String.format(
-                    "Đơn hàng mới được tạo trên hệ thống Rikkei_Post. Tiếp nhận bởi %s. Chờ phân bổ bưu tá đến lấy hàng.", poName);
+                    "Đơn hàng mới được tạo trên hệ thống Rikkei_Post. Tiếp nhận bởi %s. Chờ phân bổ bưu tá đến lấy hàng.",
+                    poName);
         }
 
         trackingLogRepository.save(OrderTrackingLog.builder()
@@ -340,8 +339,7 @@ public class OrderServiceImpl implements OrderService {
                             user.getEmail(),
                             savedOrder.getTrackingCode(),
                             savedOrder.getReceiverName(),
-                            savedOrder.getTotalFee().doubleValue()
-                    );
+                            savedOrder.getTotalFee().doubleValue());
                 }
             });
         } catch (Exception e) {
@@ -379,44 +377,170 @@ public class OrderServiceImpl implements OrderService {
     @Transactional(readOnly = true)
     @Cacheable(value = "order:tracking", key = "#trackingCode")
     public OrderResponse getOrderByTrackingCode(String trackingCode) {
-        Order order = orderRepository.findByTrackingCode(trackingCode)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng với mã: " + trackingCode));
+        String cleanCode = TrackingCodeUtil.normalize(trackingCode);
+        Order order = orderRepository.findByTrackingCode(cleanCode)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng với mã: " + cleanCode));
         return mapToResponse(order);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Page<OrderResponse> getMerchantOrders(Long userId, String status, Pageable pageable) {
-        Page<Order> orders;
+        return getMerchantOrders(userId, status, null, null, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> getMerchantOrders(Long userId, String status, LocalDate startDate, LocalDate endDate,
+            Pageable pageable) {
         boolean hasStatus = status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status);
         User user = userId != null ? userRepository.findById(userId).orElse(null) : null;
 
-        if (user != null) {
-            orders = queryOrdersByRoleScope(user, userId, hasStatus, status, pageable);
-        } else {
-            orders = hasStatus ? orderRepository.findByCurrentStatus(status, pageable) : orderRepository.findAll(pageable);
+        if (startDate == null && endDate == null) {
+            Page<Order> orders;
+            if (user != null) {
+                orders = queryOrdersByRoleScope(user, userId, hasStatus, status, pageable);
+            } else {
+                orders = hasStatus ? orderRepository.findByCurrentStatus(status, pageable)
+                        : orderRepository.findAll(pageable);
+            }
+            return orders.map(this::mapToResponse);
         }
 
-        return orders.map(this::mapToResponse);
+        Set<String> shipperPickedUpHistoryCodes = Collections.emptySet();
+        boolean isPureShipper = user != null && hasAnyRole(user, ROLE_SHIPPER)
+                && !hasAnyRole(user, ROLE_ADMIN, ROLE_BRANCH_MANAGER, ROLE_POST_OFFICE_MANAGER,
+                        ROLE_WAREHOUSE_STAFF, ROLE_DISPATCHER);
+        boolean includePickedUpHistory = isPureShipper && "PICKED_UP".equalsIgnoreCase(status);
+
+        List<Order> scopedOrders;
+        if (isPureShipper) {
+            if (includePickedUpHistory) {
+                shipperPickedUpHistoryCodes = collectShipperPickedUpCodesInDateRange(user.getId(), startDate, endDate);
+                scopedOrders = collectShipperPickedUpOrders(user.getId(), shipperPickedUpHistoryCodes);
+            } else {
+                List<Order> assigned = orderRepository.findByAssignedShipperId(user.getId());
+                scopedOrders = assigned != null ? assigned : Collections.emptyList();
+            }
+        } else {
+            scopedOrders = getScopedOrdersByUser(user);
+        }
+
+        final Set<String> pickedUpLogCodes = shipperPickedUpHistoryCodes;
+        List<Order> filtered = scopedOrders.stream()
+                .filter(o -> {
+                    if (isPureShipper && !hasStatus) {
+                        String st = o.getCurrentStatus() != null ? o.getCurrentStatus().trim().toUpperCase() : "";
+                        return !SHIPPER_UNSCANNED_HUB_STATUSES.contains(st);
+                    }
+                    if (includePickedUpHistory && o.getTrackingCode() != null
+                            && pickedUpLogCodes.contains(o.getTrackingCode())) {
+                        return true;
+                    }
+                    return !hasStatus || (o.getCurrentStatus() != null && status.equalsIgnoreCase(o.getCurrentStatus()));
+                })
+                .filter(o -> isOrderMatchingDateRange(o, status, startDate, endDate, pickedUpLogCodes))
+                .sorted(Comparator.comparing(
+                        (Order o) -> o.getUpdatedAt() != null ? o.getUpdatedAt() : o.getCreatedAt(),
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+
+        if (pageable == null || pageable.isUnpaged()) {
+            return new PageImpl<>(filtered.stream().map(this::mapToResponse).toList());
+        }
+        int total = filtered.size();
+        int fromIndex = (int) Math.min(pageable.getOffset(), total);
+        int toIndex = Math.min(fromIndex + pageable.getPageSize(), total);
+        List<OrderResponse> pageContent = filtered.subList(fromIndex, toIndex).stream()
+                .map(this::mapToResponse)
+                .toList();
+        return new PageImpl<>(pageContent, pageable, total);
     }
 
-    private Page<Order> queryOrdersByRoleScope(User user, Long userId, boolean hasStatus, String status, Pageable pageable) {
+    private Set<String> collectShipperPickedUpCodesInDateRange(Long shipperId, LocalDate startDate, LocalDate endDate) {
+        LocalDateTime startDt = startDate != null ? startDate.atStartOfDay() : LocalDate.of(2000, 1, 1).atStartOfDay();
+        LocalDateTime endDt = endDate != null ? endDate.atTime(java.time.LocalTime.MAX)
+                : LocalDate.of(2100, 12, 31).atTime(java.time.LocalTime.MAX);
+        List<String> codes = trackingLogRepository.findDistinctTrackingCodesHandledByActorAndStatusInPeriod(
+                shipperId, "PICKED_UP", startDt, endDt);
+        if (codes == null || codes.isEmpty()) {
+            return Collections.emptySet();
+        }
+        return new HashSet<>(codes);
+    }
+
+    private List<Order> collectShipperPickedUpOrders(Long shipperId, Set<String> pickedUpLogCodes) {
+        Map<Long, Order> unique = new LinkedHashMap<>();
+        List<Order> assigned = orderRepository.findByAssignedShipperId(shipperId);
+        if (assigned != null) {
+            assigned.forEach(o -> unique.put(o.getId(), o));
+        }
+        if (pickedUpLogCodes != null && !pickedUpLogCodes.isEmpty()) {
+            List<Order> loggedOrders = orderRepository.findByTrackingCodeIn(new ArrayList<>(pickedUpLogCodes));
+            if (loggedOrders != null) {
+                loggedOrders.forEach(o -> unique.putIfAbsent(o.getId(), o));
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    private boolean isOrderMatchingDateRange(Order o, String status, LocalDate startDate, LocalDate endDate,
+            Set<String> pickedUpLogCodes) {
+        if ("PICKED_UP".equalsIgnoreCase(status)) {
+            if (pickedUpLogCodes != null && o.getTrackingCode() != null && pickedUpLogCodes.contains(o.getTrackingCode())) {
+                return true;
+            }
+            LocalDateTime t = o.getPickupCompletedAt() != null ? o.getPickupCompletedAt()
+                    : (o.getUpdatedAt() != null ? o.getUpdatedAt() : o.getCreatedAt());
+            return isDateWithinRange(t, startDate, endDate);
+        }
+        if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
+            LocalDateTime t = o.getDeliveredAt() != null ? o.getDeliveredAt()
+                    : (o.getUpdatedAt() != null ? o.getUpdatedAt() : o.getCreatedAt());
+            return isDateWithinRange(t, startDate, endDate);
+        }
+        return isDateWithinRange(o.getCreatedAt(), startDate, endDate)
+                || isDateWithinRange(o.getPickupCompletedAt(), startDate, endDate)
+                || isDateWithinRange(o.getDeliveredAt(), startDate, endDate)
+                || isDateWithinRange(o.getUpdatedAt(), startDate, endDate);
+    }
+
+    private boolean isDateWithinRange(LocalDateTime dateTime, LocalDate startDate, LocalDate endDate) {
+        if (dateTime == null) {
+            return false;
+        }
+        LocalDate d = dateTime.toLocalDate();
+        return (startDate == null || !d.isBefore(startDate)) && (endDate == null || !d.isAfter(endDate));
+    }
+
+    private Page<Order> queryOrdersByRoleScope(User user, Long userId, boolean hasStatus, String status,
+            Pageable pageable) {
         String optionalStatus = hasStatus ? status : null;
         if (hasAnyRole(user, ROLE_ADMIN)) {
-            return hasStatus ? orderRepository.findByCurrentStatus(status, pageable) : orderRepository.findAll(pageable);
+            return hasStatus ? orderRepository.findByCurrentStatus(status, pageable)
+                    : orderRepository.findAll(pageable);
         }
         if (hasAnyRole(user, ROLE_BRANCH_MANAGER) && user.getManagedProvinceId() != null) {
             return orderRepository.findByBranchProvinceAndStatus(user.getManagedProvinceId(), optionalStatus, pageable);
         }
-        if (hasAnyRole(user, ROLE_POST_OFFICE_MANAGER) && user.getAssignedPostOfficeId() != null) {
-            Warehouse po = warehouseRepository.findById(user.getAssignedPostOfficeId()).orElse(null);
-            String keyword = po != null ? extractPostOfficeKeyword(po.getName()) : "";
-            return orderRepository.findByPostOfficeScope(user.getAssignedPostOfficeId(), keyword, optionalStatus, pageable);
+        if (hasAnyRole(user, ROLE_POST_OFFICE_MANAGER, ROLE_WAREHOUSE_STAFF, ROLE_DISPATCHER)) {
+            if (user.getAssignedPostOfficeId() != null) {
+                return orderRepository.findByPostOfficeScope(user.getAssignedPostOfficeId(), optionalStatus, pageable);
+            }
+            if (user.getManagedProvinceId() != null) {
+                return orderRepository.findByBranchProvinceAndStatus(user.getManagedProvinceId(), optionalStatus,
+                        pageable);
+            }
+            if (hasAnyRole(user, ROLE_DISPATCHER)) {
+                return hasStatus ? orderRepository.findByCurrentStatus(status, pageable)
+                        : orderRepository.findAll(pageable);
+            }
         }
         if (hasAnyRole(user, ROLE_SHIPPER)) {
             return hasStatus
                     ? orderRepository.findByAssignedShipperIdAndCurrentStatus(userId, status, pageable)
-                    : orderRepository.findByAssignedShipperId(userId, pageable);
+                    : orderRepository.findByAssignedShipperIdAndCurrentStatusNotIn(
+                            userId, SHIPPER_UNSCANNED_HUB_STATUSES, pageable);
         }
         return hasStatus
                 ? orderRepository.findByMerchantIdAndCurrentStatus(userId, status, pageable)
@@ -442,15 +566,22 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional(readOnly = true)
-    public DashboardStatsResponse getDashboardStats(CustomUserDetails currentUser, LocalDate startDate, LocalDate endDate) {
+    public DashboardStatsResponse getDashboardStats(CustomUserDetails currentUser, LocalDate startDate,
+            LocalDate endDate) {
         List<Order> list = filterOrdersByDateRange(getOrdersForUserScope(currentUser), startDate, endDate);
 
         long total = list.size();
-        long created = list.stream().filter(o -> STATUS_CREATED.equals(o.getCurrentStatus()) || "PICKED_UP".equals(o.getCurrentStatus())).count();
-        long inTransit = list.stream().filter(o -> "IN_TRANSIT".equals(o.getCurrentStatus()) || "AT_SORTING_HUB".equals(o.getCurrentStatus())).count();
+        long created = list.stream()
+                .filter(o -> STATUS_CREATED.equals(o.getCurrentStatus()) || "PICKED_UP".equals(o.getCurrentStatus()))
+                .count();
+        long inTransit = list.stream()
+                .filter(o -> "IN_TRANSIT".equals(o.getCurrentStatus()) || "AT_SORTING_HUB".equals(o.getCurrentStatus()))
+                .count();
         long delivering = list.stream().filter(o -> "DELIVERING".equals(o.getCurrentStatus())).count();
         long delivered = list.stream().filter(o -> STATUS_DELIVERED.equals(o.getCurrentStatus())).count();
-        long failed = list.stream().filter(o -> "DELIVERY_FAILED".equals(o.getCurrentStatus()) || "RETURNING".equals(o.getCurrentStatus())).count();
+        long failed = list.stream()
+                .filter(o -> "DELIVERY_FAILED".equals(o.getCurrentStatus()) || "RETURNING".equals(o.getCurrentStatus()))
+                .count();
 
         BigDecimal codSum = list.stream()
                 .filter(o -> STATUS_DELIVERED.equals(o.getCurrentStatus()))
@@ -510,6 +641,10 @@ public class OrderServiceImpl implements OrderService {
             return orderRepository.findAll();
         }
         User user = userRepository.findById(currentUser.getId()).orElse(null);
+        return getScopedOrdersByUser(user);
+    }
+
+    private List<Order> getScopedOrdersByUser(User user) {
         if (user == null) {
             return orderRepository.findAll();
         }
@@ -519,13 +654,23 @@ public class OrderServiceImpl implements OrderService {
         }
         if (hasAnyRole(user, ROLE_BRANCH_MANAGER) && user.getManagedProvinceId() != null) {
             return orderRepository.findAll().stream()
-                    .filter(o -> user.getManagedProvinceId().equals(o.getSenderProvinceId()) || user.getManagedProvinceId().equals(o.getReceiverProvinceId()))
+                    .filter(o -> user.getManagedProvinceId().equals(o.getSenderProvinceId())
+                            || user.getManagedProvinceId().equals(o.getReceiverProvinceId()))
                     .toList();
         }
-        if (hasAnyRole(user, ROLE_POST_OFFICE_MANAGER, "ROLE_WAREHOUSE_STAFF") && user.getAssignedPostOfficeId() != null) {
-            Warehouse po = warehouseRepository.findById(user.getAssignedPostOfficeId()).orElse(null);
-            String keyword = po != null ? extractPostOfficeKeyword(po.getName()) : "";
-            return orderRepository.findByPostOfficeScopeList(user.getAssignedPostOfficeId(), keyword);
+        if (hasAnyRole(user, ROLE_POST_OFFICE_MANAGER, ROLE_WAREHOUSE_STAFF, ROLE_DISPATCHER)) {
+            if (user.getAssignedPostOfficeId() != null) {
+                return orderRepository.findByPostOfficeScopeList(user.getAssignedPostOfficeId());
+            }
+            if (user.getManagedProvinceId() != null) {
+                return orderRepository.findAll().stream()
+                        .filter(o -> user.getManagedProvinceId().equals(o.getSenderProvinceId())
+                                || user.getManagedProvinceId().equals(o.getReceiverProvinceId()))
+                        .toList();
+            }
+            if (hasAnyRole(user, ROLE_DISPATCHER)) {
+                return orderRepository.findAll();
+            }
         }
         if (hasAnyRole(user, ROLE_SHIPPER)) {
             return orderRepository.findByAssignedShipperId(user.getId());
@@ -533,7 +678,8 @@ public class OrderServiceImpl implements OrderService {
         return orderRepository.findByMerchantId(user.getId(), Pageable.unpaged()).getContent();
     }
 
-    private Warehouse findNearestPostOffice(Double lat, Double lng, Integer provinceId, String wardName, String senderAddress) {
+    private Warehouse findNearestPostOffice(Double lat, Double lng, Integer provinceId, String wardName,
+            String senderAddress) {
         List<Warehouse> activeWhs = warehouseRepository.findByIsActiveTrue();
         if (activeWhs.isEmpty()) {
             return null;
@@ -570,12 +716,14 @@ public class OrderServiceImpl implements OrderService {
             }
         }
         if (closest != null) {
-            log.info("Tìm thấy bưu cục gần nhất theo GPS: {} (khoảng cách: ~{} km)", closest.getName(), Math.round(minDistance * 10.0) / 10.0);
+            log.info("Tìm thấy bưu cục gần nhất theo GPS: {} (khoảng cách: ~{} km)", closest.getName(),
+                    Math.round(minDistance * 10.0) / 10.0);
         }
         return closest;
     }
 
-    private Warehouse findBestWarehouseInProvince(List<Warehouse> activeWhs, Integer provinceId, String wardName, String senderAddress) {
+    private Warehouse findBestWarehouseInProvince(List<Warehouse> activeWhs, Integer provinceId, String wardName,
+            String senderAddress) {
         if (provinceId == null) {
             return null;
         }
@@ -621,20 +769,26 @@ public class OrderServiceImpl implements OrderService {
         return null;
     }
 
-    private int computeWarehouseMatchScore(Warehouse wh, String cleanWardKeyword, String normAddr, String senderAddress) {
+    private int computeWarehouseMatchScore(Warehouse wh, String cleanWardKeyword, String normAddr,
+            String senderAddress) {
         int score = 0;
         String whName = normalizeSearchText(wh.getName());
         String whAddr = normalizeSearchText(wh.getAddress());
         String whCode = normalizeSearchText(wh.getCode());
 
         if (cleanWardKeyword.length() >= 3) {
-            if (whName.contains(cleanWardKeyword)) score += 60;
-            if (whAddr.contains(cleanWardKeyword)) score += 50;
-            if (whCode.contains(cleanWardKeyword.replace(" ", ""))) score += 40;
+            if (whName.contains(cleanWardKeyword))
+                score += 60;
+            if (whAddr.contains(cleanWardKeyword))
+                score += 50;
+            if (whCode.contains(cleanWardKeyword.replace(" ", "")))
+                score += 40;
         }
         if (!normAddr.isEmpty()) {
-            if (whName.contains(normAddr)) score += 40;
-            if (whAddr.contains(normAddr)) score += 30;
+            if (whName.contains(normAddr))
+                score += 40;
+            if (whAddr.contains(normAddr))
+                score += 30;
             score += computeAddressPartsScore(senderAddress, whName, whAddr);
         }
         if (WH_TYPE_SPOKE.equalsIgnoreCase(wh.getType())) {
@@ -683,8 +837,10 @@ public class OrderServiceImpl implements OrderService {
             return null;
         }
 
-        // 1. Nếu tuyến đường đã có bưu tá phụ trách VÀ tuyến đường đó thuộc đúng bưu cục này
-        if (matchedRoute != null && postOffice.getId().equals(matchedRoute.getPostOfficeId()) && matchedRoute.getAssignedShipperId() != null) {
+        // 1. Nếu tuyến đường đã có bưu tá phụ trách VÀ tuyến đường đó thuộc đúng bưu
+        // cục này
+        if (matchedRoute != null && postOffice.getId().equals(matchedRoute.getPostOfficeId())
+                && matchedRoute.getAssignedShipperId() != null) {
             Optional<User> shipperOpt = userRepository.findById(matchedRoute.getAssignedShipperId());
             if (shipperOpt.isPresent() && Boolean.TRUE.equals(shipperOpt.get().getIsActive())) {
                 log.info("Gán bưu tá theo tuyến đường phụ trách [{}] của bưu cục {}: {}",
@@ -694,25 +850,29 @@ public class OrderServiceImpl implements OrderService {
         }
 
         // 2. Tìm bưu tá thuộc đúng bưu cục này
-        List<User> poShippers = userRepository.findByRoles_RoleNameAndAssignedPostOfficeId(ROLE_SHIPPER, postOffice.getId())
+        List<User> poShippers = userRepository
+                .findByRoles_RoleNameAndAssignedPostOfficeId(ROLE_SHIPPER, postOffice.getId())
                 .stream().filter(u -> Boolean.TRUE.equals(u.getIsActive())).toList();
         if (!poShippers.isEmpty()) {
             log.info("Gán bưu tá trực thuộc bưu cục {}: {}", postOffice.getName(), poShippers.get(0).getFullName());
             return poShippers.get(0);
         }
 
-        // 3. Nếu bưu cục chưa có shipper nào, trả về null để Quản lý bưu cục phân công sau (không gán nhầm shipper bưu cục khác)
+        // 3. Nếu bưu cục chưa có shipper nào, trả về null để Quản lý bưu cục phân công
+        // sau (không gán nhầm shipper bưu cục khác)
         log.warn("Bưu cục [{}] (ID: {}) hiện chưa có bưu tá hoạt động. Đơn hàng sẽ chờ bưu cục điều phối.",
                 postOffice.getName(), postOffice.getId());
         return null;
     }
 
     private String normalizeSearchText(String input) {
-        if (input == null) return "";
+        if (input == null)
+            return "";
         String temp = Normalizer.normalize(input, Normalizer.Form.NFD);
         Pattern pattern = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
         String normalized = pattern.matcher(temp).replaceAll("").toLowerCase();
-        return normalized.replace('đ', 'd').replace('Đ', 'd').replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+        return normalized.replace('đ', 'd').replace('Đ', 'd').replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ")
+                .trim();
     }
 
     private double calculateDistanceKm(double lat1, double lon1, double lat2, double lon2) {
@@ -721,23 +881,9 @@ public class OrderServiceImpl implements OrderService {
         double lonDistance = Math.toRadians(lon2 - lon1);
         double a = Math.sin(latDistance / 2) * Math.sin(latDistance / 2)
                 + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(lonDistance / 2) * Math.sin(lonDistance / 2);
+                        * Math.sin(lonDistance / 2) * Math.sin(lonDistance / 2);
         double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         return R * c;
-    }
-
-    private String extractPostOfficeKeyword(String poName) {
-        if (poName == null) {
-            return "";
-        }
-        String lower = poName.toLowerCase();
-        for (Map.Entry<String, String> entry : PO_KEYWORD_RULES) {
-            if (lower.contains(entry.getKey())) {
-                return entry.getValue();
-            }
-        }
-        String cleaned = PO_PREFIX_PATTERN.matcher(poName).replaceAll("").trim();
-        return cleaned.isBlank() ? "" : cleaned;
     }
 
     @Override
@@ -759,8 +905,10 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional(readOnly = true)
     public Map<String, Object> getPublicTrackingData(String trackingCode) {
-        OrderResponse order = (self != null ? self.getOrderByTrackingCode(trackingCode) : getOrderByTrackingCode(trackingCode));
-        List<OrderTrackingLog> timeline = (self != null ? self.getOrderTimeline(trackingCode) : getOrderTimeline(trackingCode));
+        OrderResponse order = (self != null ? self.getOrderByTrackingCode(trackingCode)
+                : getOrderByTrackingCode(trackingCode));
+        List<OrderTrackingLog> timeline = (self != null ? self.getOrderTimeline(trackingCode)
+                : getOrderTimeline(trackingCode));
 
         // Bảo mật thông tin cá nhân & mã OTP khi tra cứu công khai
         if (order != null) {
@@ -786,7 +934,8 @@ public class OrderServiceImpl implements OrderService {
 
     private List<Map<String, Object>> buildRouteWaypoints(OrderResponse order, List<OrderTrackingLog> timeline) {
         List<Map<String, Object>> waypoints = new ArrayList<>();
-        if (order == null) return waypoints;
+        if (order == null)
+            return waypoints;
 
         waypoints.add(buildSenderWaypoint(order));
         appendWarehouseWaypoints(waypoints, timeline);
@@ -838,7 +987,8 @@ public class OrderServiceImpl implements OrderService {
                 wp.put("lng", wh.getLongitude());
                 wp.put("type", wh.getType());
                 wp.put(KEY_STATUS, logEntry.getStatus());
-                wp.put(KEY_STATUS_LABEL, logEntry.getLocationName() != null ? logEntry.getLocationName() : wh.getName());
+                wp.put(KEY_STATUS_LABEL,
+                        logEntry.getLocationName() != null ? logEntry.getLocationName() : wh.getName());
                 wp.put(KEY_TIMESTAMP, logEntry.getCreatedAt());
                 wp.put("description", logEntry.getDescription());
                 wp.put("actorName", logEntry.getActorName());
@@ -863,7 +1013,8 @@ public class OrderServiceImpl implements OrderService {
         Map<String, Object> wp = new HashMap<>();
         wp.put("id", "WP_RECEIVER");
         wp.put(KEY_INDEX, index);
-        wp.put("name", "Điểm nhận (Khách): " + (order.getReceiverName() != null ? order.getReceiverName() : "Người nhận"));
+        wp.put("name",
+                "Điểm nhận (Khách): " + (order.getReceiverName() != null ? order.getReceiverName() : "Người nhận"));
         wp.put(KEY_ADDRESS, order.getReceiverAddress());
         wp.put("lat", recLat);
         wp.put("lng", recLng);
@@ -1011,13 +1162,16 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private void saveOrUpdateDefaultSenderAddress(Long merchantId, CreateOrderRequest request) {
-        if (merchantId == null) return;
+        if (merchantId == null)
+            return;
         boolean hasExisting = merchantAddressRepository.findFirstByMerchantIdAndIsDefaultTrue(merchantId).isPresent();
 
-        // Tự động lưu nếu người dùng tích chọn hoặc nếu người dùng chưa từng có địa chỉ gửi nào
+        // Tự động lưu nếu người dùng tích chọn hoặc nếu người dùng chưa từng có địa chỉ
+        // gửi nào
         if (Boolean.TRUE.equals(request.getSaveAsDefaultSender()) || !hasExisting) {
             User merchant = userRepository.findById(merchantId).orElse(null);
-            if (merchant == null) return;
+            if (merchant == null)
+                return;
 
             MerchantAddress addr = merchantAddressRepository.findFirstByMerchantIdAndIsDefaultTrue(merchantId)
                     .orElse(MerchantAddress.builder().merchant(merchant).isDefault(true).build());

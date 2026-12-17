@@ -481,12 +481,7 @@ export const StaffManagementPage: React.FC = () => {
       title: 'Thao tác',
       key: 'action',
       render: (_: any, record: StaffUser) => {
-        const canEdit =
-          isAdmin ||
-          (isBranchManager && user?.managedProvinceId === record.managedProvinceId) ||
-          (isPostOfficeManager && user?.assignedPostOfficeId === record.assignedPostOfficeId);
-
-        if (!canEdit) {
+        if (!isAdmin) {
           return (
             <span className="text-gray-400 text-xs italic">
               Chỉ xem

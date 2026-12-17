@@ -17,7 +17,7 @@ import { AccountantDashboard, AccountantWithdrawalItem, WithdrawalStatsResponse 
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { StatusBadge } from '../../components/StatusBadge';
-import { formatVnd } from '../../services/cashCalculator';
+import { formatLocalDate, formatVnd } from '../../services/cashCalculator';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function AccountantSummaryScreen() {
@@ -30,7 +30,7 @@ export default function AccountantSummaryScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
+  const todayStr = formatLocalDate(now);
 
   const loadData = useCallback(async () => {
     try {

@@ -13,6 +13,7 @@ export const LoginPage: React.FC = () => {
   const [errorAlert, setErrorAlert] = useState<string | null>(null);
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [otpEmailEditable, setOtpEmailEditable] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
 
@@ -84,6 +85,7 @@ export const LoginPage: React.FC = () => {
         const extractedEmail = errorMsg.match(/\[(.*?)\]/)?.[1] || '';
         if (extractedEmail) {
           setUnverifiedEmail(extractedEmail);
+          setOtpEmailEditable(!extractedEmail.includes('@'));
           setShowOtpModal(true);
         }
       }
@@ -116,7 +118,11 @@ export const LoginPage: React.FC = () => {
       setErrorAlert(errorMsg);
 
       if (errorMsg.includes('chưa được kích hoạt') || errorMsg.includes('OTP')) {
-        setUnverifiedEmail(values.identifier);
+        const extractedEmail = errorMsg.match(/\[(.*?@.*?)\]/)?.[1] || '';
+        const identifierVal = String(values.identifier || '').trim();
+        const resolvedEmail = extractedEmail || (identifierVal.includes('@') ? identifierVal : '');
+        setUnverifiedEmail(resolvedEmail);
+        setOtpEmailEditable(!resolvedEmail.includes('@'));
         setShowOtpModal(true);
       }
     } finally {
@@ -143,13 +149,18 @@ export const LoginPage: React.FC = () => {
 
   // Xác thực OTP kích hoạt tài khoản
   const handleVerifyOtp = async () => {
+    const cleanEmail = unverifiedEmail.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      message.error('Vui lòng nhập đúng địa chỉ Email đã đăng ký để xác thực OTP');
+      return;
+    }
     if (!otpCode || otpCode.length !== 6) {
       message.error('Vui lòng nhập đầy đủ 6 chữ số mã OTP');
       return;
     }
     setOtpLoading(true);
     try {
-      const res = await authApi.verifyOtp(unverifiedEmail, otpCode);
+      const res = await authApi.verifyOtp(cleanEmail, otpCode);
       message.success('Kích hoạt tài khoản thành công! Đang đăng nhập...');
       setShowOtpModal(false);
       login(res.accessToken, {
@@ -173,8 +184,13 @@ export const LoginPage: React.FC = () => {
   };
 
   const handleResendOtp = async () => {
+    const cleanEmail = unverifiedEmail.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      message.error('Vui lòng nhập địa chỉ Email hợp lệ trước khi gửi lại mã OTP');
+      return;
+    }
     try {
-      await authApi.resendOtp(unverifiedEmail);
+      await authApi.resendOtp(cleanEmail);
       message.success('Đã gửi lại mã OTP mới qua email!');
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Không thể gửi lại OTP');
@@ -318,8 +334,27 @@ export const LoginPage: React.FC = () => {
       >
         <div className="py-2 space-y-4">
           <p className="text-gray-600 text-sm">
-            Tài khoản <b className="text-gray-900">{unverifiedEmail}</b> chưa được kích hoạt. Vui lòng nhập mã OTP 6 chữ số đã được gửi tới hòm thư của bạn:
+            {!otpEmailEditable && unverifiedEmail.includes('@') ? (
+              <>
+                Tài khoản <b className="text-gray-900">{unverifiedEmail}</b> chưa được kích hoạt. Vui lòng nhập mã OTP 6 chữ số đã được gửi tới hòm thư của bạn:
+              </>
+            ) : (
+              <>
+                Tài khoản chưa được kích hoạt qua Email OTP. Vui lòng nhập địa chỉ Email đã đăng ký và mã OTP 6 chữ số:
+              </>
+            )}
           </p>
+
+          {otpEmailEditable && (
+            <Input
+              size="large"
+              prefix={<Mail size={16} className="text-gray-400 mr-1" />}
+              value={unverifiedEmail}
+              onChange={(e) => setUnverifiedEmail(e.target.value)}
+              placeholder="Nhập email đã đăng ký (VD: shop@example.com)"
+              type="email"
+            />
+          )}
 
           <Input
             size="large"

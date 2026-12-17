@@ -102,6 +102,7 @@ export const DashboardPage: React.FC = () => {
       'ROLE_INVENTORY_MANAGER',
       'ROLE_DISPATCHER',
       'ROLE_SECURITY_GUARD',
+      'ROLE_SECURITY',
     ].includes(r)
   );
   const canCreateOrder = userRoles.includes('ROLE_MERCHANT') && !isStaffOrAdmin;

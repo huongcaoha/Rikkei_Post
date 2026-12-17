@@ -25,6 +25,7 @@ interface AuthContextValue {
   expoPushToken: string | null;
   loginWithCredentials: (identifier: string, password: string) => Promise<AuthResponse>;
   completeSessionFromAuth: (auth: AuthResponse) => Promise<void>;
+  updateUser: (updated: UserInfo) => Promise<void>;
   unlockWithBiometric: () => Promise<boolean>;
   toggleBiometric: (enabled: boolean) => Promise<boolean>;
   logout: () => Promise<void>;
@@ -103,6 +104,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (pushToken) setExpoPushToken(pushToken);
   };
 
+  const updateUser = async (updated: UserInfo) => {
+    await saveUserInfo(updated);
+    setUser(updated);
+  };
+
   const loginWithCredentials = async (identifier: string, password: string) => {
     const auth = await authApi.login({ identifier, password });
     await completeSessionFromAuth(auth);
@@ -174,6 +180,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       expoPushToken,
       loginWithCredentials,
       completeSessionFromAuth,
+      updateUser,
       unlockWithBiometric,
       toggleBiometric,
       logout,

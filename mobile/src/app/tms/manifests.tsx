@@ -12,22 +12,27 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CheckCircle2, MapPin, PackagePlus, PlusCircle, Trash2, Truck } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, MapPin, PackagePlus, PlusCircle, Trash2, Truck } from 'lucide-react-native';
 import { locationApi, tmsApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { ShipmentManifest, Warehouse } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { normalizeTrackingCode } from '../../services/cashCalculator';
+import { canInboundOrder } from '../../utils/roles';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function ShipmentManifestsScreen() {
+  const { user } = useAuth();
+  const canManageManifests = canInboundOrder(user);
   const insets = useSafeAreaInsets();
   const [manifests, setManifests] = useState<ShipmentManifest[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [selected, setSelected] = useState<ShipmentManifest | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [bagInput, setBagInput] = useState('');
 
   // Create modal
@@ -40,22 +45,27 @@ export default function ShipmentManifestsScreen() {
   const [destHubId, setDestHubId] = useState<number | null>(null);
 
   const loadData = useCallback(async () => {
+    setLoadError(null);
     try {
       const [list, whs] = await Promise.all([
         tmsApi.getAllManifests(),
-        locationApi.getAllWarehouses().catch(() => locationApi.getWarehouses()),
+        canManageManifests
+          ? locationApi.getAllWarehouses().catch(() => locationApi.getWarehouses())
+          : Promise.resolve([] as Warehouse[]),
       ]);
       setManifests(list || []);
       setWarehouses(whs || []);
       if (!originHubId && whs?.[0]) setOriginHubId(whs[0].id);
       if (!destHubId && whs?.[1]) setDestHubId(whs[1].id);
-    } catch {
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Không thể tải danh sách chuyến xe Manifest.';
       setManifests([]);
+      setLoadError(msg);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [originHubId, destHubId]);
+  }, [originHubId, destHubId, canManageManifests]);
 
   useEffect(() => {
     loadData();
@@ -147,12 +157,24 @@ export default function ShipmentManifestsScreen() {
         title="Chuyến Xe Trung Chuyển (TMS)"
         subtitle="Bảng kê Manifest & kẹp chì xe tải tuyến"
         rightSlot={
-          <TouchableOpacity style={styles.addBtn} onPress={() => setCreateOpen(true)}>
-            <PlusCircle size={15} color="#FFFFFF" />
-            <Text style={styles.addBtnText}>Tạo chuyến</Text>
-          </TouchableOpacity>
+          canManageManifests ? (
+            <TouchableOpacity style={styles.addBtn} onPress={() => setCreateOpen(true)}>
+              <PlusCircle size={15} color="#FFFFFF" />
+              <Text style={styles.addBtnText}>Tạo chuyến</Text>
+            </TouchableOpacity>
+          ) : undefined
         }
       />
+
+      {loadError && (
+        <View style={styles.errorBanner}>
+          <AlertTriangle size={16} color={COLORS.danger} />
+          <Text style={styles.errorText}>{loadError}</Text>
+          <TouchableOpacity onPress={loadData}>
+            <Text style={styles.retryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {selected && (
         <View style={styles.detailCard}>
@@ -170,7 +192,7 @@ export default function ShipmentManifestsScreen() {
             {selected.totalBags} bao tải • {selected.totalPackages} kiện • Seal: {selected.truckSealNumber}
           </Text>
 
-          {(selected.status === 'SCHEDULED' || selected.status === 'LOADING') && (
+          {canManageManifests && (selected.status === 'SCHEDULED' || selected.status === 'LOADING') && (
             <View style={styles.inlineRow}>
               <TextInput
                 style={styles.input}
@@ -192,7 +214,7 @@ export default function ShipmentManifestsScreen() {
                   <Text style={styles.bagCode}>
                     {b.bagCode} ({b.totalItems} kiện)
                   </Text>
-                  {(selected.status === 'SCHEDULED' || selected.status === 'LOADING') && (
+                  {canManageManifests && (selected.status === 'SCHEDULED' || selected.status === 'LOADING') && (
                     <TouchableOpacity onPress={() => handleRemoveBag(b.bagCode)}>
                       <Trash2 size={15} color={COLORS.danger} />
                     </TouchableOpacity>
@@ -202,26 +224,28 @@ export default function ShipmentManifestsScreen() {
             </View>
           )}
 
-          <View style={styles.inlineRow}>
-            {(selected.status === 'SCHEDULED' || selected.status === 'LOADING') && (
-              <TouchableOpacity style={[styles.wideBtn, { backgroundColor: COLORS.purple }]} onPress={() => runTransition('DISPATCH')}>
-                <Truck size={15} color="#FFFFFF" />
-                <Text style={styles.wideBtnText}>Xuất bến</Text>
-              </TouchableOpacity>
-            )}
-            {selected.status === 'DISPATCHED' && (
-              <TouchableOpacity style={[styles.wideBtn, { backgroundColor: COLORS.secondary }]} onPress={() => runTransition('ARRIVE')}>
-                <MapPin size={15} color="#FFFFFF" />
-                <Text style={styles.wideBtnText}>Cập bến Hub</Text>
-              </TouchableOpacity>
-            )}
-            {selected.status === 'ARRIVED' && (
-              <TouchableOpacity style={[styles.wideBtn, { backgroundColor: COLORS.emerald }]} onPress={() => runTransition('COMPLETE')}>
-                <CheckCircle2 size={15} color="#FFFFFF" />
-                <Text style={styles.wideBtnText}>Hoàn tất chuyến</Text>
-              </TouchableOpacity>
-            )}
-          </View>
+          {canManageManifests && (
+            <View style={styles.inlineRow}>
+              {(selected.status === 'SCHEDULED' || selected.status === 'LOADING') && (
+                <TouchableOpacity style={[styles.wideBtn, { backgroundColor: COLORS.purple }]} onPress={() => runTransition('DISPATCH')}>
+                  <Truck size={15} color="#FFFFFF" />
+                  <Text style={styles.wideBtnText}>Xuất bến</Text>
+                </TouchableOpacity>
+              )}
+              {selected.status === 'DISPATCHED' && (
+                <TouchableOpacity style={[styles.wideBtn, { backgroundColor: COLORS.secondary }]} onPress={() => runTransition('ARRIVE')}>
+                  <MapPin size={15} color="#FFFFFF" />
+                  <Text style={styles.wideBtnText}>Cập bến Hub</Text>
+                </TouchableOpacity>
+              )}
+              {selected.status === 'ARRIVED' && (
+                <TouchableOpacity style={[styles.wideBtn, { backgroundColor: COLORS.emerald }]} onPress={() => runTransition('COMPLETE')}>
+                  <CheckCircle2 size={15} color="#FFFFFF" />
+                  <Text style={styles.wideBtnText}>Hoàn tất chuyến</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
         </View>
       )}
 
@@ -331,4 +355,16 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: COLORS.primary },
   chipText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
   chipTextActive: { color: '#FFFFFF' },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: '#FECDD3',
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  errorText: { flex: 1, fontSize: 12, fontWeight: '700', color: '#9F1239' },
+  retryText: { fontSize: 12, fontWeight: '900', color: COLORS.primary },
 });

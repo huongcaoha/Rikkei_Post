@@ -4,12 +4,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LayoutDashboard, Navigation, Package, Search, Truck, User, Wallet } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../theme/tokens';
+import { isPureBackofficeOrderHidden } from '../../utils/roles';
 import { getTabBarMetrics } from '../../utils/safeArea';
 
 export default function TabsLayout() {
   const { user, isShipper, isDriver, isManagerOrWarehouse, isMerchantOrCustomer } = useAuth();
   const insets = useSafeAreaInsets();
   const tabMetrics = getTabBarMetrics(insets.bottom);
+  const showOrdersTab = Boolean(user && !isPureBackofficeOrderHidden(user));
   const showShipperTab = Boolean(user && (isShipper || isManagerOrWarehouse));
   const showDriverTab = Boolean(user && isDriver);
   const showWalletTab = Boolean(user && isMerchantOrCustomer);
@@ -42,7 +44,7 @@ export default function TabsLayout() {
         name="orders"
         options={{
           title: 'Đơn hàng',
-          href: user ? '/(tabs)/orders' : null,
+          href: showOrdersTab ? '/(tabs)/orders' : null,
           tabBarIcon: ({ color, size }) => <Package size={size} color={color} />,
         }}
       />

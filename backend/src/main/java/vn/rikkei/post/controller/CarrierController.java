@@ -29,7 +29,7 @@ public class CarrierController {
     }
 
     @PostMapping("/partners")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<CarrierPartnerResponse>> createPartner(
             @RequestBody @Valid CarrierPartnerRequest request
     ) {
@@ -61,7 +61,7 @@ public class CarrierController {
     }
 
     @PostMapping("/trips")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<CarrierTripResponse>> createTrip(
             @RequestBody @Valid CarrierTripRequest request
     ) {
@@ -70,7 +70,7 @@ public class CarrierController {
     }
 
     @PutMapping("/trips/{id}/status")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<CarrierTripResponse>> updateTripStatus(
             @PathVariable Long id,
             @RequestBody @Valid UpdateTripStatusRequest request

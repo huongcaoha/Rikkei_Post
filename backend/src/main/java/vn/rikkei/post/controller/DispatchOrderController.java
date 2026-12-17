@@ -23,7 +23,7 @@ import java.util.List;
 @RequestMapping("/api/v1/dispatch-orders")
 @RequiredArgsConstructor
 @Slf4j
-@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'TRUCK_DRIVER')")
+@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'TRUCK_DRIVER')")
 public class DispatchOrderController {
 
     private final DispatchService dispatchService;
@@ -77,7 +77,7 @@ public class DispatchOrderController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<DispatchOrderResponse>> createDispatchOrder(
             @Valid @RequestBody CreateDispatchOrderRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails
@@ -91,7 +91,7 @@ public class DispatchOrderController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<DispatchOrderResponse>> updateDispatchOrder(
             @PathVariable Long id,
             @RequestBody UpdateDispatchOrderRequest request,
@@ -132,6 +132,7 @@ public class DispatchOrderController {
     }
 
     @PostMapping("/{id}/scan-bag")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<DispatchOrderResponse>> scanBagInbound(
             @PathVariable Long id,
             @Valid @RequestBody DispatchScanInboundRequest request,

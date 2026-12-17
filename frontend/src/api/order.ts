@@ -22,11 +22,19 @@ export const orderApi = {
     return res.data.data;
   },
 
-  getMyOrders: async (page = 0, size = 10, status?: string): Promise<{ content: Order[]; totalElements: number; totalPages: number }> => {
+  getMyOrders: async (
+    page = 0,
+    size = 10,
+    status?: string,
+    startDate?: string,
+    endDate?: string
+  ): Promise<{ content: Order[]; totalElements: number; totalPages: number }> => {
     const params: any = { page, size };
     if (status && status !== 'ALL') {
       params.status = status;
     }
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
     const res = await apiClient.get('/orders/merchant/my-orders', { params });
     return res.data.data;
   },

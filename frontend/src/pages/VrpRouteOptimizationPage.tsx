@@ -31,12 +31,31 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { aiApi } from '../api/ai';
 import { staffApi } from '../api/staff';
-import { StaffUser, VrpOptimizeResult, VrpStop } from '../types';
+import { shipperApi } from '../api/shipper';
+import { useAuth } from '../context/AuthContext';
+import { VrpOptimizeResult, VrpStop } from '../types';
 
 const { Title, Text } = Typography;
 
+type ShipperOption = {
+  id: number;
+  fullName: string;
+  phoneNumber?: string;
+  username: string;
+};
+
 export const VrpRouteOptimizationPage: React.FC = () => {
-  const [shippers, setShippers] = useState<StaffUser[]>([]);
+  const { user } = useAuth();
+  const userRoles = user?.roles || [];
+  const canManageStaff = userRoles.some((r) =>
+    ['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER'].includes(r)
+  );
+  const isShipperOnly =
+    userRoles.includes('ROLE_SHIPPER') &&
+    !canManageStaff &&
+    !userRoles.includes('ROLE_DISPATCHER');
+
+  const [shippers, setShippers] = useState<ShipperOption[]>([]);
   const [selectedShipperId, setSelectedShipperId] = useState<number | undefined>(undefined);
   const [loadingShippers, setLoadingShippers] = useState(false);
 
@@ -55,9 +74,22 @@ export const VrpRouteOptimizationPage: React.FC = () => {
     const loadShippers = async () => {
       try {
         setLoadingShippers(true);
-        const data = await staffApi.getStaffList('ROLE_SHIPPER');
-        setShippers(data);
-        if (data.length > 0) {
+        if (isShipperOnly && user?.id) {
+          const selfOption: ShipperOption = {
+            id: user.id,
+            fullName: user.fullName || user.username,
+            phoneNumber: user.phoneNumber,
+            username: user.username,
+          };
+          setShippers([selfOption]);
+          setSelectedShipperId(selfOption.id);
+          return;
+        }
+        const data: ShipperOption[] = canManageStaff
+          ? await staffApi.getStaffList('ROLE_SHIPPER').catch(() => shipperApi.getPostOfficeShippers())
+          : await shipperApi.getPostOfficeShippers();
+        setShippers(data || []);
+        if (data && data.length > 0) {
           setSelectedShipperId(data[0].id);
         }
       } catch (err: any) {
@@ -67,7 +99,7 @@ export const VrpRouteOptimizationPage: React.FC = () => {
       }
     };
     loadShippers();
-  }, []);
+  }, [canManageStaff, isShipperOnly, user?.id]);
 
   // Initialize Map
   useEffect(() => {

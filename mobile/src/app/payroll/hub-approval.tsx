@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CheckCircle2, RefreshCw } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react-native';
 import { payrollApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { PayrollRecord } from '../../types';
@@ -12,7 +12,7 @@ import { formatVnd } from '../../services/cashCalculator';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function HubPayrollApprovalScreen() {
-  const { isAccountant, isAdmin } = useAuth();
+  const { isAccountant } = useAuth();
   const insets = useSafeAreaInsets();
   const now = new Date();
   const month = now.getMonth() + 1;
@@ -21,13 +21,18 @@ export default function HubPayrollApprovalScreen() {
   const [records, setRecords] = useState<PayrollRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    setLoadError(null);
     try {
       const list = await payrollApi.getHubPayrolls(month, year);
       setRecords(list || []);
-    } catch {
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Không thể tải danh sách bảng lương bưu cục.';
       setRecords([]);
+      setLoadError(msg);
+      Alert.alert('Lỗi tải bảng lương', msg);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -82,12 +87,24 @@ export default function HubPayrollApprovalScreen() {
         title={`Duyệt Lương Bưu Cục (${month}/${year})`}
         subtitle={`${records.length} nhân sự trong kỳ`}
         rightSlot={
-          <TouchableOpacity style={styles.genBtn} onPress={handleGenerate}>
-            <RefreshCw size={14} color="#FFFFFF" />
-            <Text style={styles.genText}>Tính lương</Text>
-          </TouchableOpacity>
+          isAccountant ? (
+            <TouchableOpacity style={styles.genBtn} onPress={handleGenerate}>
+              <RefreshCw size={14} color="#FFFFFF" />
+              <Text style={styles.genText}>Tính lương</Text>
+            </TouchableOpacity>
+          ) : undefined
         }
       />
+
+      {loadError && (
+        <View style={styles.errorBanner}>
+          <AlertTriangle size={16} color={COLORS.danger} />
+          <Text style={styles.errorText}>{loadError}</Text>
+          <TouchableOpacity onPress={loadData}>
+            <Text style={styles.retryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {loading ? (
         <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 24 }} />
@@ -110,7 +127,7 @@ export default function HubPayrollApprovalScreen() {
                   <Text style={styles.btnText}>QL Duyệt</Text>
                 </TouchableOpacity>
               )}
-              {(isAccountant || isAdmin) && r.status === 'PENDING_ACCOUNTANT_APPROVAL' && (
+              {isAccountant && r.status === 'PENDING_ACCOUNTANT_APPROVAL' && (
                 <TouchableOpacity style={[styles.btn, { backgroundColor: COLORS.emerald }]} onPress={() => handleAccountantDisburse(r.id)}>
                   <CheckCircle2 size={14} color="#FFFFFF" />
                   <Text style={styles.btnText}>Kế toán Chi trả</Text>
@@ -137,4 +154,16 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 8, marginTop: 4 },
   btn: { flex: 1, flexDirection: 'row', gap: 5, paddingVertical: 9, borderRadius: RADIUS.sm, justifyContent: 'center', alignItems: 'center' },
   btnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: '#FECDD3',
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  errorText: { flex: 1, fontSize: 12, fontWeight: '700', color: '#9F1239' },
+  retryText: { fontSize: 12, fontWeight: '900', color: COLORS.primary },
 });

@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
-import { ArrowLeft, Share2 } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Share2 } from 'lucide-react-native';
 import { orderApi } from '../../../api/endpoints';
 import { Order } from '../../../types';
 import { COLORS, RADIUS, SPACING } from '../../../theme/tokens';
@@ -15,14 +15,33 @@ export default function OrderLabelScreen() {
   const insets = useSafeAreaInsets();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!code) return;
+  const loadOrder = useCallback(() => {
+    if (!code) {
+      setLoading(false);
+      setError('Không tìm thấy mã vận đơn.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
     orderApi
       .getByTrackingCode(code)
-      .then(setOrder)
+      .then((res) => {
+        setOrder(res);
+      })
+      .catch((err: any) => {
+        const msg = err?.response?.data?.message || err?.message || `Không thể tải thông tin vận đơn [${code}].`;
+        setOrder(null);
+        setError(msg);
+        Alert.alert('Lỗi tải tem vận đơn', msg);
+      })
       .finally(() => setLoading(false));
   }, [code]);
+
+  useEffect(() => {
+    loadOrder();
+  }, [loadOrder]);
 
   const handleShare = async () => {
     if (!order) return;
@@ -57,6 +76,16 @@ export default function OrderLabelScreen() {
           <Share2 size={20} color={COLORS.primary} />
         </TouchableOpacity>
       </View>
+
+      {error && (
+        <View style={styles.errorBox}>
+          <AlertTriangle size={24} color={COLORS.danger} />
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity style={styles.retryBtn} onPress={loadOrder}>
+            <Text style={styles.retryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {order && (
         <View style={styles.labelCard}>
@@ -126,4 +155,21 @@ const styles = StyleSheet.create({
   codLabel: { fontSize: 10, fontWeight: '800', color: COLORS.textMuted },
   codVal: { fontSize: 20, fontWeight: '900', color: COLORS.primary },
   feeVal: { fontSize: 16, fontWeight: '800', color: COLORS.text },
+  errorBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    borderWidth: 1,
+    borderColor: '#FECDD3',
+    alignItems: 'center',
+    gap: 10,
+  },
+  errorText: { fontSize: 13, fontWeight: '700', color: '#9F1239', textAlign: 'center' },
+  retryBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+  },
+  retryText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
 });

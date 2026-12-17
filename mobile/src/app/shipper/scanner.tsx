@@ -15,6 +15,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, AlertTriangle, CheckCircle2 } from 'lucide-react-native';
 import { orderApi, shipperApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { Order } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import {
@@ -22,14 +23,27 @@ import {
   normalizeTrackingCode,
   requiresShopPickupFeeConfirmation,
 } from '../../services/cashCalculator';
+import { canInboundOrder } from '../../utils/roles';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 type ScanMode = 'PICKUP' | 'INBOUND' | 'DELIVERY' | 'OUTBOUND_RETURN';
 
 export default function ScannerScreen() {
+  const { user } = useAuth();
+  const allowInbound = canInboundOrder(user);
   const { mode: initialMode, prefill } = useLocalSearchParams<{ mode?: string; prefill?: string }>();
   const insets = useSafeAreaInsets();
-  const [scanMode, setScanMode] = useState<ScanMode>((initialMode as ScanMode) || 'PICKUP');
+  const resolvedInitialMode: ScanMode =
+    initialMode === 'INBOUND' && !allowInbound
+      ? 'PICKUP'
+      : ((initialMode as ScanMode) || 'PICKUP');
+  const [scanMode, setScanMode] = useState<ScanMode>(resolvedInitialMode);
+
+  useEffect(() => {
+    if (!allowInbound && scanMode === 'INBOUND') {
+      setScanMode('PICKUP');
+    }
+  }, [allowInbound, scanMode]);
   const [manualCode, setManualCode] = useState(prefill || '');
   const [permission, requestPermission] = useCameraPermissions();
   const [processing, setProcessing] = useState(false);
@@ -127,7 +141,7 @@ export default function ScannerScreen() {
         {(
           [
             { key: 'PICKUP', label: 'Lấy Shop' },
-            { key: 'INBOUND', label: 'Nhập kho' },
+            ...(allowInbound ? [{ key: 'INBOUND', label: 'Nhập kho' } as const] : []),
             { key: 'DELIVERY', label: 'Đi giao' },
             { key: 'OUTBOUND_RETURN', label: 'Trả Shop' },
           ] as const
@@ -194,7 +208,10 @@ export default function ScannerScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.overlayBtn, { backgroundColor: '#475569' }]}
-                onPress={() => setPendingShopFeeOrder(null)}
+                onPress={() => {
+                  setPendingShopFeeOrder(null);
+                  lastScannedRef.current = { code: '', time: 0 };
+                }}
               >
                 <Text style={styles.overlayBtnText}>Hủy / Chưa thu</Text>
               </TouchableOpacity>

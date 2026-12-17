@@ -165,14 +165,14 @@ export const TruckDriverPortalPage: React.FC = () => {
               : { facingMode: 'user' },
             config,
             (decodedText) => handleCameraDecoded(decodedText),
-            () => {}
+            () => { }
           );
         } else {
           await qrCode.start(
             { facingMode: mode },
             config,
             (decodedText) => handleCameraDecoded(decodedText),
-            () => {}
+            () => { }
           );
         }
         setCameraActive(true);
@@ -181,7 +181,7 @@ export const TruckDriverPortalPage: React.FC = () => {
           { facingMode: mode },
           config,
           (decodedText) => handleCameraDecoded(decodedText),
-          () => {}
+          () => { }
         );
         setCameraActive(true);
       }
@@ -213,7 +213,9 @@ export const TruckDriverPortalPage: React.FC = () => {
   };
 
   const handleCameraDecoded = async (rawCode: string) => {
-    const code = rawCode.trim().toUpperCase();
+    const trimmed = (rawCode || '').trim();
+    const matched = /\b((?:RKP|BAG|DSP|MNF)[A-Z0-9_-]{3,})\b/i.exec(trimmed);
+    const code = matched ? matched[1].toUpperCase() : trimmed.toUpperCase();
     if (!code) return;
 
     // Chặn quét lặp cùng 1 mã trong vòng 2.5 giây

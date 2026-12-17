@@ -66,17 +66,32 @@ export const AppLayout: React.FC = () => {
   const isBranchManager = userRoles.includes('ROLE_BRANCH_MANAGER');
   const isPostOfficeManager = userRoles.includes('ROLE_POST_OFFICE_MANAGER');
   const isWarehouseStaff = userRoles.includes('ROLE_WAREHOUSE_STAFF');
+  const isDispatcher = userRoles.includes('ROLE_DISPATCHER');
+  const isSecurityGuard = userRoles.includes('ROLE_SECURITY_GUARD') || userRoles.includes('ROLE_SECURITY');
   const isShipper = userRoles.includes('ROLE_SHIPPER');
   const isTruckDriver = userRoles.includes('ROLE_TRUCK_DRIVER');
   const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
   const isInventoryManager = userRoles.includes('ROLE_INVENTORY_MANAGER');
   const isStaffOrAdmin = userRoles.some((r) =>
-    ['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_SHIPPER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_TRUCK_DRIVER', 'ROLE_ACCOUNTANT', 'ROLE_INVENTORY_MANAGER'].includes(r)
+    [
+      'ROLE_ADMIN',
+      'ROLE_BRANCH_MANAGER',
+      'ROLE_POST_OFFICE_MANAGER',
+      'ROLE_SHIPPER',
+      'ROLE_WAREHOUSE_STAFF',
+      'ROLE_DISPATCHER',
+      'ROLE_TRUCK_DRIVER',
+      'ROLE_ACCOUNTANT',
+      'ROLE_INVENTORY_MANAGER',
+      'ROLE_SECURITY_GUARD',
+      'ROLE_SECURITY',
+    ].includes(r)
   );
   const canCreateOrder = !isStaffOrAdmin && (userRoles.includes('ROLE_MERCHANT') || userRoles.includes('ROLE_CUSTOMER') || userRoles.length === 0);
 
   const canInbound = isAdmin || isBranchManager || isPostOfficeManager || isWarehouseStaff;
-  const canManageBags = isAdmin || isPostOfficeManager || isWarehouseStaff;
+  const canWmsOperations = canInbound || isDispatcher;
+  const canManageBags = isAdmin || isBranchManager || isPostOfficeManager || isWarehouseStaff || isDispatcher;
   const canPickup = isShipper || isAdmin;
   const showQuickScan = canInbound || canPickup;
 
@@ -123,9 +138,13 @@ export const AppLayout: React.FC = () => {
               ? 'Tổng quan Bưu cục'
               : isShipper
                 ? 'Tổng quan Bưu tá'
-                : isTruckDriver
-                  ? 'Tổng quan Tài xế'
-                  : 'Tổng quan (Dashboard)',
+                  : isTruckDriver
+                    ? 'Tổng quan Tài xế'
+                    : isDispatcher
+                      ? 'Tổng quan Điều vận'
+                      : isSecurityGuard
+                        ? 'Tổng quan Bảo vệ / An ninh'
+                        : 'Tổng quan (Dashboard)',
       });
     }
   }
@@ -191,7 +210,7 @@ export const AppLayout: React.FC = () => {
         : 'Nhiệm vụ Bưu tá & Quét mã',
     });
   }
-  if (canInbound) {
+  if (canWmsOperations) {
     wmsChildren.push({
       key: '/wms/sorting-scanner',
       icon: <Scan size={16} />,
@@ -279,7 +298,7 @@ export const AppLayout: React.FC = () => {
 
   // 4. Nhóm Vận Tải & Đội Xe (TMS / Fleet)
   const tmsChildren: any[] = [];
-  if (isAdmin || isBranchManager || isPostOfficeManager) {
+  if (isAdmin || isBranchManager || isPostOfficeManager || isDispatcher) {
     tmsChildren.push({
       key: '/wms/trucks',
       icon: <Truck size={16} />,
@@ -293,21 +312,21 @@ export const AppLayout: React.FC = () => {
       label: 'Cổng tác nghiệp Tài xế xe tải',
     });
   }
-  if (canInbound) {
+  if (canWmsOperations) {
     tmsChildren.push({
       key: '/tms/manifests',
       icon: <ScrollText size={16} />,
       label: 'Bảng kê xuất xe tải (TMS)',
     });
   }
-  if (canInbound || isAdmin || isBranchManager) {
+  if (canWmsOperations) {
     tmsChildren.push({
       key: '/tms/carriers',
       icon: <Building2 size={16} />,
       label: 'Đối tác Vận tải 3PL & SLA',
     });
   }
-  if (isAdmin || isBranchManager || isPostOfficeManager || isShipper) {
+  if (isAdmin || isBranchManager || isPostOfficeManager || isShipper || isDispatcher) {
     tmsChildren.push({
       key: '/tms/route-optimizer',
       icon: <Navigation size={16} />,
@@ -332,7 +351,7 @@ export const AppLayout: React.FC = () => {
       label: 'Bảng Điều Khiển Kế Toán',
     });
   }
-  if (isAdmin || isBranchManager || isPostOfficeManager || isInventoryManager || isAccountant) {
+  if (isAdmin || isBranchManager || isPostOfficeManager || isInventoryManager || isWarehouseStaff || isAccountant) {
     financeChildren.push({
       key: '/vouchers/management',
       icon: <Receipt size={16} />,
@@ -346,11 +365,11 @@ export const AppLayout: React.FC = () => {
       label: 'Duyệt bán & Thu tiền phế liệu',
     });
   }
-  if (isAccountant) {
+  if (isAccountant || isAdmin || isBranchManager || isPostOfficeManager) {
     financeChildren.push({
       key: '/payroll/hub-approval',
       icon: <Coins size={16} />,
-      label: 'Bảng kê Lương 3P (Kế toán)',
+      label: isAccountant ? 'Bảng kê Lương 3P (Kế toán)' : 'Duyệt Bảng Lương 3P (Hub/CN)',
     });
   }
   if (user && isStaffOrAdmin) {
@@ -388,6 +407,8 @@ export const AppLayout: React.FC = () => {
           ? 'Quản lý nhân sự Chi nhánh'
           : 'Quản lý nhân sự Bưu cục',
     });
+  }
+  if (isAdmin || isBranchManager || isPostOfficeManager || isDispatcher) {
     adminChildren.push({
       key: '/admin/routes',
       icon: <RouteIcon size={16} />,
@@ -891,14 +912,16 @@ export const AppLayout: React.FC = () => {
           <span className="text-[10px] mt-0.5">Tổng quan</span>
         </button>
 
-        <button
-          onClick={() => navigate('/orders')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 ${location.pathname.startsWith('/orders') ? 'text-red-600 font-bold' : 'text-gray-500'
-            }`}
-        >
-          <Package size={19} />
-          <span className="text-[10px] mt-0.5">Đơn hàng</span>
-        </button>
+        {!(isInventoryManager && !isAdmin) && !(isAccountant && !isAdmin) && (
+          <button
+            onClick={() => navigate('/orders')}
+            className={`flex flex-col items-center justify-center flex-1 py-1 ${location.pathname.startsWith('/orders') ? 'text-red-600 font-bold' : 'text-gray-500'
+              }`}
+          >
+            <Package size={19} />
+            <span className="text-[10px] mt-0.5">Đơn hàng</span>
+          </button>
+        )}
 
         {/* Nút hành động trung tâm Quét mã tự động nổi bật */}
         {showQuickScan ? (

@@ -594,15 +594,15 @@ public class RoleOverviewServiceImpl implements RoleOverviewService {
         cards.add(card("sec_att", "Chấm công tại Bưu cục hôm nay", String.valueOf(todayAttendance), BigDecimal.valueOf(todayAttendance),
                 "lượt", "Trên tổng số " + poStaffCount + " nhân sự thuộc bưu cục", ICON_USERS, TONE_BLUE, "/profile"));
         cards.add(card("sec_trucks", "Xe tải tại Cổng / Bãi kho", String.valueOf(poTrucks.size()), BigDecimal.valueOf(poTrucks.size()),
-                "xe", "Kiểm soát ra vào phương tiện trung chuyển", ICON_TRUCK, TONE_PURPLE, ROUTE_DISPATCH));
+                "xe", "Kiểm soát ra vào phương tiện trung chuyển", ICON_TRUCK, TONE_PURPLE, "/dashboard"));
         cards.add(card("sec_bags", "Bao tải niêm phong xuất kho", String.valueOf(bagCount), BigDecimal.valueOf(bagCount),
-                "bao", "Đơn hàng phạm vi bưu cục: " + orders.getTotalOrders(), "shield", TONE_EMERALD, ROUTE_BAGS));
+                "bao", "Đơn hàng phạm vi bưu cục: " + orders.getTotalOrders(), "shield", TONE_EMERALD, "/dashboard"));
 
         sections.add(OverviewSection.builder()
                 .key("sec_log").title("Nhật ký An ninh Bưu cục hôm nay")
                 .description("Theo dõi nhân sự ra vào ca trực và niêm phong vận chuyển").items(List.of(
                         item("Quân số đã điểm danh FaceID/GPS hôm nay", todayAttendance + " / " + poStaffCount + " nhân sự", "Dữ liệu chấm công thời gian thực tại kho", "AN NINH", TONE_EMERALD, "/profile"),
-                        item("Kiểm soát phương tiện & bao kẹp chì", poTrucks.size() + " xe · " + bagCount + " bao tải", "Đối chiếu seal niêm phong khi xe xuất bến", "NIÊM PHONG", TONE_BLUE, ROUTE_DISPATCH)
+                        item("Kiểm soát phương tiện & bao kẹp chì", poTrucks.size() + " xe · " + bagCount + " bao tải", "Đối chiếu seal niêm phong khi xe xuất bến", "NIÊM PHONG", TONE_BLUE, "/dashboard")
                 )).build());
     }
 

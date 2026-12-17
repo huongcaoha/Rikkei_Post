@@ -19,7 +19,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/wms/bags")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'TRUCK_DRIVER')")
+@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'TRUCK_DRIVER')")
 public class MasterBagController {
 
     private final MasterBagService masterBagService;
@@ -49,6 +49,7 @@ public class MasterBagController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> createBag(
             @Valid @RequestBody CreateMasterBagRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails
@@ -59,15 +60,19 @@ public class MasterBagController {
     }
 
     @PostMapping("/{id}/items")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> addItem(
             @PathVariable Long id,
-            @Valid @RequestBody AddBagItemRequest request
+            @Valid @RequestBody AddBagItemRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        MasterBagResponse res = masterBagService.addItemToBag(id, request);
+        Long userId = userDetails != null ? userDetails.getId() : null;
+        MasterBagResponse res = masterBagService.addItemToBag(id, request, userId);
         return ResponseEntity.ok(ApiResponse.success(res, "Đã nạp kiện hàng vào bao"));
     }
 
     @DeleteMapping("/{id}/items/{trackingCode}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> removeItem(
             @PathVariable Long id,
             @PathVariable String trackingCode
@@ -77,6 +82,7 @@ public class MasterBagController {
     }
 
     @PostMapping("/{id}/seal")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> sealBag(
             @PathVariable Long id,
             @Valid @RequestBody SealMasterBagRequest request,
@@ -88,6 +94,7 @@ public class MasterBagController {
     }
 
     @PostMapping("/{id}/unseal")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> unsealBag(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails
@@ -98,7 +105,7 @@ public class MasterBagController {
     }
 
     @PostMapping("/{id}/assign-driver")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> assignDriver(
             @PathVariable Long id,
             @Valid @RequestBody vn.rikkei.post.dto.wms.AssignBagDriverRequest request,
@@ -121,20 +128,20 @@ public class MasterBagController {
     }
 
     @PostMapping("/hub-scan-inbound")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<MasterBagResponse>> hubScanInbound(
             @RequestBody java.util.Map<String, Object> payload,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         Long operatorId = userDetails != null ? userDetails.getId() : 1L;
-        String bagCode = (String) payload.get("bagCode");
+        String bagCode = payload.get("bagCode") != null ? payload.get("bagCode").toString() : "";
         Long hubWarehouseId;
-        if (payload.get("hubWarehouseId") != null) {
+        if (payload.get("hubWarehouseId") != null && !payload.get("hubWarehouseId").toString().isBlank()) {
             hubWarehouseId = Long.valueOf(payload.get("hubWarehouseId").toString());
         } else if (userDetails != null && userDetails.getAssignedPostOfficeId() != null) {
             hubWarehouseId = userDetails.getAssignedPostOfficeId();
         } else {
-            hubWarehouseId = 1L;
+            throw new IllegalArgumentException("Vui lòng chọn kho Hub nhập bao!");
         }
 
         MasterBagResponse res = masterBagService.hubScanInbound(bagCode, hubWarehouseId, operatorId);

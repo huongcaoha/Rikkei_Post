@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { pricingApi } from '../api/pricing';
 import { orderApi } from '../api/order';
 import { locationApi } from '../api/location';
+import { useAuth } from '../context/AuthContext';
 import { PriceEstimate, CreateOrderRequest, Ward } from '../types';
 import { LocationPickerModal, reverseGeocodeAddress } from '../components/LocationPickerModal';
 
@@ -21,6 +22,7 @@ const INITIAL_PROVINCES: { id: number; name: string }[] = [
 ];
 
 export const CreateOrderPage: React.FC = () => {
+  const { user } = useAuth();
   const [form] = Form.useForm();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -204,11 +206,11 @@ export const CreateOrderPage: React.FC = () => {
 
       // Khởi tạo giá trị form ban đầu
       const initialValues = {
-        senderName: savedSender?.senderName || 'Shop Thời Trang Trẻ',
-        senderPhone: savedSender?.senderPhone || '0912345678',
+        senderName: savedSender?.senderName || user?.fullName || '',
+        senderPhone: savedSender?.senderPhone || user?.phoneNumber || '',
         senderProvinceId: initialSenderProvinceId,
         senderWardName: savedSender?.senderWardName || 'Phường Cầu Giấy',
-        senderAddress: savedSender?.senderAddress || 'Số 10 Phố Chùa Bộc, Đống Đa',
+        senderAddress: savedSender?.senderAddress || '',
         saveAsDefaultSender: true,
 
         // Thông tin người nhận

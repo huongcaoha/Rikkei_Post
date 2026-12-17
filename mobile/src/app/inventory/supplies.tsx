@@ -26,17 +26,43 @@ export default function SuppliesInventoryScreen() {
   const [tickets, setTickets] = useState<SupplyTicket[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    setLoadError(null);
+    const errors: string[] = [];
     try {
-      const [st, inv, tks] = await Promise.all([
-        supplyApi.getDashboardStats().catch(() => null),
-        supplyApi.getInventories().catch(() => []),
-        supplyApi.getTickets().catch(() => []),
+      const [stRes, invRes, tksRes] = await Promise.allSettled([
+        supplyApi.getDashboardStats(),
+        supplyApi.getInventories(),
+        supplyApi.getTickets(),
       ]);
-      setStats(st);
-      setInventories(inv || []);
-      setTickets(tks || []);
+
+      if (stRes.status === 'fulfilled') {
+        setStats(stRes.value);
+      } else {
+        setStats(null);
+        errors.push(stRes.reason?.response?.data?.message || stRes.reason?.message || 'Không tải được thống kê kho vật tư');
+      }
+
+      if (invRes.status === 'fulfilled') {
+        setInventories(invRes.value || []);
+      } else {
+        setInventories([]);
+        errors.push(invRes.reason?.response?.data?.message || invRes.reason?.message || 'Không tải được danh sách tồn kho');
+      }
+
+      if (tksRes.status === 'fulfilled') {
+        setTickets(tksRes.value || []);
+      } else {
+        setTickets([]);
+        errors.push(tksRes.reason?.response?.data?.message || tksRes.reason?.message || 'Không tải được phiếu xuất nhập');
+      }
+
+      if (errors.length > 0) {
+        setLoadError(errors[0]);
+        Alert.alert('Lỗi tải dữ liệu vật tư', errors[0]);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -71,25 +97,54 @@ export default function SuppliesInventoryScreen() {
     >
       <ScreenHeader title="Kho Vật Tư & Thiết Bị" subtitle="Tồn kho vật tư, cảnh báo thiếu & phiếu xuất nhập" />
 
-      {stats && (
-        <View style={styles.grid}>
-          <View style={styles.kpi}>
-            <Text style={styles.kpiLabel}>Kho vật tư</Text>
-            <Text style={styles.kpiVal}>{stats.totalWarehouses}</Text>
-          </View>
-          <View style={styles.kpi}>
-            <Text style={styles.kpiLabel}>Tổng tồn kho</Text>
-            <Text style={[styles.kpiVal, { color: COLORS.secondary }]}>{stats.totalInStock}</Text>
-          </View>
-          <View style={styles.kpi}>
-            <Text style={styles.kpiLabel}>Cảnh báo tồn thấp</Text>
-            <Text style={[styles.kpiVal, { color: COLORS.danger }]}>{stats.lowStockAlerts?.length ?? 0}</Text>
-          </View>
-          <View style={styles.kpi}>
-            <Text style={styles.kpiLabel}>Hư hỏng / Thu hồi</Text>
-            <Text style={[styles.kpiVal, { color: COLORS.amber }]}>{stats.totalDamaged}</Text>
-          </View>
+      {loadError && (
+        <View style={styles.errorBanner}>
+          <AlertTriangle size={16} color={COLORS.danger} />
+          <Text style={styles.errorBannerText}>{loadError}</Text>
+          <TouchableOpacity onPress={loadData}>
+            <Text style={styles.retryText}>Thử lại</Text>
+          </TouchableOpacity>
         </View>
+      )}
+
+      {stats && (
+        <>
+          <View style={styles.grid}>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>Kho vật tư</Text>
+              <Text style={styles.kpiVal}>{stats.totalWarehouses}</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>Tổng tồn kho</Text>
+              <Text style={[styles.kpiVal, { color: COLORS.secondary }]}>{stats.totalInStock}</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>Cảnh báo tồn thấp</Text>
+              <Text style={[styles.kpiVal, { color: COLORS.danger }]}>{stats.lowStockAlerts?.length ?? 0}</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>Hư hỏng / Thu hồi</Text>
+              <Text style={[styles.kpiVal, { color: COLORS.amber }]}>{stats.totalDamaged}</Text>
+            </View>
+          </View>
+
+          {((stats.lowStockAlerts?.length ?? 0) > 0 || stats.totalDamaged > 0 || stats.pendingRecallTickets > 0) && (
+            <View style={styles.alertSummaryBox}>
+              <View style={styles.alertHeaderRow}>
+                <AlertTriangle size={16} color={COLORS.amber} />
+                <Text style={styles.alertHeaderTitle}>Cảnh báo Tồn thấp & Thiết bị hư hỏng</Text>
+              </View>
+              <Text style={styles.alertSummaryText}>
+                • Tồn thấp: {stats.lowStockAlerts?.length ?? 0} mặt hàng • Hư hỏng: {stats.totalDamaged} • Chờ thu hồi: {stats.pendingRecallTickets} phiếu
+              </Text>
+              {(stats.lowStockAlerts || []).slice(0, 3).map((al) => (
+                <Text key={al.id} style={styles.alertItemLine} numberOfLines={1}>
+                  - {al.itemName || al.itemCode} ({al.warehouseName || 'Kho'}): còn {al.quantity} / ngưỡng {al.minStockAlert}
+                </Text>
+              ))}
+            </View>
+          )}
+        </>
       )}
 
       <View style={styles.tabRow}>
@@ -174,4 +229,28 @@ const styles = StyleSheet.create({
   qty: { fontSize: 12, fontWeight: '700', color: COLORS.text },
   confirmBtn: { marginTop: 4, flexDirection: 'row', gap: 5, backgroundColor: COLORS.emerald, paddingVertical: 9, borderRadius: RADIUS.sm, justifyContent: 'center', alignItems: 'center' },
   confirmText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: '#FECDD3',
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  errorBannerText: { flex: 1, fontSize: 12, fontWeight: '700', color: '#9F1239' },
+  retryText: { fontSize: 12, fontWeight: '900', color: COLORS.primary },
+  alertSummaryBox: {
+    backgroundColor: COLORS.amberSoft,
+    borderColor: '#FDE68A',
+    borderWidth: 1,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    gap: 4,
+  },
+  alertHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  alertHeaderTitle: { fontSize: 13, fontWeight: '900', color: '#92400E' },
+  alertSummaryText: { fontSize: 12, fontWeight: '700', color: '#78350F' },
+  alertItemLine: { fontSize: 11, color: '#92400E' },
 });

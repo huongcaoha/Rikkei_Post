@@ -26,13 +26,12 @@ import {
   Wallet,
 } from 'lucide-react-native';
 import { userApi } from '../../api/endpoints';
-import { saveUserInfo } from '../../api/tokenStorage';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function ProfileScreen() {
-  const { user, biometricEnabled, toggleBiometric, expoPushToken, isInternalStaff, logout } = useAuth();
+  const { user, biometricEnabled, toggleBiometric, expoPushToken, isInternalStaff, logout, updateUser } = useAuth();
   const insets = useSafeAreaInsets();
 
   const [editOpen, setEditOpen] = useState(false);
@@ -56,7 +55,7 @@ export default function ProfileScreen() {
         phoneNumber: phoneNumber.trim(),
         email: email.trim(),
       });
-      await saveUserInfo(updated);
+      await updateUser(updated);
       setEditOpen(false);
       Alert.alert('Thành công', 'Đã cập nhật thông tin tài khoản.');
     } catch (err: any) {

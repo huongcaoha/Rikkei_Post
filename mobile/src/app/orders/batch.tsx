@@ -32,6 +32,7 @@ export default function BatchOrderScreen() {
   const [senderPhone, setSenderPhone] = useState(user?.phoneNumber || '');
   const [senderAddress, setSenderAddress] = useState('');
   const [senderProvinceId, setSenderProvinceId] = useState(1);
+  const [senderWardName, setSenderWardName] = useState<string | undefined>(undefined);
   const [paymentParty, setPaymentParty] = useState<'SENDER' | 'RECEIVER'>('RECEIVER');
   const [serviceType, setServiceType] = useState<'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT'>('STANDARD');
   const [csvText, setCsvText] = useState(SAMPLE_CSV);
@@ -43,10 +44,16 @@ export default function BatchOrderScreen() {
       .getDefaultSenderAddress()
       .then((addr) => {
         if (addr) {
-          if (addr.senderName) setSenderName(addr.senderName);
-          if (addr.senderPhone) setSenderPhone(addr.senderPhone);
-          if (addr.senderAddress) setSenderAddress(addr.senderAddress);
-          if (addr.senderProvinceId) setSenderProvinceId(addr.senderProvinceId);
+          const name = addr.contactName ?? addr.senderName;
+          const phone = addr.contactPhone ?? addr.senderPhone;
+          const street = addr.streetAddress ?? addr.senderAddress;
+          const provId = addr.provinceId ?? addr.senderProvinceId;
+          const ward = addr.wardName ?? addr.senderWardName;
+          if (name) setSenderName(name);
+          if (phone) setSenderPhone(phone);
+          if (street) setSenderAddress(street);
+          if (provId) setSenderProvinceId(provId);
+          if (ward) setSenderWardName(ward);
         }
       })
       .catch(() => {});
@@ -70,6 +77,7 @@ export default function BatchOrderScreen() {
         senderPhone: senderPhone.trim(),
         senderAddress: senderAddress.trim(),
         senderProvinceId,
+        senderWardName,
         paymentParty,
         serviceType,
       });

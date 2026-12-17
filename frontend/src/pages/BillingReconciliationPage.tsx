@@ -42,12 +42,20 @@ const { Title, Text } = Typography;
 
 export const BillingReconciliationPage: React.FC = () => {
   const { user } = useAuth();
-  const isAdminOrStaff = user?.roles?.some(r =>
+  const userRoles = user?.roles || [];
+  const isAdmin = userRoles.includes('ROLE_ADMIN');
+  const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
+  const isBranchManager = userRoles.includes('ROLE_BRANCH_MANAGER');
+  const isAdminOrStaff = userRoles.some(r =>
     ['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_ACCOUNTANT'].includes(r)
   );
+  const canApprovePayout = isAdmin || isAccountant || isBranchManager;
+  const isAdminOrAccountant = isAdmin || isAccountant;
+  const hasMerchantRole = userRoles.some(r => ['ROLE_MERCHANT', 'ROLE_CUSTOMER'].includes(r));
+  const showPersonalWalletActions = hasMerchantRole || !isAdminOrAccountant;
 
   const [activeTab, setActiveTab] = useState<'SHEETS' | 'TRANSACTIONS'>('SHEETS');
-  const [onlyMyTransactions, setOnlyMyTransactions] = useState<boolean>(true);
+  const [onlyMyTransactions, setOnlyMyTransactions] = useState<boolean>(!isAdminOrAccountant);
   const [wallet, setWallet] = useState<MerchantWallet | null>(null);
   const [loadingWallet, setLoadingWallet] = useState(false);
 
@@ -322,15 +330,17 @@ export const BillingReconciliationPage: React.FC = () => {
             />
             <div className="mt-3 pt-3 border-t border-gray-100 flex justify-between items-center">
               <span className="text-xs text-gray-500">Miễn phí rút tiền</span>
-              <Button
-                type="link"
-                size="small"
-                className="p-0 text-green-700 font-semibold flex items-center gap-1"
-                onClick={() => setWithdrawVisible(true)}
-                disabled={!wallet || wallet.availableBalance < 50000}
-              >
-                Rút tiền <ArrowUpRight size={14} />
-              </Button>
+              {showPersonalWalletActions && (
+                <Button
+                  type="link"
+                  size="small"
+                  className="p-0 text-green-700 font-semibold flex items-center gap-1"
+                  onClick={() => setWithdrawVisible(true)}
+                  disabled={!wallet || wallet.availableBalance < 50000}
+                >
+                  Rút tiền <ArrowUpRight size={14} />
+                </Button>
+              )}
             </div>
           </Card>
         </Col>
@@ -380,21 +390,23 @@ export const BillingReconciliationPage: React.FC = () => {
                   {wallet?.bankAccountHolder || '---'}
                 </div>
               </div>
-              <Button
-                size="small"
-                type="text"
-                className="text-purple-700 hover:bg-purple-50"
-                onClick={() => {
-                  bankForm.setFieldsValue({
-                    bankName: wallet?.bankName || 'MB Bank',
-                    bankAccountNumber: wallet?.bankAccountNumber || '',
-                    bankAccountHolder: wallet?.bankAccountHolder || '',
-                  });
-                  setBankModalVisible(true);
-                }}
-              >
-                Đổi STK
-              </Button>
+              {showPersonalWalletActions && (
+                <Button
+                  size="small"
+                  type="text"
+                  className="text-purple-700 hover:bg-purple-50"
+                  onClick={() => {
+                    bankForm.setFieldsValue({
+                      bankName: wallet?.bankName || 'MB Bank',
+                      bankAccountNumber: wallet?.bankAccountNumber || '',
+                      bankAccountHolder: wallet?.bankAccountHolder || '',
+                    });
+                    setBankModalVisible(true);
+                  }}
+                >
+                  Đổi STK
+                </Button>
+              )}
             </div>
           </Card>
         </Col>
@@ -522,7 +534,7 @@ export const BillingReconciliationPage: React.FC = () => {
                             >
                               Chi tiết
                             </Button>
-                            {isAdminOrStaff && record.status === 'PENDING' && (
+                            {canApprovePayout && record.status === 'PENDING' && (
                               <Button
                                 type="primary"
                                 size="small"
@@ -695,7 +707,7 @@ export const BillingReconciliationPage: React.FC = () => {
           <Button key="print" icon={<Printer size={14} />} onClick={handlePrintSheet}>
             In Bảng kê (PDF)
           </Button>,
-          isAdminOrStaff && sheetDetail?.sheet.status === 'PENDING' && (
+          canApprovePayout && sheetDetail?.sheet.status === 'PENDING' && (
             <Button
               key="approve"
               type="primary"
@@ -825,8 +837,23 @@ export const BillingReconciliationPage: React.FC = () => {
           </div>
 
           {isAdminOrStaff && (
-            <Form.Item label="Shop / Merchant ID (Bỏ trống để tạo cho tài khoản của bạn)" name="merchantId">
-              <Input placeholder="e.g. 1 (Admin/Nhân viên có thể tạo hộ Shop)" />
+            <Form.Item
+              label="ID Tài khoản Shop / Merchant (Số nguyên dương, bỏ trống nếu tạo cho chính bạn)"
+              name="merchantId"
+              rules={[
+                {
+                  validator: async (_, val) => {
+                    if (val !== undefined && val !== null && String(val).trim() !== '') {
+                      const num = Number(val);
+                      if (!Number.isInteger(num) || num <= 0) {
+                        throw new Error('ID Shop / Merchant phải là số nguyên dương hợp lệ');
+                      }
+                    }
+                  },
+                },
+              ]}
+            >
+              <Input type="number" min={1} placeholder="Ví dụ: 12 (ID tài khoản Shop cần đối soát)" />
             </Form.Item>
           )}
 

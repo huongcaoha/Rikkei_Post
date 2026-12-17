@@ -27,7 +27,8 @@ import {
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { paymentVoucherApi } from '../api/voucher';
-import { PaymentVoucher, CreateVoucherRequest } from '../types';
+import { locationApi } from '../api/location';
+import { PaymentVoucher, CreateVoucherRequest, Warehouse } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { webSocketService } from '../services/websocket';
 
@@ -37,6 +38,7 @@ const { Option } = Select;
 export const VoucherManagementPage: React.FC = () => {
   const { user } = useAuth();
   const [vouchers, setVouchers] = useState<PaymentVoucher[]>([]);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [rejectModalOpen, setRejectModalOpen] = useState<boolean>(false);
@@ -69,6 +71,12 @@ export const VoucherManagementPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    if (!user?.assignedPostOfficeId) {
+      locationApi
+        .getWarehouses(user?.managedProvinceId)
+        .then((list) => setWarehouses(Array.isArray(list) ? list : []))
+        .catch(() => setWarehouses([]));
+    }
     // Lắng nghe cập nhật realtime qua WebSocket
     const unsub = webSocketService.subscribe('/topic/vouchers', () => {
       loadData();
@@ -78,13 +86,14 @@ export const VoucherManagementPage: React.FC = () => {
 
   const handleCreateVoucher = async (values: any) => {
     try {
+      const resolvedWarehouseId = user?.assignedPostOfficeId || values.warehouseId || undefined;
       const payload: CreateVoucherRequest = {
         voucherType: values.voucherType as 'RECEIPT' | 'PAYMENT',
         amount: values.amount,
         category: values.category,
         title: values.title || values.category,
         description: values.description,
-        warehouseId: user?.assignedPostOfficeId || user?.managedProvinceId,
+        warehouseId: resolvedWarehouseId,
       };
 
       await paymentVoucherApi.createVoucher(payload);
@@ -457,6 +466,26 @@ export const VoucherManagementPage: React.FC = () => {
               <Option value="Khác">Khoản chi phí phát sinh khác</Option>
             </Select>
           </Form.Item>
+
+          {!user?.assignedPostOfficeId && (
+            <Form.Item
+              name="warehouseId"
+              label="Kho / Bưu cục phát sinh (Tùy chọn)"
+            >
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="children"
+                placeholder="Chọn kho / bưu cục (nếu áp dụng cho 1 bưu cục cụ thể)"
+              >
+                {warehouses.map((w) => (
+                  <Option key={w.id} value={w.id}>
+                    {w.name} ({w.code})
+                  </Option>
+                ))}
+              </Select>
+            </Form.Item>
+          )}
 
           <Form.Item
             name="title"

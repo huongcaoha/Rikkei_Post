@@ -61,7 +61,7 @@ public class PayrollController {
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
     public ResponseEntity<ApiResponse<List<PayrollRecordResponse>>> getPayrollList(
             @RequestParam(required = false) Integer month,
             @RequestParam(required = false) Integer year,
@@ -94,7 +94,7 @@ public class PayrollController {
     }
 
     @PutMapping("/{id}/manager-approve")
-    @PreAuthorize("hasRole('ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ACCOUNTANT', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
     public ResponseEntity<ApiResponse<PayrollRecordResponse>> managerApprovePayroll(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails currentUser

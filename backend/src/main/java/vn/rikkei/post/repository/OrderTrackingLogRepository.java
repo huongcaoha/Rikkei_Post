@@ -18,4 +18,17 @@ public interface OrderTrackingLogRepository extends JpaRepository<OrderTrackingL
             @Param("actorId") Long actorId,
             @Param("startDate") LocalDateTime startDate,
             @Param("endDate") LocalDateTime endDate);
+
+    @Query("SELECT DISTINCT l.trackingCode FROM OrderTrackingLog l WHERE l.actorId = :actorId AND l.createdAt >= :startDate AND l.createdAt <= :endDate")
+    List<String> findDistinctTrackingCodesHandledByActorInPeriod(
+            @Param("actorId") Long actorId,
+            @Param("startDate") LocalDateTime startDate,
+            @Param("endDate") LocalDateTime endDate);
+
+    @Query("SELECT DISTINCT l.trackingCode FROM OrderTrackingLog l WHERE l.actorId = :actorId AND UPPER(l.status) = UPPER(:status) AND l.createdAt >= :startDate AND l.createdAt <= :endDate")
+    List<String> findDistinctTrackingCodesHandledByActorAndStatusInPeriod(
+            @Param("actorId") Long actorId,
+            @Param("status") String status,
+            @Param("startDate") LocalDateTime startDate,
+            @Param("endDate") LocalDateTime endDate);
 }

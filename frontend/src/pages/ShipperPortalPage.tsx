@@ -906,35 +906,32 @@ export const ShipperPortalPage: React.FC = () => {
                     </Button>
                   )}
 
-                  {/* Mục 3: Đơn đã giao cho kho -> Bưu tá có thể quét mã hoặc bấm xuất kho đi giao */}
+                  {/* Mục 3: Đơn đã giao cho kho -> Chỉ hiển thị trạng thái lưu kho, bắt buộc quét mã qua máy quét nếu xuất kho đi giao */}
                   {task.currentStatus === 'AT_SORTING_HUB' && (
                     <div className="flex flex-col gap-1.5 w-full">
                       <div className="w-full text-center py-2 px-3 bg-cyan-50 text-cyan-800 font-bold rounded-xl border border-cyan-200 text-xs flex items-center justify-center space-x-1.5">
                         <Scan size={14} className="text-cyan-700" />
-                        <span>{task.deliveryAttempts && task.deliveryAttempts > 0 ? `Lưu kho (Chờ phát lại lần ${(task.deliveryAttempts || 0) + 1}/3)` : 'Đã lưu kho bưu cục'}</span>
+                        <span>
+                          {task.deliveryAttempts && task.deliveryAttempts > 0
+                            ? `Lưu kho (Chờ phát lại lần ${(task.deliveryAttempts || 0) + 1}/3 — Quét mã để giao)`
+                            : 'Đã lưu kho bưu cục (Quét mã nếu đi giao)'}
+                        </span>
                       </div>
-                      <Button
-                        type="primary"
-                        icon={<Truck size={14} />}
-                        onClick={async () => {
-                          try {
-                            await shipperApi.scanDelivery(task.trackingCode);
-                            message.success(`Đã xuất kho đơn [${task.trackingCode}] mang đi phát!`);
-                            loadTasksAndSummary();
-                          } catch (err: any) {
-                            message.error(err.response?.data?.message || 'Lỗi xuất kho đi giao!');
-                          }
-                        }}
-                        className="bg-amber-500 hover:bg-amber-600 font-bold h-8.5 w-full rounded-xl text-xs shadow-xs"
-                      >
-                        {task.deliveryAttempts && task.deliveryAttempts > 0 ? `Xuất kho phát lại (Lần ${(task.deliveryAttempts || 0) + 1}/3)` : 'Xuất kho đi giao'}
-                      </Button>
                     </div>
                   )}
 
                   {/* Mục 4: Đơn đã lấy ở kho mang đi giao -> Giao hàng POD, VietQR, Báo thất bại */}
                   {task.currentStatus === 'DELIVERING' && (
                     <div className="flex flex-col gap-1.5 w-full">
+                      {task.receiverPhone && (
+                        <Button
+                          href={`tel:${task.receiverPhone.replace(/[^\d+]/g, '')}`}
+                          icon={<Phone size={15} />}
+                          className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-300 font-bold h-8.5 w-full rounded-xl text-xs flex items-center justify-center space-x-1"
+                        >
+                          <span>Gọi khách ({task.receiverPhone})</span>
+                        </Button>
+                      )}
                       <Button
                         type="primary"
                         icon={<PenTool size={15} />}

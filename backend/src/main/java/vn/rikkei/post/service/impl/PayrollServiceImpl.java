@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.config.RedisConfig;
@@ -520,13 +521,58 @@ public class PayrollServiceImpl implements PayrollService {
         PayrollRecord payrollRecord = payrollRepository.findById(payrollId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PAYROLL_NOT_FOUND + payrollId));
 
+        String currentStatus = payrollRecord.getStatus() != null ? payrollRecord.getStatus().trim().toUpperCase() : "";
+        if (!"GENERATED".equals(currentStatus) && !"PENDING_MANAGER_APPROVAL".equals(currentStatus)) {
+            throw new IllegalStateException("Bảng lương [" + payrollRecord.getPayrollCode()
+                    + "] đang ở trạng thái [" + payrollRecord.getStatus()
+                    + "], chỉ có thể duyệt ở trạng thái GENERATED hoặc PENDING_MANAGER_APPROVAL!");
+        }
+
+        validatePayrollManagerApproveScope(payrollRecord, currentUser);
+
         payrollRecord.setStatus("PENDING_ACCOUNTANT_APPROVAL");
-        payrollRecord.setManagerApprovedBy(currentUser.getId());
-        payrollRecord.setManagerApprovedByName(currentUser.getFullName());
+        if (currentUser != null) {
+            payrollRecord.setManagerApprovedBy(currentUser.getId());
+            payrollRecord.setManagerApprovedByName(currentUser.getFullName());
+        }
         payrollRecord.setManagerApprovedAt(LocalDateTime.now());
 
         PayrollRecord saved = payrollRepository.save(payrollRecord);
         return mapToResponse(saved);
+    }
+
+    private void validatePayrollManagerApproveScope(PayrollRecord payrollRecord, CustomUserDetails currentUser) {
+        if (currentUser == null) {
+            return;
+        }
+        boolean isFullAccess = hasRole(currentUser, "ROLE_ADMIN") || hasRole(currentUser, "ROLE_ACCOUNTANT");
+        if (isFullAccess) {
+            return;
+        }
+        if (hasRole(currentUser, "ROLE_BRANCH_MANAGER")) {
+            Integer managedProvinceId = currentUser.getManagedProvinceId();
+            if (managedProvinceId == null || payrollRecord.getWarehouseId() == null) {
+                throw new AccessDeniedException("Bạn chỉ có quyền duyệt bảng lương cho nhân sự thuộc chi nhánh tỉnh quản lý!");
+            }
+            Warehouse wh = warehouseRepository.findById(payrollRecord.getWarehouseId()).orElse(null);
+            if (wh == null || !managedProvinceId.equals(wh.getProvinceId())) {
+                throw new AccessDeniedException("Bạn chỉ có quyền duyệt bảng lương cho nhân sự thuộc chi nhánh tỉnh quản lý!");
+            }
+            return;
+        }
+        if (hasRole(currentUser, "ROLE_POST_OFFICE_MANAGER")) {
+            Long assignedPoId = currentUser.getAssignedPostOfficeId();
+            if (assignedPoId == null || !assignedPoId.equals(payrollRecord.getWarehouseId())) {
+                throw new AccessDeniedException("Bạn chỉ có quyền duyệt bảng lương cho nhân sự thuộc bưu cục của bạn!");
+            }
+            return;
+        }
+        throw new AccessDeniedException("Bạn không có quyền duyệt bảng lương ở bước quản lý!");
+    }
+
+    private boolean hasRole(CustomUserDetails user, String roleName) {
+        return user != null && user.getAuthorities() != null && user.getAuthorities().stream()
+                .anyMatch(a -> roleName.equalsIgnoreCase(a.getAuthority()));
     }
 
     @Override
@@ -608,6 +654,43 @@ public class PayrollServiceImpl implements PayrollService {
     @Override
     @Transactional(readOnly = true)
     public List<PayrollRecordResponse> getPayrollList(Integer month, Integer year, Long warehouseId, String status, CustomUserDetails currentUser) {
+        Long enforcedWarehouseId = warehouseId;
+        List<Long> allowedProvinceWarehouseIds = null;
+
+        if (currentUser != null) {
+            boolean isFullAccess = hasRole(currentUser, "ROLE_ADMIN") || hasRole(currentUser, "ROLE_ACCOUNTANT");
+            if (!isFullAccess) {
+                if (hasRole(currentUser, "ROLE_BRANCH_MANAGER")) {
+                    if (currentUser.getManagedProvinceId() == null) {
+                        return List.of();
+                    }
+                    allowedProvinceWarehouseIds = warehouseRepository.findByProvinceId(currentUser.getManagedProvinceId())
+                            .stream()
+                            .map(Warehouse::getId)
+                            .toList();
+                    if (allowedProvinceWarehouseIds.isEmpty()) {
+                        return List.of();
+                    }
+                    if (warehouseId != null && !allowedProvinceWarehouseIds.contains(warehouseId)) {
+                        return List.of();
+                    }
+                } else if (hasRole(currentUser, "ROLE_POST_OFFICE_MANAGER")) {
+                    if (currentUser.getAssignedPostOfficeId() == null) {
+                        return List.of();
+                    }
+                    if (warehouseId != null && !currentUser.getAssignedPostOfficeId().equals(warehouseId)) {
+                        return List.of();
+                    }
+                    enforcedWarehouseId = currentUser.getAssignedPostOfficeId();
+                } else {
+                    return List.of();
+                }
+            }
+        }
+
+        final Long finalWarehouseId = enforcedWarehouseId;
+        final List<Long> finalAllowedWarehouseIds = allowedProvinceWarehouseIds;
+
         Specification<PayrollRecord> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
@@ -620,11 +703,15 @@ public class PayrollServiceImpl implements PayrollService {
             if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
                 predicates.add(cb.equal(root.get("status"), status.trim().toUpperCase()));
             }
-            if (warehouseId != null) {
-                predicates.add(cb.equal(root.get("warehouseId"), warehouseId));
+            if (finalWarehouseId != null) {
+                predicates.add(cb.equal(root.get("warehouseId"), finalWarehouseId));
+            } else if (finalAllowedWarehouseIds != null) {
+                predicates.add(root.get("warehouseId").in(finalAllowedWarehouseIds));
             }
 
-            query.orderBy(cb.desc(root.get("year")), cb.desc(root.get("month")), cb.asc(root.get("roleName")), cb.asc(root.get("employeeName")));
+            if (query != null) {
+                query.orderBy(cb.desc(root.get("year")), cb.desc(root.get("month")), cb.asc(root.get("roleName")), cb.asc(root.get("employeeName")));
+            }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 

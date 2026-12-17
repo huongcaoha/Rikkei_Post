@@ -30,6 +30,7 @@ import vn.rikkei.post.service.EmailService;
 import vn.rikkei.post.service.ShipperService;
 import vn.rikkei.post.service.WebSocketNotificationService;
 import vn.rikkei.post.util.RandomCodeUtil;
+import vn.rikkei.post.util.TrackingCodeUtil;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -98,39 +99,27 @@ public class ShipperServiceImpl implements ShipperService {
     private static final String TITLE_SHIPPER = "Bưu tá";
     private static final String SUFFIX_DELIVERY_ACTOR = " (Phát hàng)";
 
-    private static final Map<String, String> POST_OFFICE_KEYWORDS = Map.of(
-            "bến thành", "Bến Thành",
-            "cầu giấy", "Cầu Giấy",
-            "hai bà trưng", "Hai Bà Trưng",
-            "hoài đức", "Hoài Đức",
-            "tân bình", "Tân Bình",
-            "hải châu", "Hải Châu",
-            "ninh kiều", "Ninh Kiều",
-            "the pride", "The Pride",
-            "thanh xuân", "Thanh Xuân",
-            "hoàng mai", "Hoàng Mai"
-    );
-
     private static final Map<String, Set<String>> ALLOWED_STATUS_TRANSITIONS = Map.of(
             STATUS_CREATED, Set.of(STATUS_PICKED_UP, STATUS_AT_SORTING_HUB, STATUS_CANCELLED),
             STATUS_PICKED_UP, Set.of(STATUS_AT_SORTING_HUB),
-            STATUS_AT_SORTING_HUB, Set.of(STATUS_DELIVERING, STATUS_IN_TRANSIT, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE),
-            STATUS_IN_WAREHOUSE, Set.of(STATUS_DELIVERING, STATUS_IN_TRANSIT, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE),
+            STATUS_AT_SORTING_HUB,
+            Set.of(STATUS_DELIVERING, STATUS_IN_TRANSIT, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE),
+            STATUS_IN_WAREHOUSE,
+            Set.of(STATUS_DELIVERING, STATUS_IN_TRANSIT, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE),
             STATUS_IN_TRANSIT, Set.of(STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE, STATUS_DELIVERING),
-            STATUS_DELIVERING, Set.of(STATUS_DELIVERED, STATUS_DELIVERY_FAILED, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE),
-            STATUS_DELIVERY_FAILED, Set.of(STATUS_DELIVERING, STATUS_DELIVERY_FAILED, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE),
-            STATUS_RETURNING, Set.of(STATUS_RETURNED, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_TRANSIT)
-    );
+            STATUS_DELIVERING,
+            Set.of(STATUS_DELIVERED, STATUS_DELIVERY_FAILED, STATUS_RETURNING, STATUS_AT_SORTING_HUB,
+                    STATUS_IN_WAREHOUSE),
+            STATUS_DELIVERY_FAILED,
+            Set.of(STATUS_DELIVERING, STATUS_DELIVERY_FAILED, STATUS_RETURNING, STATUS_AT_SORTING_HUB,
+                    STATUS_IN_WAREHOUSE),
+            STATUS_RETURNING, Set.of(STATUS_RETURNED, STATUS_RETURNING, STATUS_AT_SORTING_HUB, STATUS_IN_TRANSIT));
 
     private static final Set<String> SHIPPER_ALLOWED_TARGETS = Set.of(
-            STATUS_PICKED_UP, STATUS_DELIVERING, STATUS_DELIVERED, STATUS_DELIVERY_FAILED, STATUS_RETURNING, STATUS_RETURNED
-    );
+            STATUS_PICKED_UP, STATUS_DELIVERING, STATUS_DELIVERED, STATUS_DELIVERY_FAILED, STATUS_RETURNING,
+            STATUS_RETURNED);
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss 'ngày' dd/MM/yyyy");
-    private static final Pattern PO_PREFIX_PATTERN = Pattern.compile(
-            "^(bưu cục|kho|hub|trung tâm khai thác)\\s*",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.CANON_EQ
-    );
 
     private final OrderRepository orderRepository;
     private final OrderTrackingLogRepository trackingLogRepository;
@@ -147,10 +136,10 @@ public class ShipperServiceImpl implements ShipperService {
     private final Map<Long, String> warehouseNameCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private String getWarehouseName(Long warehouseId) {
-        if (warehouseId == null) return null;
-        return warehouseNameCache.computeIfAbsent(warehouseId, id ->
-                warehouseRepository.findById(id).map(Warehouse::getName).orElse(null)
-        );
+        if (warehouseId == null)
+            return null;
+        return warehouseNameCache.computeIfAbsent(warehouseId,
+                id -> warehouseRepository.findById(id).map(Warehouse::getName).orElse(null));
     }
 
     private Order saveOrderAndEvictCache(Order order) {
@@ -201,7 +190,7 @@ public class ShipperServiceImpl implements ShipperService {
             case CAT_PICKUP_PENDING, CAT_PICKUP -> filterByStatuses(orders, STATUS_CREATED);
             case STATUS_PICKED_UP -> filterByStatuses(orders, STATUS_PICKED_UP);
             case STATUS_IN_WAREHOUSE, STATUS_AT_SORTING_HUB ->
-                    filterByStatuses(orders, STATUS_AT_SORTING_HUB, STATUS_IN_TRANSIT, STATUS_PICKED_UP);
+                filterByStatuses(orders, STATUS_AT_SORTING_HUB, STATUS_IN_TRANSIT, STATUS_PICKED_UP);
             case STATUS_DELIVERING, "DELIVERY" -> filterByStatuses(orders, STATUS_DELIVERING);
             case STATUS_DELIVERED -> filterByStatuses(orders, STATUS_DELIVERED);
             case CAT_COD_COLLECTED -> orders.stream()
@@ -237,10 +226,12 @@ public class ShipperServiceImpl implements ShipperService {
         // Đếm theo từng phân loại chuẩn xác
         long pickupPending = countOrders(orders, CAT_PICKUP_PENDING, startDate, endDate, STATUS_CREATED);
         long pickedUp = countOrders(orders, STATUS_PICKED_UP, startDate, endDate, STATUS_PICKED_UP);
-        long inWarehouse = countOrders(orders, STATUS_IN_WAREHOUSE, startDate, endDate, STATUS_AT_SORTING_HUB, STATUS_IN_TRANSIT, STATUS_PICKED_UP);
+        long inWarehouse = countOrders(orders, STATUS_IN_WAREHOUSE, startDate, endDate, STATUS_AT_SORTING_HUB,
+                STATUS_IN_TRANSIT, STATUS_PICKED_UP);
         long delivering = countOrders(orders, STATUS_DELIVERING, startDate, endDate, STATUS_DELIVERING);
         long delivered = countOrders(orders, STATUS_DELIVERED, startDate, endDate, STATUS_DELIVERED);
-        long deliveryFailed = countOrders(orders, STATUS_DELIVERY_FAILED, startDate, endDate, STATUS_DELIVERY_FAILED, STATUS_RETURNING);
+        long deliveryFailed = countOrders(orders, STATUS_DELIVERY_FAILED, startDate, endDate, STATUS_DELIVERY_FAILED,
+                STATUS_RETURNING);
 
         // 1. Tính tiền COD & cước thu từ khách ở bước giao hàng (DELIVERED)
         List<Order> deliveredOrders = orders.stream()
@@ -257,7 +248,8 @@ public class ShipperServiceImpl implements ShipperService {
                 .map(o -> safeDecimal(o.getTotalFee()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // 2. Tính tiền ship đã thu của Shop khi quét lấy hàng (đơn 0 COD, SENDER trả phí)
+        // 2. Tính tiền ship đã thu của Shop khi quét lấy hàng (đơn 0 COD, SENDER trả
+        // phí)
         Long resolvedTargetShipperId = resolveEffectiveShipperId(currentUser, filterShipperId);
         List<Order> shopPickupFeeOrders = orders.stream()
                 .filter(o -> Boolean.TRUE.equals(o.getIsPickupFeeCollected())
@@ -375,7 +367,8 @@ public class ShipperServiceImpl implements ShipperService {
         return cash;
     }
 
-    private long countOrders(List<Order> orders, String category, LocalDate startDate, LocalDate endDate, String... statuses) {
+    private long countOrders(List<Order> orders, String category, LocalDate startDate, LocalDate endDate,
+            String... statuses) {
         Set<String> allowed = Set.of(statuses);
         return orders.stream()
                 .filter(o -> o.getCurrentStatus() != null && allowed.contains(o.getCurrentStatus().toUpperCase())
@@ -385,20 +378,6 @@ public class ShipperServiceImpl implements ShipperService {
 
     private BigDecimal computeOrderCashTotal(Order o) {
         return computeOrderCashForShipper(o, null);
-    }
-
-    private String extractPostOfficeKeyword(String poName) {
-        if (poName == null) {
-            return "";
-        }
-        String lower = poName.toLowerCase();
-        for (Map.Entry<String, String> entry : POST_OFFICE_KEYWORDS.entrySet()) {
-            if (lower.contains(entry.getKey())) {
-                return entry.getValue();
-            }
-        }
-        String cleaned = PO_PREFIX_PATTERN.matcher(poName).replaceAll("").trim();
-        return cleaned.isBlank() ? "" : cleaned;
     }
 
     private boolean hasRole(User user, String roleName) {
@@ -429,14 +408,13 @@ public class ShipperServiceImpl implements ShipperService {
         if (hasRole(currentUser, ROLE_BRANCH_MANAGER) && currentUser.getManagedProvinceId() != null) {
             Integer provinceId = currentUser.getManagedProvinceId();
             return orderRepository.findAll().stream()
-                    .filter(o -> provinceId.equals(o.getSenderProvinceId()) || provinceId.equals(o.getReceiverProvinceId()))
+                    .filter(o -> provinceId.equals(o.getSenderProvinceId())
+                            || provinceId.equals(o.getReceiverProvinceId()))
                     .toList();
         }
         if ((hasRole(currentUser, ROLE_POST_OFFICE_MANAGER) || hasRole(currentUser, ROLE_WAREHOUSE_STAFF))
                 && currentUser.getAssignedPostOfficeId() != null) {
-            Warehouse po = warehouseRepository.findById(currentUser.getAssignedPostOfficeId()).orElse(null);
-            String keyword = po != null ? extractPostOfficeKeyword(po.getName()) : "";
-            return orderRepository.findByPostOfficeScopeList(currentUser.getAssignedPostOfficeId(), keyword);
+            return orderRepository.findByPostOfficeScopeList(currentUser.getAssignedPostOfficeId());
         }
         if (hasRole(currentUser, ROLE_SHIPPER)) {
             return collectShipperAvailableOrders(currentUser);
@@ -450,12 +428,12 @@ public class ShipperServiceImpl implements ShipperService {
         if (currentUser.getAssignedPostOfficeId() == null) {
             return result;
         }
-        Warehouse po = warehouseRepository.findById(currentUser.getAssignedPostOfficeId()).orElse(null);
-        String keyword = po != null ? extractPostOfficeKeyword(po.getName()) : "";
-        Set<String> poolStatuses = Set.of(STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE, STATUS_DELIVERY_FAILED, STATUS_RETURNING);
-        for (Order wo : orderRepository.findByPostOfficeScopeList(currentUser.getAssignedPostOfficeId(), keyword)) {
+        Set<String> poolStatuses = Set.of(STATUS_AT_SORTING_HUB, STATUS_IN_WAREHOUSE, STATUS_DELIVERY_FAILED,
+                STATUS_RETURNING);
+        for (Order wo : orderRepository.findByPostOfficeScopeList(currentUser.getAssignedPostOfficeId())) {
             String st = wo.getCurrentStatus() != null ? wo.getCurrentStatus().toUpperCase() : "";
-            boolean unassignedOrMine = wo.getAssignedShipperId() == null || wo.getAssignedShipperId().equals(currentUser.getId());
+            boolean unassignedOrMine = wo.getAssignedShipperId() == null
+                    || wo.getAssignedShipperId().equals(currentUser.getId());
             if (!orderIds.contains(wo.getId()) && poolStatuses.contains(st) && unassignedOrMine) {
                 result.add(wo);
                 orderIds.add(wo.getId());
@@ -498,7 +476,7 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse scanReturnToWarehouse(Long userId, String trackingCode, String reason, String note) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
 
@@ -551,7 +529,8 @@ public class ShipperServiceImpl implements ShipperService {
         log.info("Bưu cục {} đã quét thu hồi đơn hàng {} sang RETURNING bởi {} lúc {}",
                 whName, cleanCode, actor.getFullName(), timeStr);
         OrderResponse res = mapToResponse(saved);
-        safeNotifyOrderStatusUpdated(res, STATUS_DELIVERY_FAILED, actor.getFullName(), "Thu hồi hoàn kho: " + reasonStr);
+        safeNotifyOrderStatusUpdated(res, STATUS_DELIVERY_FAILED, actor.getFullName(),
+                "Thu hồi hoàn kho: " + reasonStr);
         return res;
     }
 
@@ -608,8 +587,9 @@ public class ShipperServiceImpl implements ShipperService {
                 case CAT_COD_COLLECTED -> Boolean.TRUE.equals(o.getIsPickupFeeCollected())
                         && (!STATUS_DELIVERED.equalsIgnoreCase(o.getCurrentStatus())
                                 || computeExpectedCustomerCollection(o).compareTo(BigDecimal.ZERO) <= 0)
-                        ? (o.getPickupFeeCollectedAt() != null ? o.getPickupFeeCollectedAt() : fallbackTime)
-                        : (o.getDeliveredAt() != null ? o.getDeliveredAt() : fallbackTime);
+                                        ? (o.getPickupFeeCollectedAt() != null ? o.getPickupFeeCollectedAt()
+                                                : fallbackTime)
+                                        : (o.getDeliveredAt() != null ? o.getDeliveredAt() : fallbackTime);
                 default -> fallbackTime;
             };
         }
@@ -627,7 +607,8 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private void validateStatusTransition(Order order, String newStatus, User actor) {
-        String current = order.getCurrentStatus() != null ? order.getCurrentStatus().toUpperCase().trim() : STATUS_CREATED;
+        String current = order.getCurrentStatus() != null ? order.getCurrentStatus().toUpperCase().trim()
+                : STATUS_CREATED;
         String target = newStatus != null ? newStatus.toUpperCase().trim() : "";
 
         if (current.equals(target) && !STATUS_DELIVERY_FAILED.equals(current)) {
@@ -640,7 +621,8 @@ public class ShipperServiceImpl implements ShipperService {
         }
         if (STATUS_CANCELLED.equals(current)) {
             throw new IllegalStateException(
-                    MSG_ORDER_PREFIX + order.getTrackingCode() + "] ĐÃ BỊ HỦY (CANCELLED), không thể thay đổi trạng thái!");
+                    MSG_ORDER_PREFIX + order.getTrackingCode()
+                            + "] ĐÃ BỊ HỦY (CANCELLED), không thể thay đổi trạng thái!");
         }
         if (STATUS_RETURNED.equals(current)) {
             throw new IllegalStateException(MSG_ORDER_PREFIX + order.getTrackingCode()
@@ -701,11 +683,16 @@ public class ShipperServiceImpl implements ShipperService {
         if (user == null || user.getRoles() == null) {
             return "Nhân viên";
         }
-        if (hasRole(user, ROLE_ADMIN)) return "Quản trị viên";
-        if (hasRole(user, ROLE_BRANCH_MANAGER)) return "Quản lý Chi nhánh";
-        if (hasRole(user, ROLE_POST_OFFICE_MANAGER)) return "Quản lý Bưu cục";
-        if (hasRole(user, ROLE_WAREHOUSE_STAFF)) return "Nhân viên khai thác kho";
-        if (hasRole(user, ROLE_SHIPPER)) return TITLE_SHIPPER;
+        if (hasRole(user, ROLE_ADMIN))
+            return "Quản trị viên";
+        if (hasRole(user, ROLE_BRANCH_MANAGER))
+            return "Quản lý Chi nhánh";
+        if (hasRole(user, ROLE_POST_OFFICE_MANAGER))
+            return "Quản lý Bưu cục";
+        if (hasRole(user, ROLE_WAREHOUSE_STAFF))
+            return "Nhân viên khai thác kho";
+        if (hasRole(user, ROLE_SHIPPER))
+            return TITLE_SHIPPER;
         return "Nhân viên bưu chính";
     }
 
@@ -718,7 +705,7 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse scanPickupOrder(Long shipperId, String trackingCode, Boolean shopShippingFeeConfirmed) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
 
@@ -729,7 +716,8 @@ public class ShipperServiceImpl implements ShipperService {
 
         LocalDateTime now = LocalDateTime.now();
         String timeStr = now.format(TIME_FORMATTER);
-        String pickupFeeNote = validateAndApplyShopPickupFee(order, shipperId, cleanCode, shopShippingFeeConfirmed, now);
+        String pickupFeeNote = validateAndApplyShopPickupFee(order, shipperId, cleanCode, shopShippingFeeConfirmed,
+                now);
 
         order.setCurrentStatus(STATUS_PICKED_UP);
         order.setPickupCompletedAt(now);
@@ -768,9 +756,11 @@ public class ShipperServiceImpl implements ShipperService {
                 .deviceInfo(DEVICE_MOBILE_SCANNER)
                 .build());
 
-        log.info("Shipper {} đã quét lấy hàng thành công đơn: {} vào lúc {}", shipper.getFullName(), cleanCode, timeStr);
+        log.info("Shipper {} đã quét lấy hàng thành công đơn: {} vào lúc {}", shipper.getFullName(), cleanCode,
+                timeStr);
         OrderResponse res = mapToResponse(saved);
-        safeNotifyOrderStatusUpdated(res, STATUS_CREATED, shipper.getFullName(), "Bưu tá đã lấy hàng thành công tại Shop");
+        safeNotifyOrderStatusUpdated(res, STATUS_CREATED, shipper.getFullName(),
+                "Bưu tá đã lấy hàng thành công tại Shop");
         return res;
     }
 
@@ -779,8 +769,7 @@ public class ShipperServiceImpl implements ShipperService {
             Long collectorId,
             String cleanCode,
             Boolean confirmed,
-            LocalDateTime now
-    ) {
+            LocalDateTime now) {
         if (!requiresShopPickupFee(order) || Boolean.TRUE.equals(order.getIsPickupFeeCollected())) {
             return "";
         }
@@ -799,7 +788,7 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse scanInboundToPostOffice(Long userId, String trackingCode, Long warehouseId) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
 
@@ -863,9 +852,12 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private Long resolveTargetWarehouseId(Long warehouseId, User actor, Order order) {
-        if (warehouseId != null) return warehouseId;
-        if (actor.getAssignedPostOfficeId() != null) return actor.getAssignedPostOfficeId();
-        if (order.getAssignedPostOfficeId() != null) return order.getAssignedPostOfficeId();
+        if (warehouseId != null)
+            return warehouseId;
+        if (actor.getAssignedPostOfficeId() != null)
+            return actor.getAssignedPostOfficeId();
+        if (order.getAssignedPostOfficeId() != null)
+            return order.getAssignedPostOfficeId();
         return 1L;
     }
 
@@ -873,7 +865,8 @@ public class ShipperServiceImpl implements ShipperService {
         if (order.getAssignedShipperName() == null) {
             return "";
         }
-        String name = formatPrefix ? formatPersonName(TITLE_SHIPPER, order.getAssignedShipperName()) : order.getAssignedShipperName();
+        String name = formatPrefix ? formatPersonName(TITLE_SHIPPER, order.getAssignedShipperName())
+                : order.getAssignedShipperName();
         String phone = order.getAssignedShipperPhone() != null ? " (SĐT: " + order.getAssignedShipperPhone() + ")" : "";
         return ". Bưu tá bàn giao kiện hàng: " + name + phone;
     }
@@ -890,7 +883,8 @@ public class ShipperServiceImpl implements ShipperService {
         if (isFailedRedelivery) {
             return String.format(
                     "Đơn hàng giao không thành công (Lần phát %d/3) đã được mang về bưu cục %s vào lúc %s. Nhân viên kho %s (%s - SĐT: %s) đã quét tiếp nhận nhập kho lưu trữ an toàn, sẵn sàng để bưu tá xuất kho đi phát lại vào hôm sau%s.",
-                    attempts > 0 ? attempts : 1, whName, timeStr, actor.getFullName(), roleTitle, phone, shipperHandover);
+                    attempts > 0 ? attempts : 1, whName, timeStr, actor.getFullName(), roleTitle, phone,
+                    shipperHandover);
         }
         return String.format(
                 "Đơn hàng đã được nhập kho thành công tại %s vào lúc %s. Người thực hiện nhập kho: %s (%s - SĐT: %s)%s. Kiện hàng đã lưu kho an toàn và sẵn sàng chia chọn, phân tuyến phát.",
@@ -905,8 +899,9 @@ public class ShipperServiceImpl implements ShipperService {
 
     @Override
     @Transactional
-    public OrderResponse updateDeliveryStatus(Long userId, String trackingCode, String status, String note, Boolean cashConfirmed) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+    public OrderResponse updateDeliveryStatus(Long userId, String trackingCode, String status, String note,
+            Boolean cashConfirmed) {
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
 
@@ -940,7 +935,8 @@ public class ShipperServiceImpl implements ShipperService {
         if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
             settleMerchantWalletOnDelivery(order);
         }
-        OrderTrackingLog logEntry = buildStatusUpdateTrackingLog(order, actor, cleanCode, status, note, timeStr, roleTitle);
+        OrderTrackingLog logEntry = buildStatusUpdateTrackingLog(order, actor, cleanCode, status, note, timeStr,
+                roleTitle);
         Order saved = saveOrderAndEvictCache(order);
         trackingLogRepository.save(logEntry);
 
@@ -968,7 +964,8 @@ public class ShipperServiceImpl implements ShipperService {
         if (cod.compareTo(BigDecimal.ZERO) <= 0 || Boolean.TRUE.equals(order.getIsReconciled())) {
             return;
         }
-        if (transactionRepository.existsByReferenceCodeAndTransactionType(order.getTrackingCode(), TX_TYPE_COD_SETTLEMENT)) {
+        if (transactionRepository.existsByReferenceCodeAndTransactionType(order.getTrackingCode(),
+                TX_TYPE_COD_SETTLEMENT)) {
             order.setIsReconciled(true);
             return;
         }
@@ -986,8 +983,11 @@ public class ShipperServiceImpl implements ShipperService {
                         .holdingCodBalance(BigDecimal.ZERO)
                         .totalWithdrawn(BigDecimal.ZERO)
                         .bankName("Ví nội bộ Rikkei Post")
-                        .bankAccountNumber(merchant != null && merchant.getPhoneNumber() != null ? merchant.getPhoneNumber() : "RKP" + order.getMerchantId())
-                        .bankAccountHolder(merchant != null && merchant.getFullName() != null ? merchant.getFullName() : "SHOP #" + order.getMerchantId())
+                        .bankAccountNumber(
+                                merchant != null && merchant.getPhoneNumber() != null ? merchant.getPhoneNumber()
+                                        : "RKP" + order.getMerchantId())
+                        .bankAccountHolder(merchant != null && merchant.getFullName() != null ? merchant.getFullName()
+                                : "SHOP #" + order.getMerchantId())
                         .build()));
 
         BigDecimal nextBalance = wallet.getAvailableBalance().add(netCredit).max(BigDecimal.ZERO);
@@ -997,7 +997,8 @@ public class ShipperServiceImpl implements ShipperService {
         String desc = shouldDeductShipFee
                 ? String.format("Cộng tiền COD đơn %s: %,d đ - trừ tiền ship Shop trả %,d đ = Thực nhận %,d đ",
                         order.getTrackingCode(), cod.longValue(), shipDeduction.longValue(), netCredit.longValue())
-                : String.format("Cộng nguyên tiền COD đơn %s: %,d đ (Người nhận trả cước, không trừ tiền ship của Shop)",
+                : String.format(
+                        "Cộng nguyên tiền COD đơn %s: %,d đ (Người nhận trả cước, không trừ tiền ship của Shop)",
                         order.getTrackingCode(), cod.longValue());
 
         transactionRepository.save(vn.rikkei.post.entity.WalletTransaction.builder()
@@ -1014,7 +1015,8 @@ public class ShipperServiceImpl implements ShipperService {
 
         order.setIsReconciled(true);
         order.setReconciliationSheetCode("AUTO-" + order.getTrackingCode());
-        log.info("Đã tự động quyết toán đơn {} vào ví Shop #{}: {} đ", order.getTrackingCode(), order.getMerchantId(), netCredit);
+        log.info("Đã tự động quyết toán đơn {} vào ví Shop #{}: {} đ", order.getTrackingCode(), order.getMerchantId(),
+                netCredit);
     }
 
     private void applyDeliveryStatusOrderFields(Order order, String status, User actor, LocalDateTime now) {
@@ -1041,17 +1043,23 @@ public class ShipperServiceImpl implements ShipperService {
         String shipperDisplayName = formatPersonName(TITLE_SHIPPER, actor.getFullName());
 
         return switch (status) {
-            case STATUS_PICKED_UP -> buildPickedUpLog(order, actor, cleanCode, timeStr, phone, noteSuffix, shipperDisplayName);
-            case STATUS_AT_SORTING_HUB -> buildSortingHubLog(order, actor, cleanCode, timeStr, phone, roleTitle, noteSuffix);
-            case STATUS_DELIVERING -> buildDeliveringLog(order, actor, cleanCode, timeStr, phone, noteSuffix, shipperDisplayName);
-            case STATUS_DELIVERED -> buildDeliveredStatusLog(order, actor, cleanCode, timeStr, phone, noteSuffix, shipperDisplayName);
-            case STATUS_DELIVERY_FAILED -> buildDeliveryFailedStatusLog(order, actor, cleanCode, note, timeStr, phone, shipperDisplayName);
+            case STATUS_PICKED_UP ->
+                buildPickedUpLog(order, actor, cleanCode, timeStr, phone, noteSuffix, shipperDisplayName);
+            case STATUS_AT_SORTING_HUB ->
+                buildSortingHubLog(order, actor, cleanCode, timeStr, phone, roleTitle, noteSuffix);
+            case STATUS_DELIVERING ->
+                buildDeliveringLog(order, actor, cleanCode, timeStr, phone, noteSuffix, shipperDisplayName);
+            case STATUS_DELIVERED ->
+                buildDeliveredStatusLog(order, actor, cleanCode, timeStr, phone, noteSuffix, shipperDisplayName);
+            case STATUS_DELIVERY_FAILED ->
+                buildDeliveryFailedStatusLog(order, actor, cleanCode, note, timeStr, phone, shipperDisplayName);
             case STATUS_RETURNING -> buildReturningStatusLog(order, actor, cleanCode, note, timeStr, phone, roleTitle);
             case STATUS_RETURNED -> buildReturnedStatusLog(order, actor, cleanCode, note, timeStr, phone, roleTitle);
             default -> OrderTrackingLog.builder()
                     .trackingCode(cleanCode).status(status).locationType(LOC_DELIVERY_POINT)
                     .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
-                    .locationName(LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
+                    .locationName(LOC_RECEIVER_PREFIX
+                            + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
                     .description(String.format("Trạng thái đơn hàng được cập nhật sang [%s] vào lúc %s bởi %s (%s)%s.",
                             status, timeStr, actor.getFullName(), roleTitle, noteSuffix))
                     .actorId(actor.getId()).actorName(actor.getFullName() + " (" + roleTitle + ")")
@@ -1065,12 +1073,14 @@ public class ShipperServiceImpl implements ShipperService {
                 + (order.getSenderWardName() != null ? ", " + order.getSenderWardName() : "");
         String desc = String.format(
                 "%s (SĐT: %s) đã lấy hàng thành công từ Shop/Người gửi (%s) vào lúc %s%s. Kiện hàng đang trên đường vận chuyển về kho bưu cục để làm thủ tục nhập kho.",
-                shipperDisplayName, phone, order.getSenderName() != null ? order.getSenderName() : "Shop", timeStr, noteSuffix);
+                shipperDisplayName, phone, order.getSenderName() != null ? order.getSenderName() : "Shop", timeStr,
+                noteSuffix);
         return OrderTrackingLog.builder()
                 .trackingCode(cleanCode).status(STATUS_PICKED_UP).locationType("CUSTOMER_ADDRESS")
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
                 .locationName("Địa chỉ người gửi: " + senderAddr).description(desc)
-                .actorId(actor.getId()).actorName(shipperDisplayName + " (Lấy hàng)").deviceInfo(DEVICE_SHIPPER_APP).build();
+                .actorId(actor.getId()).actorName(shipperDisplayName + " (Lấy hàng)").deviceInfo(DEVICE_SHIPPER_APP)
+                .build();
     }
 
     private OrderTrackingLog buildSortingHubLog(Order order, User actor, String cleanCode,
@@ -1078,12 +1088,14 @@ public class ShipperServiceImpl implements ShipperService {
         String whName = resolveWarehouseLabel(resolveTargetWarehouseId(null, actor, order), "Bưu cục / Kho khai thác");
         String desc = String.format(
                 "Đơn hàng đã được nhập kho thành công tại %s vào lúc %s. Người thực hiện nhập kho: %s (%s - SĐT: %s)%s%s. Kiện hàng đã lưu kho an toàn và sẵn sàng phân tuyến phát.",
-                whName, timeStr, actor.getFullName(), roleTitle, phone, buildShipperHandoverNote(order, true), noteSuffix);
+                whName, timeStr, actor.getFullName(), roleTitle, phone, buildShipperHandoverNote(order, true),
+                noteSuffix);
         return OrderTrackingLog.builder()
                 .trackingCode(cleanCode).status(STATUS_AT_SORTING_HUB).locationType(LOC_POST_OFFICE)
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
                 .locationName(LOC_PO_PREFIX + whName).description(desc)
-                .actorId(actor.getId()).actorName(actor.getFullName() + " (" + roleTitle + ")").deviceInfo("POST_OFFICE_PORTAL").build();
+                .actorId(actor.getId()).actorName(actor.getFullName() + " (" + roleTitle + ")")
+                .deviceInfo("POST_OFFICE_PORTAL").build();
     }
 
     private OrderTrackingLog buildDeliveringLog(Order order, User actor, String cleanCode,
@@ -1091,13 +1103,15 @@ public class ShipperServiceImpl implements ShipperService {
         String receiverAddr = (order.getReceiverAddress() != null ? order.getReceiverAddress() : "")
                 + (order.getReceiverWardName() != null ? ", " + order.getReceiverWardName() : "");
         String desc = String.format("%s (SĐT: %s) đang trên đường giao hàng đến người nhận (%s - %s) vào lúc %s%s.",
-                shipperDisplayName, phone, order.getReceiverName() != null ? order.getReceiverName() : NAME_DEFAULT_CUSTOMER,
+                shipperDisplayName, phone,
+                order.getReceiverName() != null ? order.getReceiverName() : NAME_DEFAULT_CUSTOMER,
                 receiverAddr, timeStr, noteSuffix);
         return OrderTrackingLog.builder()
                 .trackingCode(cleanCode).status(STATUS_DELIVERING).locationType(LOC_DELIVERY_POINT)
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
                 .locationName(LOC_RECEIVER_PREFIX + receiverAddr).description(desc)
-                .actorId(actor.getId()).actorName(shipperDisplayName + SUFFIX_DELIVERY_ACTOR).deviceInfo(DEVICE_SHIPPER_APP).build();
+                .actorId(actor.getId()).actorName(shipperDisplayName + SUFFIX_DELIVERY_ACTOR)
+                .deviceInfo(DEVICE_SHIPPER_APP).build();
     }
 
     private OrderTrackingLog buildDeliveredStatusLog(Order order, User actor, String cleanCode,
@@ -1109,7 +1123,8 @@ public class ShipperServiceImpl implements ShipperService {
         return OrderTrackingLog.builder()
                 .trackingCode(cleanCode).status(STATUS_DELIVERED).locationType(LOC_DELIVERY_POINT)
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
-                .locationName(LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
+                .locationName(
+                        LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
                 .description(desc).actorId(actor.getId()).actorName(shipperDisplayName + SUFFIX_DELIVERY_ACTOR)
                 .deviceInfo(DEVICE_SHIPPER_APP).build();
     }
@@ -1124,14 +1139,16 @@ public class ShipperServiceImpl implements ShipperService {
         return OrderTrackingLog.builder()
                 .trackingCode(cleanCode).status(STATUS_DELIVERY_FAILED).locationType(LOC_DELIVERY_POINT)
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
-                .locationName(LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
+                .locationName(
+                        LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
                 .description(desc).actorId(actor.getId()).actorName(shipperDisplayName + SUFFIX_DELIVERY_ACTOR)
                 .deviceInfo(DEVICE_SHIPPER_APP).build();
     }
 
     private OrderTrackingLog buildReturningStatusLog(Order order, User actor, String cleanCode,
             String note, String timeStr, String phone, String roleTitle) {
-        Long whId = actor.getAssignedPostOfficeId() != null ? actor.getAssignedPostOfficeId() : order.getAssignedPostOfficeId();
+        Long whId = actor.getAssignedPostOfficeId() != null ? actor.getAssignedPostOfficeId()
+                : order.getAssignedPostOfficeId();
         Warehouse wh = whId != null ? warehouseRepository.findById(whId).orElse(null) : null;
         String whName = wh != null ? wh.getName() : "Kho bưu cục";
         String desc;
@@ -1178,15 +1195,17 @@ public class ShipperServiceImpl implements ShipperService {
         return OrderTrackingLog.builder()
                 .trackingCode(cleanCode).status(STATUS_RETURNED).locationType("SENDER_ADDRESS")
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
-                .locationName("Địa chỉ người gửi / Shop: " + (order.getSenderAddress() != null ? order.getSenderAddress() : ""))
-                .description(desc).actorId(actor.getId()).actorName(actor.getFullName() + " (" + roleTitle + " - Hoàn hàng thành công)")
+                .locationName("Địa chỉ người gửi / Shop: "
+                        + (order.getSenderAddress() != null ? order.getSenderAddress() : ""))
+                .description(desc).actorId(actor.getId())
+                .actorName(actor.getFullName() + " (" + roleTitle + " - Hoàn hàng thành công)")
                 .deviceInfo("SHIPPER_MOBILE_APP").build();
     }
 
     @Override
     @Transactional
     public OrderResponse scanOutForDelivery(Long shipperId, String trackingCode) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
 
@@ -1245,7 +1264,8 @@ public class ShipperServiceImpl implements ShipperService {
 
     private void validateScanOutDebtLock(Long shipperId) {
         List<Order> cashEligible = getCashEligibleOrdersForShipper(shipperId);
-        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(cashEligible, shipperId, LocalDate.now(), new ArrayList<>());
+        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(cashEligible, shipperId, LocalDate.now(),
+                new ArrayList<>());
         if (pastUnsettledDebt.compareTo(BigDecimal.ZERO) > 0) {
             throw new IllegalStateException(String.format(
                     "KHÓA XUẤT KHO: Bạn đang còn nợ %,d đ tiền thu hộ COD từ các ca ngày trước chưa nộp! Vui lòng hoàn tất nộp tiền cuối ca (qua PayOS VietQR hoặc nộp tiền mặt tại bưu cục) trước khi được lấy đơn mới đi giao.",
@@ -1289,7 +1309,8 @@ public class ShipperServiceImpl implements ShipperService {
         }
         if (STATUS_DELIVERED.equalsIgnoreCase(st)) {
             throw new IllegalStateException(
-                    MSG_ORDER_PREFIX + cleanCode + "] ĐÃ GIAO THÀNH CÔNG cho khách rồi! Không thể xuất kho đi giao lại.");
+                    MSG_ORDER_PREFIX + cleanCode
+                            + "] ĐÃ GIAO THÀNH CÔNG cho khách rồi! Không thể xuất kho đi giao lại.");
         }
         if (!STATUS_AT_SORTING_HUB.equalsIgnoreCase(st)
                 && !STATUS_IN_WAREHOUSE.equalsIgnoreCase(st)
@@ -1326,7 +1347,7 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse smartDispatchOrder(String trackingCode, Long manualShipperId, Long currentUserId) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
 
@@ -1412,7 +1433,8 @@ public class ShipperServiceImpl implements ShipperService {
             return bestShipper;
         }
         return activeShippers.stream()
-                .min(Comparator.comparingLong(s -> orderRepository.countByAssignedShipperIdAndCurrentStatus(s.getId(), STATUS_DELIVERING)))
+                .min(Comparator.comparingLong(
+                        s -> orderRepository.countByAssignedShipperIdAndCurrentStatus(s.getId(), STATUS_DELIVERING)))
                 .orElse(activeShippers.get(0));
     }
 
@@ -1479,7 +1501,7 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public Map<String, Object> sendDeliveryOtp(String trackingCode, Long currentUserId) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
 
@@ -1517,7 +1539,7 @@ public class ShipperServiceImpl implements ShipperService {
             throw new IllegalArgumentException("Thông tin hoàn tất giao hàng không hợp lệ!");
         }
 
-        final String cleanCode = request.getTrackingCode().trim().toUpperCase();
+        final String cleanCode = TrackingCodeUtil.normalize(request.getTrackingCode());
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
 
@@ -1565,8 +1587,10 @@ public class ShipperServiceImpl implements ShipperService {
                 ? "Thanh toán quét mã VietQR động NAPAS thành công"
                 : "Thu tiền mặt trực tiếp";
 
-        String sigLabel = (request.getPodSignatureUrl() != null && !request.getPodSignatureUrl().isBlank()) ? "Đã ký" : "Chưa có";
-        String photoLabel = (request.getPodPhotoUrl() != null && !request.getPodPhotoUrl().isBlank()) ? "Đã chụp" : "Chưa có";
+        String sigLabel = (request.getPodSignatureUrl() != null && !request.getPodSignatureUrl().isBlank()) ? "Đã ký"
+                : "Chưa có";
+        String photoLabel = (request.getPodPhotoUrl() != null && !request.getPodPhotoUrl().isBlank()) ? "Đã chụp"
+                : "Chưa có";
         String latStr = request.getPodLatitude() != null ? String.format("%.6f", request.getPodLatitude()) : "N/A";
         String lngStr = request.getPodLongitude() != null ? String.format("%.6f", request.getPodLongitude()) : "N/A";
         String podDetails = String.format(
@@ -1609,7 +1633,8 @@ public class ShipperServiceImpl implements ShipperService {
         }
     }
 
-    private void updateAssignmentOnDeliverySuccess(String cleanCode, LocalDateTime now, CompleteDeliveryRequest request) {
+    private void updateAssignmentOnDeliverySuccess(String cleanCode, LocalDateTime now,
+            CompleteDeliveryRequest request) {
         assignmentRepository.findByTrackingCode(cleanCode).ifPresent(a -> {
             a.setStatus("SUCCESS");
             a.setCompletedAt(now);
@@ -1640,7 +1665,7 @@ public class ShipperServiceImpl implements ShipperService {
             throw new IllegalArgumentException("Thông tin báo phát thất bại không hợp lệ!");
         }
 
-        final String cleanCode = request.getTrackingCode().trim().toUpperCase();
+        final String cleanCode = TrackingCodeUtil.normalize(request.getTrackingCode());
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
 
@@ -1699,7 +1724,8 @@ public class ShipperServiceImpl implements ShipperService {
                 .status(targetStatus)
                 .locationType(LOC_DELIVERY_POINT)
                 .locationId(order.getAssignedPostOfficeId() != null ? order.getAssignedPostOfficeId() : 1L)
-                .locationName(LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
+                .locationName(
+                        LOC_RECEIVER_PREFIX + (order.getReceiverAddress() != null ? order.getReceiverAddress() : ""))
                 .description(desc)
                 .actorId(shipperId)
                 .actorName(shipperDisplayName + " (Báo thất bại)")
@@ -1714,7 +1740,7 @@ public class ShipperServiceImpl implements ShipperService {
     @Override
     @Transactional
     public OrderResponse scanOutboundForReturn(Long shipperId, String trackingCode) {
-        final String cleanCode = trackingCode != null ? trackingCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
 
@@ -1723,10 +1749,12 @@ public class ShipperServiceImpl implements ShipperService {
 
         String currentStatus = order.getCurrentStatus() != null ? order.getCurrentStatus().toUpperCase() : "";
         if (STATUS_RETURNED.equalsIgnoreCase(currentStatus)) {
-            throw new IllegalStateException(MSG_ORDER_PREFIX + cleanCode + "] ĐÃ ĐƯỢC HOÀN TRẢ VỀ SHOP THÀNH CÔNG rồi! Không thể xuất kho đi trả lại.");
+            throw new IllegalStateException(MSG_ORDER_PREFIX + cleanCode
+                    + "] ĐÃ ĐƯỢC HOÀN TRẢ VỀ SHOP THÀNH CÔNG rồi! Không thể xuất kho đi trả lại.");
         }
         if (STATUS_DELIVERED.equalsIgnoreCase(currentStatus)) {
-            throw new IllegalStateException(MSG_ORDER_PREFIX + cleanCode + "] ĐÃ GIAO THÀNH CÔNG cho người nhận rồi! Không thể chuyển hoàn.");
+            throw new IllegalStateException(
+                    MSG_ORDER_PREFIX + cleanCode + "] ĐÃ GIAO THÀNH CÔNG cho người nhận rồi! Không thể chuyển hoàn.");
         }
 
         int attempts = order.getDeliveryAttempts() != null ? order.getDeliveryAttempts() : 0;
@@ -1757,7 +1785,8 @@ public class ShipperServiceImpl implements ShipperService {
                 timeStr, feeLogNote);
 
         String poName = order.getAssignedPostOfficeId() != null
-                ? warehouseRepository.findById(order.getAssignedPostOfficeId()).map(Warehouse::getName).orElse("Bưu cục phát")
+                ? warehouseRepository.findById(order.getAssignedPostOfficeId()).map(Warehouse::getName)
+                        .orElse("Bưu cục phát")
                 : "Bưu cục phát";
 
         trackingLogRepository.save(OrderTrackingLog.builder()
@@ -1773,7 +1802,8 @@ public class ShipperServiceImpl implements ShipperService {
                 .build());
 
         OrderResponse res = mapToResponse(saved);
-        safeNotifyOrderStatusUpdated(res, STATUS_RETURNING, shipper.getFullName(), "Bưu tá xuất kho lấy hàng đi hoàn trả cho Shop");
+        safeNotifyOrderStatusUpdated(res, STATUS_RETURNING, shipper.getFullName(),
+                "Bưu tá xuất kho lấy hàng đi hoàn trả cho Shop");
         return res;
     }
 
@@ -1791,7 +1821,8 @@ public class ShipperServiceImpl implements ShipperService {
         if (order.getMerchantId() == null) {
             return "";
         }
-        vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(order.getMerchantId()).orElse(null);
+        vn.rikkei.post.entity.MerchantWallet wallet = walletRepository.findByMerchantId(order.getMerchantId())
+                .orElse(null);
         if (wallet != null && wallet.getAvailableBalance() != null
                 && wallet.getAvailableBalance().compareTo(returnFee) >= 0
                 && returnFee.compareTo(BigDecimal.ZERO) > 0) {
@@ -1812,15 +1843,19 @@ public class ShipperServiceImpl implements ShipperService {
 
             order.setIsShopReturnFeeCollected(true);
             order.setReturnFeePaidMethod("WALLET");
-            log.info("🎉 Đã tự động trừ ví Shop {} số tiền {} đ cước hoàn cho đơn {}", order.getMerchantId(), returnFee, cleanCode);
-            return String.format(" [TÀI CHÍNH VÍ SHOP: Đã tự động trừ %s đ cước hoàn hàng từ ví của Shop. Trạng thái: ĐÃ THU CƯỚC HOÀN].",
+            log.info("🎉 Đã tự động trừ ví Shop {} số tiền {} đ cước hoàn cho đơn {}", order.getMerchantId(), returnFee,
+                    cleanCode);
+            return String.format(
+                    " [TÀI CHÍNH VÍ SHOP: Đã tự động trừ %s đ cước hoàn hàng từ ví của Shop. Trạng thái: ĐÃ THU CƯỚC HOÀN].",
                     returnFee.toPlainString());
         }
 
         order.setIsShopReturnFeeCollected(false);
         order.setReturnFeePaidMethod(null);
-        log.info("⚠️ Ví Shop {} không đủ tiền để trừ cước hoàn {} đ cho đơn {}", order.getMerchantId(), returnFee, cleanCode);
-        return String.format(" [TÀI CHÍNH VÍ SHOP: Số dư ví Shop không đủ để trừ cước hoàn (%s đ). Bưu tá cần thu tiền mặt trực tiếp từ chủ Shop khi hoàn hàng].",
+        log.info("⚠️ Ví Shop {} không đủ tiền để trừ cước hoàn {} đ cho đơn {}", order.getMerchantId(), returnFee,
+                cleanCode);
+        return String.format(
+                " [TÀI CHÍNH VÍ SHOP: Số dư ví Shop không đủ để trừ cước hoàn (%s đ). Bưu tá cần thu tiền mặt trực tiếp từ chủ Shop khi hoàn hàng].",
                 returnFee.toPlainString());
     }
 
@@ -1831,7 +1866,7 @@ public class ShipperServiceImpl implements ShipperService {
             throw new IllegalArgumentException("Thông tin hoàn tất chuyển hoàn không hợp lệ!");
         }
 
-        final String cleanCode = request.getTrackingCode().trim().toUpperCase();
+        final String cleanCode = TrackingCodeUtil.normalize(request.getTrackingCode());
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
 
@@ -1840,11 +1875,23 @@ public class ShipperServiceImpl implements ShipperService {
 
         String photo = request.getProofPhotoUrl();
         if (photo == null || photo.trim().isEmpty()) {
-            throw new IllegalArgumentException("Bắt buộc phải chụp ảnh bằng chứng bàn giao hàng hoàn cho Shop/Người gửi để lưu trữ hồ sơ!");
+            throw new IllegalArgumentException(
+                    "Bắt buộc phải chụp ảnh bằng chứng bàn giao hàng hoàn cho Shop/Người gửi để lưu trữ hồ sơ!");
         }
 
         if (STATUS_RETURNED.equalsIgnoreCase(order.getCurrentStatus())) {
-            throw new IllegalStateException(MSG_ORDER_PREFIX + cleanCode + "] đã được xác nhận hoàn hàng thành công trước đó rồi!");
+            throw new IllegalStateException(
+                    MSG_ORDER_PREFIX + cleanCode + "] đã được xác nhận hoàn hàng thành công trước đó rồi!");
+        }
+
+        int attempts = order.getDeliveryAttempts() != null ? order.getDeliveryAttempts() : 0;
+        boolean isReturning = STATUS_RETURNING.equalsIgnoreCase(order.getCurrentStatus());
+        boolean isThreeFailsAtHub = STATUS_AT_SORTING_HUB.equalsIgnoreCase(order.getCurrentStatus()) && attempts >= 3;
+        if (!isReturning && !isThreeFailsAtHub) {
+            throw new IllegalStateException(
+                    MSG_ORDER_PREFIX + cleanCode + "] đang ở trạng thái [" + order.getCurrentStatus()
+                            + "] (số lần giao thất bại: " + attempts
+                            + "), chưa đủ điều kiện hoàn trả Shop! Đơn hàng phải ở trạng thái Đang hoàn trả (RETURNING) hoặc đã giao thất bại >= 3 lần tại kho.");
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -1856,16 +1903,21 @@ public class ShipperServiceImpl implements ShipperService {
         order.setDeliveredAt(now);
         order.setPodPhotoUrl(photo.trim());
         order.setPodReceiverName(receiverAtShop);
-        if (request.getLatitude() != null) order.setPodLatitude(request.getLatitude());
-        if (request.getLongitude() != null) order.setPodLongitude(request.getLongitude());
-        if (request.getNotes() != null && !request.getNotes().isBlank()) order.setNotes(request.getNotes().trim());
+        if (request.getLatitude() != null)
+            order.setPodLatitude(request.getLatitude());
+        if (request.getLongitude() != null)
+            order.setPodLongitude(request.getLongitude());
+        if (request.getNotes() != null && !request.getNotes().isBlank())
+            order.setNotes(request.getNotes().trim());
 
         Order saved = saveOrderAndEvictCache(order);
         updateAssignmentOnReturnComplete(cleanCode, now, photo.trim());
-        recordReturnCompleteLog(saved, shipper, cleanCode, timeStr, receiverAtShop, feeCompletedDesc, request.getNotes());
+        recordReturnCompleteLog(saved, shipper, cleanCode, timeStr, receiverAtShop, feeCompletedDesc,
+                request.getNotes());
 
         OrderResponse res = mapToResponse(saved);
-        safeNotifyOrderStatusUpdated(res, STATUS_RETURNED, shipper.getFullName(), "Đã hoàn trả hàng về Shop thành công");
+        safeNotifyOrderStatusUpdated(res, STATUS_RETURNED, shipper.getFullName(),
+                "Đã hoàn trả hàng về Shop thành công");
         return res;
     }
 
@@ -1944,12 +1996,14 @@ public class ShipperServiceImpl implements ShipperService {
         List<Order> allCashOrders = getCashEligibleOrdersForShipper(targetShipperId);
 
         List<Order> pastUnsettledOrders = new ArrayList<>();
-        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(allCashOrders, targetShipperId, effectiveStart, pastUnsettledOrders);
+        BigDecimal pastUnsettledDebt = computePastUnsettledDebt(allCashOrders, targetShipperId, effectiveStart,
+                pastUnsettledOrders);
 
         List<Order> periodOrders = allCashOrders.stream()
                 .filter(o -> {
                     LocalDateTime ts = resolveCashCollectionTimestamp(o, targetShipperId);
-                    if (ts == null) return false;
+                    if (ts == null)
+                        return false;
                     LocalDate d = ts.toLocalDate();
                     return !d.isBefore(effectiveStart) && !d.isAfter(effectiveEnd);
                 })
@@ -2050,7 +2104,8 @@ public class ShipperServiceImpl implements ShipperService {
             initiatePayOsCashLink(submission, res, request, submissionCode, amountToSubmit);
         } else {
             res.put(KEY_STATUS, STATUS_PENDING);
-            res.put(KEY_MESSAGE, "Đã tạo yêu cầu nộp tiền mặt. Vui lòng bàn giao tiền cho Thủ quỹ bưu cục để xác nhận hoàn tất!");
+            res.put(KEY_MESSAGE,
+                    "Đã tạo yêu cầu nộp tiền mặt. Vui lòng bàn giao tiền cho Thủ quỹ bưu cục để xác nhận hoàn tất!");
         }
 
         cashSubmissionRepository.save(submission);
@@ -2064,8 +2119,8 @@ public class ShipperServiceImpl implements ShipperService {
             BigDecimal feeFromShopPickup,
             BigDecimal unsettled,
             int settledCount,
-            int unsettledCount
-    ) {}
+            int unsettledCount) {
+    }
 
     private CashTotals aggregateCashTotals(List<Order> orders, Long shipperId) {
         BigDecimal totalCod = BigDecimal.ZERO;
@@ -2107,11 +2162,11 @@ public class ShipperServiceImpl implements ShipperService {
                 totalFeeFromShopPickup,
                 totalUnsettled,
                 settledCount,
-                unsettledCount
-        );
+                unsettledCount);
     }
 
-    private List<Order> findUnsettledDeliveredOrdersUpToDate(Long shipperId, LocalDate shiftDate, CashSubmitRequest request) {
+    private List<Order> findUnsettledDeliveredOrdersUpToDate(Long shipperId, LocalDate shiftDate,
+            CashSubmitRequest request) {
         List<Order> unsettled = getCashEligibleOrdersForShipper(shipperId).stream()
                 .filter(o -> {
                     LocalDateTime ts = resolveCashCollectionTimestamp(o, shipperId);
@@ -2182,21 +2237,25 @@ public class ShipperServiceImpl implements ShipperService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bảng kê nộp tiền: " + submissionCode));
 
         if (STATUS_COMPLETED.equalsIgnoreCase(submission.getStatus())) {
-            return buildSubmissionStatusResponse(submissionCode, STATUS_COMPLETED, "Giao dịch nộp tiền đã hoàn tất thành công!");
+            return buildSubmissionStatusResponse(submissionCode, STATUS_COMPLETED,
+                    "Giao dịch nộp tiền đã hoàn tất thành công!");
         }
 
-        if (PAY_METHOD_PAYOS.equalsIgnoreCase(submission.getPaymentMethod()) && submission.getPayosOrderCode() != null) {
+        if (PAY_METHOD_PAYOS.equalsIgnoreCase(submission.getPaymentMethod())
+                && submission.getPayosOrderCode() != null) {
             try {
                 PaymentLink link = payOS.paymentRequests().get(submission.getPayosOrderCode());
                 PaymentLinkStatus linkStatus = link.getStatus();
                 if (PaymentLinkStatus.PAID.equals(linkStatus)) {
                     markSubmissionCompleted(submission, null, "PayOS VietQR Gateway");
-                    return buildSubmissionStatusResponse(submissionCode, STATUS_COMPLETED, "Thanh toán VietQR PayOS thành công!");
+                    return buildSubmissionStatusResponse(submissionCode, STATUS_COMPLETED,
+                            "Thanh toán VietQR PayOS thành công!");
                 }
                 if (PaymentLinkStatus.CANCELLED.equals(linkStatus)) {
                     submission.setStatus(STATUS_CANCELLED);
                     cashSubmissionRepository.save(submission);
-                    return buildSubmissionStatusResponse(submissionCode, STATUS_CANCELLED, "Giao dịch nộp tiền đã bị hủy.");
+                    return buildSubmissionStatusResponse(submissionCode, STATUS_CANCELLED,
+                            "Giao dịch nộp tiền đã bị hủy.");
                 }
             } catch (Exception e) {
                 log.warn("⚠️ Kiểm tra PayOS payment request {}: {}", submission.getPayosOrderCode(), e.getMessage());
@@ -2341,10 +2400,12 @@ public class ShipperServiceImpl implements ShipperService {
         orders.sort(Comparator.comparing(
                 o -> o.getDeliveredAt() != null ? o.getDeliveredAt() : LocalDateTime.MIN));
 
-        BigDecimal remainingPayment = submission.getTotalAmount() != null ? submission.getTotalAmount() : BigDecimal.ZERO;
+        BigDecimal remainingPayment = submission.getTotalAmount() != null ? submission.getTotalAmount()
+                : BigDecimal.ZERO;
         for (Order order : orders) {
             BigDecimal orderCashTotal = computeOrderCashTotal(order);
-            BigDecimal alreadySettled = order.getSettledCashAmount() != null ? order.getSettledCashAmount() : BigDecimal.ZERO;
+            BigDecimal alreadySettled = order.getSettledCashAmount() != null ? order.getSettledCashAmount()
+                    : BigDecimal.ZERO;
             BigDecimal neededForOrder = orderCashTotal.subtract(alreadySettled);
 
             if (neededForOrder.compareTo(BigDecimal.ZERO) <= 0) {

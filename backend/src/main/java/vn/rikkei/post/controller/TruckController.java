@@ -22,7 +22,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/trucks")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'TRUCK_DRIVER')")
+@PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER', 'TRUCK_DRIVER')")
 public class TruckController {
 
     private final TruckService truckService;
@@ -79,7 +79,7 @@ public class TruckController {
     }
 
     @PostMapping("/{id}/assign-driver")
-    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<TruckResponse>> assignDriver(
             @PathVariable Long id,
             @RequestBody Map<String, Long> payload,

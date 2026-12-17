@@ -20,6 +20,7 @@ public interface OrderService {
     BatchOrderResponse createBatchOrders(BatchOrderRequest request, Long merchantId);
     OrderResponse getOrderByTrackingCode(String trackingCode);
     Page<OrderResponse> getMerchantOrders(Long merchantId, String status, Pageable pageable);
+    Page<OrderResponse> getMerchantOrders(Long merchantId, String status, LocalDate startDate, LocalDate endDate, Pageable pageable);
     DashboardStatsResponse getDashboardStats(Long merchantId);
     DashboardStatsResponse getDashboardStats(CustomUserDetails currentUser, LocalDate startDate, LocalDate endDate);
     List<vn.rikkei.post.entity.Order> getOverdueOrdersForScope(CustomUserDetails currentUser);

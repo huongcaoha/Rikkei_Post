@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form } from 'antd';
-import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin } from 'lucide-react';
+import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker } from 'antd';
+import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar } from 'lucide-react';
+import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
 import { shipperApi } from '../api/shipper';
@@ -18,6 +19,7 @@ export const OrdersListPage: React.FC = () => {
   const [pageSize, setPageSize] = useState<number>(10);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<Dayjs | null>(() => dayjs());
 
   // Trạng thái modal quét mã liên tục không cần xác nhận
   const [quickScannerOpen, setQuickScannerOpen] = useState<boolean>(false);
@@ -36,13 +38,24 @@ export const OrdersListPage: React.FC = () => {
   const isPostOfficeManager = userRoles.includes('ROLE_POST_OFFICE_MANAGER');
   const isWarehouseStaff = userRoles.includes('ROLE_WAREHOUSE_STAFF');
   const isShipper = userRoles.includes('ROLE_SHIPPER');
+  const isDispatcher = userRoles.includes('ROLE_DISPATCHER');
+  const isSecurityGuard = userRoles.includes('ROLE_SECURITY_GUARD') || userRoles.includes('ROLE_SECURITY');
   const isStaffOrAdmin = userRoles.some((r) =>
-    ['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_SHIPPER', 'ROLE_WAREHOUSE_STAFF'].includes(r)
+    [
+      'ROLE_ADMIN',
+      'ROLE_BRANCH_MANAGER',
+      'ROLE_POST_OFFICE_MANAGER',
+      'ROLE_SHIPPER',
+      'ROLE_WAREHOUSE_STAFF',
+      'ROLE_DISPATCHER',
+      'ROLE_SECURITY_GUARD',
+      'ROLE_SECURITY',
+    ].includes(r)
   );
   // Chỉ Shop / Khách hàng thuần túy mới được tạo đơn hàng theo chỉ đạo
-  const canCreateOrder = userRoles.includes('ROLE_MERCHANT') && !isStaffOrAdmin;
-  // Bưu tá và các cấp quản lý bưu cục/kho có quyền cập nhật trạng thái đơn hàng
-  const canUpdateStatus = isStaffOrAdmin;
+  const canCreateOrder = (userRoles.includes('ROLE_MERCHANT') || userRoles.includes('ROLE_CUSTOMER')) && !isStaffOrAdmin;
+  // Bưu tá và các cấp quản lý bưu cục/kho có quyền cập nhật trạng thái đơn hàng (trừ bảo vệ)
+  const canUpdateStatus = isStaffOrAdmin && !isSecurityGuard;
   // Chỉ nhân viên kho hoặc quản lý mới có quyền xác nhận đơn đã nhập kho (AT_SORTING_HUB)
   const canInboundWarehouse = isAdmin || isBranchManager || isPostOfficeManager || isWarehouseStaff;
 
@@ -56,7 +69,7 @@ export const OrdersListPage: React.FC = () => {
     return () => {
       window.removeEventListener('rikkei-order-updated', handleOrderUpdated);
     };
-  }, [page, pageSize, statusFilter]);
+  }, [page, pageSize, statusFilter, selectedDate]);
 
   // Lắng nghe cập nhật đơn hàng realtime qua WebSocket
   useOrderWebSocket({
@@ -69,7 +82,8 @@ export const OrdersListPage: React.FC = () => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const res = await orderApi.getMyOrders(page, pageSize, statusFilter);
+      const dateStr = selectedDate ? selectedDate.format('YYYY-MM-DD') : undefined;
+      const res = await orderApi.getMyOrders(page, pageSize, statusFilter, dateStr, dateStr);
       setOrders(res.content);
       setTotal(res.totalElements);
     } catch (err: any) {
@@ -381,7 +395,7 @@ export const OrdersListPage: React.FC = () => {
 
       <Card className="rounded-2xl border-gray-200 shadow-xs">
         {/* Filter Bar */}
-        <div className="flex flex-col md:flex-row gap-3 mb-4">
+        <div className="flex flex-wrap items-center gap-3 mb-4">
           <Input
             placeholder="Tìm theo mã vận đơn, người nhận, số điện thoại..."
             prefix={<Search size={16} className="text-gray-400 mr-1" />}
@@ -410,6 +424,54 @@ export const OrdersListPage: React.FC = () => {
               { value: 'RETURNED', label: 'Đã hoàn về Shop' },
             ]}
           />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <DatePicker
+              format="DD/MM/YYYY"
+              value={selectedDate}
+              onChange={(d) => {
+                setSelectedDate(d);
+                setPage(0);
+              }}
+              placeholder="Chọn ngày (DD/MM/YYYY)"
+              allowClear
+              suffixIcon={<Calendar size={14} className="text-gray-400" />}
+              className="w-44 rounded-lg"
+            />
+            <Button
+              size="small"
+              type={selectedDate && selectedDate.isSame(dayjs(), 'day') ? 'primary' : 'default'}
+              onClick={() => {
+                setSelectedDate(dayjs());
+                setPage(0);
+              }}
+              className={selectedDate && selectedDate.isSame(dayjs(), 'day') ? 'bg-red-600 border-red-600' : ''}
+            >
+              Hôm nay
+            </Button>
+            <Button
+              size="small"
+              type={selectedDate && selectedDate.isSame(dayjs().subtract(1, 'day'), 'day') ? 'primary' : 'default'}
+              onClick={() => {
+                setSelectedDate(dayjs().subtract(1, 'day'));
+                setPage(0);
+              }}
+              className={selectedDate && selectedDate.isSame(dayjs().subtract(1, 'day'), 'day') ? 'bg-red-600 border-red-600' : ''}
+            >
+              Hôm qua
+            </Button>
+            <Button
+              size="small"
+              type={!selectedDate ? 'primary' : 'default'}
+              onClick={() => {
+                setSelectedDate(null);
+                setPage(0);
+              }}
+              className={!selectedDate ? 'bg-gray-800 border-gray-800' : ''}
+            >
+              Tất cả ngày
+            </Button>
+          </div>
         </div>
 
         {/* Desktop View (>= md): Ant Design Table */}

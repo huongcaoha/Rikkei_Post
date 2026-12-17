@@ -2,6 +2,7 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.dto.wms.*;
@@ -9,6 +10,7 @@ import vn.rikkei.post.entity.*;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.MasterBagService;
 import vn.rikkei.post.util.RandomCodeUtil;
+import vn.rikkei.post.util.TrackingCodeUtil;
 import vn.rikkei.post.service.WebSocketNotificationService;
 
 import java.math.BigDecimal;
@@ -33,6 +35,8 @@ public class MasterBagServiceImpl implements MasterBagService {
         private static final String STATUS_UNSEALED = "UNSEALED";
         private static final String STATUS_RECEIVED = "RECEIVED";
         private static final String STATUS_IN_WAREHOUSE = "IN_WAREHOUSE";
+        private static final Set<String> ELIGIBLE_BAG_ORDER_STATUSES = Set.of(
+                        "CREATED", "PICKED_UP", "AT_SORTING_HUB", STATUS_IN_WAREHOUSE, "DELIVERY_FAILED");
         private static final String PREFIX_BAG = "Bao tải [";
         private static final String FIELD_BAG_CODE = "bagCode";
         private static final String FIELD_SEAL_NUMBER = "sealNumber";
@@ -106,6 +110,11 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 : ("SEAL-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd")) + "-"
                                                 + RandomCodeUtil.nextFourDigits());
 
+                User actor = userId != null ? userRepository.findById(userId).orElse(null) : null;
+                if (actor != null) {
+                        validateActorCanOperateOriginWarehouse(actor, origin);
+                }
+
                 MasterBag bag = MasterBag.builder()
                                 .bagCode(bagCode)
                                 .originWarehouse(origin)
@@ -126,7 +135,7 @@ public class MasterBagServiceImpl implements MasterBagService {
                 MasterBag saved = masterBagRepository.save(bag);
 
                 if (request.getTrackingCodes() != null && !request.getTrackingCodes().isEmpty()) {
-                        saved = populateInitialBagItems(saved, request.getTrackingCodes(), origin, dest, bagCode, sealNumber, userId);
+                        saved = populateInitialBagItems(saved, request.getTrackingCodes(), origin, dest, bagCode, sealNumber, userId, actor);
                 }
 
                 log.info("Đã tạo bao tải mới mã {} kẹp chì {} từ {} tới {}", bagCode, sealNumber, origin.getName(),
@@ -144,18 +153,29 @@ public class MasterBagServiceImpl implements MasterBagService {
                         Warehouse dest,
                         String bagCode,
                         String sealNumber,
-                        Long userId) {
+                        Long userId,
+                        User actor) {
                 int totalItems = 0;
                 BigDecimal totalWeightKg = BigDecimal.ZERO;
                 List<BagItem> items = new ArrayList<>();
+                Set<String> seenCodes = new HashSet<>();
 
                 for (String rawCode : trackingCodes) {
                         if (rawCode == null || rawCode.isBlank()) {
                                 continue;
                         }
-                        String trackingCode = rawCode.trim().toUpperCase();
+                        String trackingCode = TrackingCodeUtil.normalize(rawCode);
+                        if (trackingCode.isBlank()) {
+                                continue;
+                        }
+                        if (!seenCodes.add(trackingCode)) {
+                                throw new IllegalArgumentException(
+                                                "Mã vận đơn [" + trackingCode + "] bị trùng lặp trong danh sách quét đóng bao!");
+                        }
                         Order order = orderRepository.findByTrackingCode(trackingCode)
                                         .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + trackingCode));
+
+                        validateOrderCanBeAddedToBag(order, bag, actor);
 
                         int weight = order.getBillableWeightGram() != null ? order.getBillableWeightGram() : 500;
                         BagItem item = BagItem.builder()
@@ -180,9 +200,16 @@ public class MasterBagServiceImpl implements MasterBagService {
 
                 bag.setTotalItems(totalItems);
                 bag.setTotalWeightKg(totalWeightKg);
-                bag.setStatus(STATUS_SEALED);
-                bag.setSealedAt(LocalDateTime.now());
-                bag.setItems(items);
+                if (totalItems > 0) {
+                        bag.setStatus(STATUS_SEALED);
+                        bag.setSealedAt(LocalDateTime.now());
+                }
+                if (bag.getItems() == null) {
+                        bag.setItems(new ArrayList<>(items));
+                } else {
+                        bag.getItems().clear();
+                        bag.getItems().addAll(items);
+                }
                 return masterBagRepository.save(bag);
         }
 
@@ -243,6 +270,12 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Override
         @Transactional
         public MasterBagResponse addItemToBag(Long bagId, AddBagItemRequest request) {
+                return addItemToBag(bagId, request, null);
+        }
+
+        @Override
+        @Transactional
+        public MasterBagResponse addItemToBag(Long bagId, AddBagItemRequest request, Long userId) {
                 MasterBag bag = masterBagRepository.findById(bagId)
                                 .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
 
@@ -252,7 +285,10 @@ public class MasterBagServiceImpl implements MasterBagService {
                                                         + bag.getStatus() + "), không thể thêm kiện!");
                 }
 
-                String trackingCode = request.getTrackingCode().trim().toUpperCase();
+                String trackingCode = TrackingCodeUtil.normalize(request != null ? request.getTrackingCode() : null);
+                if (trackingCode.isBlank()) {
+                        throw new IllegalArgumentException("Vui lòng nhập hoặc quét mã vận đơn hợp lệ!");
+                }
 
                 if (bagItemRepository.existsByMasterBagIdAndTrackingCode(bagId, trackingCode)) {
                         throw new IllegalArgumentException(
@@ -262,6 +298,9 @@ public class MasterBagServiceImpl implements MasterBagService {
                 Order order = orderRepository.findByTrackingCode(trackingCode)
                                 .orElseThrow(() -> new IllegalArgumentException(
                                                 ERR_ORDER_NOT_FOUND + trackingCode));
+
+                User actor = userId != null ? userRepository.findById(userId).orElse(null) : null;
+                validateOrderCanBeAddedToBag(order, bag, actor);
 
                 int weight = order.getBillableWeightGram() != null ? order.getBillableWeightGram() : 500;
 
@@ -287,6 +326,11 @@ public class MasterBagServiceImpl implements MasterBagService {
                 masterBagRepository.save(bag);
 
                 // Ghi log hành trình đơn hàng
+                Long effectiveActorId = userId != null ? userId
+                                : (bag.getSealedByUserId() != null ? bag.getSealedByUserId() : 1L);
+                String effectiveActorName = actor != null && actor.getFullName() != null
+                                ? actor.getFullName()
+                                : "Nhân viên Bàn Đóng bao";
                 OrderTrackingLog trackingLog = OrderTrackingLog.builder()
                                 .trackingCode(trackingCode)
                                 .status(STATUS_IN_WAREHOUSE)
@@ -298,8 +342,8 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 .description(String.format(
                                                 "Đã quét gom vào Bao tải gom hàng [%s] chuẩn bị gửi tới [%s]",
                                                 bag.getBagCode(), bag.getDestWarehouse().getName()))
-                                .actorId(bag.getSealedByUserId() != null ? bag.getSealedByUserId() : 1L)
-                                .actorName("Nhân viên Bàn Đóng bao")
+                                .actorId(effectiveActorId)
+                                .actorName(effectiveActorName)
                                 .build();
                 trackingLogRepository.save(trackingLog);
 
@@ -307,6 +351,104 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 String.format("Kiện hàng đã gom vào bao tải [%s]", bag.getBagCode()));
 
                 return mapToResponse(bag);
+        }
+
+        private void validateOrderCanBeAddedToBag(Order order, MasterBag bag, User actor) {
+                if (!STATUS_OPEN.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(
+                                        PREFIX_BAG + bag.getBagCode() + "] đã được niêm phong/kẹp chì ("
+                                                        + bag.getStatus() + "), không thể thêm kiện!");
+                }
+                Warehouse originWarehouse = bag.getOriginWarehouse();
+                if (originWarehouse == null || originWarehouse.getId() == null) {
+                        throw new IllegalStateException("Bao tải chưa xác định kho/bưu cục xuất phát!");
+                }
+
+                if (actor != null) {
+                        validateActorCanOperateOriginWarehouse(actor, originWarehouse);
+                }
+
+                if (order.getAssignedPostOfficeId() == null) {
+                        throw new IllegalStateException(String.format(
+                                        "Đơn hàng [%s] chưa xác định được bưu cục/kho hiện tại (assignedPostOfficeId trống), không thể đóng vào bao!",
+                                        order.getTrackingCode()));
+                }
+
+                if (!order.getAssignedPostOfficeId().equals(originWarehouse.getId())) {
+                        String orderPoName = warehouseRepository.findById(order.getAssignedPostOfficeId())
+                                        .map(Warehouse::getName)
+                                        .orElse("Bưu cục ID #" + order.getAssignedPostOfficeId());
+                        throw new IllegalArgumentException(String.format(
+                                        "Đơn hàng [%s] hiện đang ở [%s], KHÔNG khớp với bưu cục đóng bao [%s]! Không thể cho vào bao.",
+                                        order.getTrackingCode(), orderPoName, originWarehouse.getName()));
+                }
+
+                String statusUpper = order.getCurrentStatus() != null
+                                ? order.getCurrentStatus().trim().toUpperCase()
+                                : "";
+                if (!ELIGIBLE_BAG_ORDER_STATUSES.contains(statusUpper)) {
+                        throw new IllegalStateException(String.format(
+                                        "Đơn hàng [%s] đang ở trạng thái [%s], không thể quét đóng vào bao!",
+                                        order.getTrackingCode(), order.getCurrentStatus()));
+                }
+
+                Long currentBagId = bag.getId() != null ? bag.getId() : -1L;
+                List<BagItem> activeInOtherBags = bagItemRepository.findActiveItemsByTrackingCodeInOtherBags(
+                                order.getTrackingCode(), currentBagId);
+                if (activeInOtherBags != null) {
+                        for (BagItem activeItem : activeInOtherBags) {
+                                MasterBag otherBag = activeItem.getMasterBag();
+                                if (otherBag == null) {
+                                        continue;
+                                }
+                                // Nếu bao trước đã quét nhập kho (ARRIVED_AT_HUB) tại chính kho xuất phát hiện tại,
+                                // cho phép chia chọn đóng tiếp vào bao mới đi chặng tiếp theo mà không bắt buộc cắt chì trước.
+                                boolean arrivedAtCurrentOriginHub = STATUS_ARRIVED_AT_HUB.equalsIgnoreCase(otherBag.getStatus())
+                                                && otherBag.getDestWarehouse() != null
+                                                && originWarehouse.getId().equals(otherBag.getDestWarehouse().getId());
+                                if (!arrivedAtCurrentOriginHub) {
+                                        String otherBagCode = otherBag.getBagCode() != null ? otherBag.getBagCode() : "khác";
+                                        throw new IllegalStateException(String.format(
+                                                        "Đơn hàng [%s] đã được đóng trong bao tải [%s] rồi!",
+                                                        order.getTrackingCode(), otherBagCode));
+                                }
+                        }
+                }
+        }
+
+        private void validateActorCanOperateOriginWarehouse(User actor, Warehouse originWarehouse) {
+                boolean isAdmin = hasRole(actor, "ROLE_ADMIN");
+                boolean isBranchManager = hasRole(actor, "ROLE_BRANCH_MANAGER");
+                if (!isAdmin && !isBranchManager) {
+                        if (actor.getAssignedPostOfficeId() == null) {
+                                throw new IllegalStateException(
+                                                "Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét đơn đóng bao!");
+                        }
+                        if (!actor.getAssignedPostOfficeId().equals(originWarehouse.getId())) {
+                                throw new AccessDeniedException(
+                                                "Bạn chỉ được phép quét đơn vào bao tại bưu cục được phân công!");
+                        }
+                        return;
+                }
+                if (isBranchManager && !isAdmin) {
+                        if (actor.getAssignedPostOfficeId() != null
+                                        && !actor.getAssignedPostOfficeId().equals(originWarehouse.getId())) {
+                                throw new AccessDeniedException(
+                                                "Bạn chỉ được phép quét đơn vào bao tại bưu cục được phân công!");
+                        }
+                        if (actor.getAssignedPostOfficeId() == null
+                                        && actor.getManagedProvinceId() != null
+                                        && originWarehouse.getProvinceId() != null
+                                        && !actor.getManagedProvinceId().equals(originWarehouse.getProvinceId())) {
+                                throw new AccessDeniedException(
+                                                "Bạn chỉ được phép đóng bao tại bưu cục/kho thuộc chi nhánh tỉnh quản lý!");
+                        }
+                }
+        }
+
+        private boolean hasRole(User user, String roleName) {
+                return user != null && user.getRoles() != null && user.getRoles().stream()
+                                .anyMatch(r -> roleName.equalsIgnoreCase(r.getRoleName()));
         }
 
         @Override
@@ -319,9 +461,8 @@ public class MasterBagServiceImpl implements MasterBagService {
                         throw new IllegalStateException("Bao tải đã niêm phong, không thể gỡ kiện hàng!");
                 }
 
-                String cleanCode = trackingCode.trim().toUpperCase();
-                BagItem item = bagItemRepository.findByTrackingCode(cleanCode)
-                                .filter(i -> i.getMasterBag().getId().equals(bagId))
+                String cleanCode = TrackingCodeUtil.normalize(trackingCode);
+                BagItem item = bagItemRepository.findByMasterBagIdAndTrackingCode(bagId, cleanCode)
                                 .orElseThrow(() -> new IllegalArgumentException(
                                                 "Không tìm thấy kiện hàng " + cleanCode + " trong bao"));
 
@@ -396,6 +537,18 @@ public class MasterBagServiceImpl implements MasterBagService {
         public MasterBagResponse unsealBag(Long bagId, Long userId) {
                 MasterBag bag = masterBagRepository.findById(bagId)
                                 .orElseThrow(() -> new IllegalArgumentException(ERR_BAG_NOT_FOUND + bagId));
+
+                if (!STATUS_SEALED.equalsIgnoreCase(bag.getStatus())
+                                && !STATUS_ARRIVED_AT_HUB.equalsIgnoreCase(bag.getStatus())) {
+                        throw new IllegalStateException(
+                                        PREFIX_BAG + bag.getBagCode() + "] đang ở trạng thái [" + bag.getStatus()
+                                                        + "], chỉ có thể cắt chì mở bao khi bao đã niêm phong hoặc đã đến kho Hub!");
+                }
+
+                User actor = userId != null ? userRepository.findById(userId).orElse(null) : null;
+                if (actor != null) {
+                        validateActorCanUnsealBag(actor, bag);
+                }
 
                 bag.setStatus(STATUS_UNSEALED);
                 masterBagRepository.save(bag);
@@ -519,7 +672,7 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Override
         @Transactional
         public MasterBagResponse driverScanTransit(String bagCode, Long driverId) {
-                final String cleanCode = bagCode != null ? bagCode.trim().toUpperCase() : "";
+                final String cleanCode = TrackingCodeUtil.normalize(bagCode);
                 MasterBag bag = masterBagRepository.findByBagCode(cleanCode)
                                 .or(() -> masterBagRepository.findBySealNumber(cleanCode))
                                 .orElseThrow(() -> new IllegalArgumentException(
@@ -669,7 +822,13 @@ public class MasterBagServiceImpl implements MasterBagService {
         @Override
         @Transactional
         public MasterBagResponse hubScanInbound(String bagCode, Long hubWarehouseId, Long operatorId) {
-                final String cleanCode = bagCode != null ? bagCode.trim().toUpperCase() : "";
+                if (hubWarehouseId == null) {
+                        throw new IllegalArgumentException("Vui lòng chọn kho Hub nhập bao!");
+                }
+                final String cleanCode = TrackingCodeUtil.normalize(bagCode);
+                if (cleanCode.isBlank()) {
+                        throw new IllegalArgumentException("Vui lòng nhập hoặc quét mã bao tải hợp lệ!");
+                }
                 MasterBag bag = masterBagRepository.findByBagCode(cleanCode)
                                 .or(() -> masterBagRepository.findBySealNumber(cleanCode))
                                 .orElseThrow(() -> new IllegalArgumentException(
@@ -682,6 +841,26 @@ public class MasterBagServiceImpl implements MasterBagService {
                 Warehouse hub = warehouseRepository.findById(hubWarehouseId)
                                 .orElseThrow(() -> new IllegalArgumentException(
                                                 "Không tìm thấy kho Hub ID: " + hubWarehouseId));
+
+                boolean isAdmin = hasRole(operator, "ROLE_ADMIN");
+                boolean isBranchManager = hasRole(operator, "ROLE_BRANCH_MANAGER");
+                if (!isAdmin && !isBranchManager) {
+                        if (operator.getAssignedPostOfficeId() == null) {
+                                throw new IllegalStateException(
+                                                "Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét nhập kho bao tải!");
+                        }
+                        if (!operator.getAssignedPostOfficeId().equals(hubWarehouseId)) {
+                                throw new AccessDeniedException(
+                                                "Bạn chỉ được phép quét nhập kho bao tải tại bưu cục/kho được phân công!");
+                        }
+                }
+                if (isBranchManager && !isAdmin && operator.getAssignedPostOfficeId() == null
+                                && operator.getManagedProvinceId() != null
+                                && hub.getProvinceId() != null
+                                && !operator.getManagedProvinceId().equals(hub.getProvinceId())) {
+                        throw new AccessDeniedException(
+                                        "Bạn chỉ được phép quét nhập kho bao tải tại kho thuộc chi nhánh tỉnh quản lý!");
+                }
 
                 if (STATUS_ARRIVED_AT_HUB.equalsIgnoreCase(bag.getStatus())) {
                         throw new IllegalStateException(PREFIX_BAG + bag.getBagCode()
@@ -717,6 +896,22 @@ public class MasterBagServiceImpl implements MasterBagService {
 
                 List<BagItem> items = bagItemRepository.findByMasterBagIdOrderByScannedAtDesc(saved.getId());
                 List<String> trackingCodes = items.stream().map(BagItem::getTrackingCode).toList();
+
+                // Đồng bộ ngay trạng thái và bưu cục/kho hiện tại của đơn hàng về Hub tiếp nhận
+                // (không phụ thuộc độ trễ của Kafka consumer), giúp có thể chia chọn/đóng bao chặng tiếp theo ngay lập tức.
+                for (String tc : trackingCodes) {
+                        orderRepository.findByTrackingCode(tc).ifPresent(order -> {
+                                order.setCurrentStatus("AT_SORTING_HUB");
+                                order.setAssignedPostOfficeId(hub.getId());
+                                order.setAssignedShipperId(null);
+                                order.setAssignedShipperName(null);
+                                order.setAssignedShipperPhone(null);
+                                orderRepository.save(order);
+                                if (redisService != null) {
+                                        redisService.evictOrderCache(order.getTrackingCode());
+                                }
+                        });
+                }
 
                 // Bắn sự kiện qua KAFKA để chuyển toàn bộ trạng thái đơn hàng trong bao tải về
                 // đang ở kho trung chuyển hiện tại
@@ -864,6 +1059,38 @@ public class MasterBagServiceImpl implements MasterBagService {
                                 .createdAt(bag.getCreatedAt())
                                 .items(itemDtos)
                                 .build();
+        }
+
+        private void validateActorCanUnsealBag(User actor, MasterBag bag) {
+                boolean isAdmin = hasRole(actor, "ROLE_ADMIN");
+                boolean isBranchManager = hasRole(actor, "ROLE_BRANCH_MANAGER");
+                Long destWhId = bag.getDestWarehouse() != null ? bag.getDestWarehouse().getId() : null;
+                Long originWhId = bag.getOriginWarehouse() != null ? bag.getOriginWarehouse().getId() : null;
+                if (!isAdmin && !isBranchManager) {
+                        if (actor.getAssignedPostOfficeId() == null) {
+                                throw new IllegalStateException(
+                                                "Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể cắt chì mở bao!");
+                        }
+                        boolean matchesDest = actor.getAssignedPostOfficeId().equals(destWhId);
+                        boolean matchesOriginWhenSealed = STATUS_SEALED.equalsIgnoreCase(bag.getStatus())
+                                        && actor.getAssignedPostOfficeId().equals(originWhId);
+                        if (!matchesDest && !matchesOriginWhenSealed) {
+                                throw new AccessDeniedException(
+                                                "Bạn không có quyền cắt chì mở bao tải không thuộc kho/bưu cục được phân công!");
+                        }
+                        return;
+                }
+                if (isBranchManager && !isAdmin && actor.getManagedProvinceId() != null) {
+                        Integer destProv = bag.getDestWarehouse() != null ? bag.getDestWarehouse().getProvinceId() : null;
+                        Integer originProv = bag.getOriginWarehouse() != null ? bag.getOriginWarehouse().getProvinceId() : null;
+                        boolean matchesDestProv = actor.getManagedProvinceId().equals(destProv);
+                        boolean matchesOriginProvWhenSealed = STATUS_SEALED.equalsIgnoreCase(bag.getStatus())
+                                        && actor.getManagedProvinceId().equals(originProv);
+                        if (destProv != null && !matchesDestProv && !matchesOriginProvWhenSealed) {
+                                throw new AccessDeniedException(
+                                                "Bạn chỉ được phép cắt chì mở bao tải thuộc chi nhánh tỉnh quản lý!");
+                        }
+                }
         }
 
         private synchronized String generateUniqueBagCode() {

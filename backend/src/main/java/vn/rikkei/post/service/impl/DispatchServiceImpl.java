@@ -14,6 +14,7 @@ import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.DispatchService;
 import vn.rikkei.post.service.WebSocketNotificationService;
 import vn.rikkei.post.util.RandomCodeUtil;
+import vn.rikkei.post.util.TrackingCodeUtil;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -31,9 +32,10 @@ public class DispatchServiceImpl implements DispatchService {
     private static final String ROLE_BRANCH_MANAGER = "ROLE_BRANCH_MANAGER";
     private static final String ROLE_POST_OFFICE_MANAGER = "ROLE_POST_OFFICE_MANAGER";
     private static final String ROLE_WAREHOUSE_STAFF = "ROLE_WAREHOUSE_STAFF";
+    private static final String ROLE_DISPATCHER = "ROLE_DISPATCHER";
     private static final String ROLE_TRUCK_DRIVER = "ROLE_TRUCK_DRIVER";
     private static final List<String> MANAGER_OR_ADMIN_ROLES = List.of(
-            ROLE_ADMIN, ROLE_BRANCH_MANAGER, ROLE_POST_OFFICE_MANAGER, ROLE_WAREHOUSE_STAFF);
+            ROLE_ADMIN, ROLE_BRANCH_MANAGER, ROLE_POST_OFFICE_MANAGER, ROLE_WAREHOUSE_STAFF, ROLE_DISPATCHER);
 
     private static final String STATUS_COMPLETED = "COMPLETED";
     private static final String STATUS_CANCELLED = "CANCELLED";
@@ -163,11 +165,11 @@ public class DispatchServiceImpl implements DispatchService {
     public DispatchOrderResponse createDispatchOrder(CreateDispatchOrderRequest request, Long userId,
             List<String> userRoles) {
         boolean isAuthorized = userRoles != null && userRoles.stream()
-                .anyMatch(r -> List.of(ROLE_ADMIN, ROLE_BRANCH_MANAGER, ROLE_POST_OFFICE_MANAGER)
+                .anyMatch(r -> List.of(ROLE_ADMIN, ROLE_BRANCH_MANAGER, ROLE_POST_OFFICE_MANAGER, ROLE_DISPATCHER)
                         .contains(r.toUpperCase()));
         if (!isAuthorized) {
             throw new org.springframework.security.access.AccessDeniedException(
-                    "Chỉ có Quản lý kho Hub trở lên (Admin, Quản lý chi nhánh, Quản lý bưu cục/Hub) mới có quyền tạo lệnh điều vận!");
+                    "Chỉ có Quản lý kho Hub / Điều phối viên trở lên (Admin, Quản lý chi nhánh, Quản lý bưu cục/Hub, Điều phối viên) mới có quyền tạo lệnh điều vận!");
         }
 
         Warehouse origin = warehouseRepository.findById(request.getOriginWarehouseId())
@@ -187,8 +189,8 @@ public class DispatchServiceImpl implements DispatchService {
                 ? truckRepository.findById(request.getTruckId()).orElse(null)
                 : null;
 
-        boolean isAdmin = userRoles.contains(ROLE_ADMIN);
-        validateDispatchCreatorScope(isAdmin, creator, origin, driver, truck);
+        boolean isAdmin = userRoles.stream().anyMatch(ROLE_ADMIN::equalsIgnoreCase);
+        validateDispatchCreatorScope(isAdmin, userRoles, creator, origin, driver, truck);
 
         String dispatchCode = generateUniqueDispatchCode();
         LocalDateTime departureTime = request.getDepartureTime() != null ? request.getDepartureTime()
@@ -225,8 +227,20 @@ public class DispatchServiceImpl implements DispatchService {
         return mapToResponse(saved);
     }
 
-    private void validateDispatchCreatorScope(boolean isAdmin, User creator, Warehouse origin, User driver, Truck truck) {
-        if (isAdmin || creator == null || creator.getAssignedPostOfficeId() == null) {
+    private void validateDispatchCreatorScope(boolean isAdmin, List<String> userRoles, User creator, Warehouse origin, User driver, Truck truck) {
+        if (isAdmin || creator == null) {
+            return;
+        }
+        boolean isBranchManager = (userRoles != null && userRoles.stream().anyMatch(ROLE_BRANCH_MANAGER::equalsIgnoreCase))
+                || (creator.getRoles() != null && creator.getRoles().stream()
+                        .anyMatch(r -> ROLE_BRANCH_MANAGER.equalsIgnoreCase(r.getRoleName())));
+        if (creator.getAssignedPostOfficeId() == null) {
+            if (isBranchManager && creator.getManagedProvinceId() != null
+                    && origin.getProvinceId() != null
+                    && !creator.getManagedProvinceId().equals(origin.getProvinceId())) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Bạn chỉ được phép khởi tạo lệnh điều vận xuất phát từ kho thuộc chi nhánh tỉnh quản lý!");
+            }
             return;
         }
         Long managedWhId = creator.getAssignedPostOfficeId();
@@ -269,7 +283,12 @@ public class DispatchServiceImpl implements DispatchService {
         saved.setTotalBags(bagCount);
         saved.setTotalItems(totalItems);
         saved.setTotalWeightKg(totalWeight);
-        saved.setItems(items);
+        if (saved.getItems() == null) {
+            saved.setItems(new ArrayList<>(items));
+        } else {
+            saved.getItems().clear();
+            saved.getItems().addAll(items);
+        }
         return bagCount;
     }
 
@@ -277,7 +296,10 @@ public class DispatchServiceImpl implements DispatchService {
         if (rawCode == null || rawCode.isBlank()) {
             return null;
         }
-        String cleanCode = rawCode.trim().toUpperCase();
+        String cleanCode = TrackingCodeUtil.normalize(rawCode);
+        if (cleanCode.isBlank()) {
+            return null;
+        }
         MasterBag bag = masterBagRepository.findByBagCode(cleanCode)
                 .or(() -> masterBagRepository.findBySealNumber(cleanCode))
                 .orElseThrow(() -> new IllegalArgumentException(
@@ -392,7 +414,10 @@ public class DispatchServiceImpl implements DispatchService {
             if (rawCode == null || rawCode.isBlank()) {
                 continue;
             }
-            String cleanCode = rawCode.trim().toUpperCase();
+            String cleanCode = TrackingCodeUtil.normalize(rawCode);
+            if (cleanCode.isBlank()) {
+                continue;
+            }
             MasterBag bag = masterBagRepository.findByBagCode(cleanCode)
                     .or(() -> masterBagRepository.findBySealNumber(cleanCode))
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy bao tải: " + cleanCode));
@@ -560,7 +585,7 @@ public class DispatchServiceImpl implements DispatchService {
     @Override
     @Transactional
     public DispatchOrderResponse driverLoadBag(Long dispatchId, String bagCode, Long driverId, List<String> userRoles) {
-        final String cleanCode = bagCode != null ? bagCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(bagCode);
         if (cleanCode.isBlank()) {
             throw new IllegalArgumentException("Vui lòng nhập hoặc quét mã bao tải!");
         }
@@ -738,7 +763,7 @@ public class DispatchServiceImpl implements DispatchService {
     @Override
     @Transactional
     public DispatchOrderResponse scanBagInbound(Long dispatchId, String bagCode, Long warehouseId, Long userId) {
-        final String cleanCode = bagCode != null ? bagCode.trim().toUpperCase() : "";
+        final String cleanCode = TrackingCodeUtil.normalize(bagCode);
         DispatchOrder dispatch = dispatchOrderRepository.findById(dispatchId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_DISPATCH_NOT_FOUND + dispatchId));
 

@@ -41,10 +41,17 @@ export const HubPayrollApprovalPage: React.FC = () => {
     ? user.roles.map((r: any) => (typeof r === 'string' ? r : r.roleName))
     : [];
   const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
+  const isAdmin = userRoles.includes('ROLE_ADMIN');
+  const isBranchManager = userRoles.includes('ROLE_BRANCH_MANAGER');
+  const isPostOfficeManager = userRoles.includes('ROLE_POST_OFFICE_MANAGER');
+  const canViewHubPayroll = isAccountant || isAdmin || isBranchManager || isPostOfficeManager;
+  const canManagerApprove = isAdmin || isBranchManager || isPostOfficeManager;
 
   const [payrolls, setPayrolls] = useState<PayrollRecord[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | undefined>(undefined);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | undefined>(
+    isPostOfficeManager && !isAdmin && !isAccountant ? user?.assignedPostOfficeId : undefined
+  );
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [loading, setLoading] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
@@ -59,19 +66,30 @@ export const HubPayrollApprovalPage: React.FC = () => {
 
   const loadWarehouses = async () => {
     try {
-      const list = await locationApi.getWarehouses();
-      setWarehouses(Array.isArray(list) ? list : []);
+      const provId =
+        isBranchManager && !isAdmin && !isAccountant ? user?.managedProvinceId : undefined;
+      const list = await locationApi.getWarehouses(provId);
+      const safeList = Array.isArray(list) ? list : [];
+      if (isPostOfficeManager && !isAdmin && !isAccountant && user?.assignedPostOfficeId) {
+        setWarehouses(safeList.filter((w) => w.id === user.assignedPostOfficeId));
+      } else {
+        setWarehouses(safeList);
+      }
     } catch {
       setWarehouses([]);
     }
   };
 
   const loadData = async () => {
-    if (!isAccountant) return;
+    if (!canViewHubPayroll) return;
     setLoading(true);
     try {
+      const effectiveWarehouseId =
+        isPostOfficeManager && !isAdmin && !isAccountant && user?.assignedPostOfficeId
+          ? user.assignedPostOfficeId
+          : selectedWarehouseId;
       const data = await payrollApi.getPayrollList({
-        warehouseId: selectedWarehouseId,
+        warehouseId: effectiveWarehouseId,
         month: selectedMonth,
         year: selectedYear,
         status: selectedStatus !== 'ALL' ? selectedStatus : undefined,
@@ -86,16 +104,16 @@ export const HubPayrollApprovalPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isAccountant) {
+    if (canViewHubPayroll) {
       loadWarehouses();
     }
-  }, [isAccountant]);
+  }, [canViewHubPayroll]);
 
   useEffect(() => {
-    if (isAccountant) {
+    if (canViewHubPayroll) {
       loadData();
     }
-  }, [isAccountant, selectedMonth, selectedYear, selectedWarehouseId, selectedStatus]);
+  }, [canViewHubPayroll, selectedMonth, selectedYear, selectedWarehouseId, selectedStatus]);
 
   // Chỉ Kế toán được AI Generate Payroll từ dữ liệu thật
   const handleGeneratePayroll = async () => {
@@ -136,6 +154,20 @@ export const HubPayrollApprovalPage: React.FC = () => {
     }
   };
 
+  // Quản lý Bưu cục / Chi nhánh / Admin duyệt bước Quản lý (trước bước Kế toán chi trả)
+  const handleManagerApprove = async (record: PayrollRecord) => {
+    if (!canManagerApprove) return;
+    try {
+      await payrollApi.managerApprovePayroll(record.id);
+      message.success(
+        `Đã duyệt quản lý bảng lương tháng ${record.month}/${record.year} cho ${record.employeeName} và chuyển sang Kế toán chi trả!`
+      );
+      loadData();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Duyệt bảng lương (cấp Quản lý) thất bại!');
+    }
+  };
+
   // Kế toán duyệt & chi trả lương (nhân viên sẽ xem được sau bước này)
   const handleAccountantApprove = async (record: PayrollRecord) => {
     if (!isAccountant) return;
@@ -153,9 +185,9 @@ export const HubPayrollApprovalPage: React.FC = () => {
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'GENERATED':
-        return <Tag color="blue" className="font-semibold">AI đã tạo (Chờ Kế toán duyệt)</Tag>;
+        return <Tag color="blue" className="font-semibold">AI đã tạo (Chờ duyệt)</Tag>;
       case 'PENDING_MANAGER_APPROVAL':
-        return <Tag color="orange" className="font-semibold">Chờ Kế toán rà soát</Tag>;
+        return <Tag color="orange" className="font-semibold">Chờ Quản lý duyệt</Tag>;
       case 'PENDING_ACCOUNTANT_APPROVAL':
         return <Tag color="cyan" className="font-semibold">Chờ Kế toán duyệt & Chi</Tag>;
       case 'PAID':
@@ -165,17 +197,17 @@ export const HubPayrollApprovalPage: React.FC = () => {
     }
   };
 
-  if (!isAccountant) {
+  if (!canViewHubPayroll) {
     return (
       <div className="max-w-2xl mx-auto py-12">
         <Card className="border-red-200 shadow-xs">
           <div className="flex flex-col items-center text-center space-y-4 py-4">
             <ShieldAlert size={48} className="text-red-600" />
             <h2 className="text-xl font-bold text-gray-900">
-              Chỉ Kế Toán Mới Có Quyền Thao Tác Bảng Lương
+              Không Có Quyền Truy Cập Bảng Lương Hub / Bưu Cục
             </h2>
             <p className="text-sm text-gray-600">
-              Theo quy định phân quyền mới, chỉ tài khoản <strong>Kế toán</strong> mới được thực hiện tính lương AI, chấm lại lương, chỉnh sửa thưởng/phạt và phê duyệt chi trả. Nhân viên chỉ xem được phiếu lương của chính mình sau khi Kế toán đã duyệt.
+              Chỉ tài khoản <strong>Kế toán</strong>, <strong>Quản trị viên</strong>, <strong>Quản lý Chi nhánh</strong> hoặc <strong>Quản lý Bưu cục</strong> mới được phép xem và phê duyệt bảng lương trong phạm vi quản lý.
             </p>
             <Button
               type="primary"
@@ -309,7 +341,27 @@ export const HubPayrollApprovalPage: React.FC = () => {
             AI Giải trình
           </Button>
 
-          {r.status !== 'PAID' && (
+          {canManagerApprove &&
+            (r.status === 'GENERATED' || r.status === 'PENDING_MANAGER_APPROVAL') && (
+              <Popconfirm
+                title={`Xác nhận duyệt cấp Quản lý cho ${r.employeeName}?`}
+                description="Sau khi Quản lý duyệt, bảng lương sẽ chuyển sang trạng thái Chờ Kế toán duyệt & chi trả."
+                okText="Duyệt Quản lý"
+                cancelText="Hủy"
+                onConfirm={() => handleManagerApprove(r)}
+              >
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<CheckCircle size={14} />}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-xs rounded-lg font-semibold"
+                >
+                  Quản lý duyệt
+                </Button>
+              </Popconfirm>
+            )}
+
+          {isAccountant && r.status !== 'PAID' && (
             <>
               <Button
                 size="small"
@@ -372,7 +424,8 @@ export const HubPayrollApprovalPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <Select
             placeholder="Tất cả Kho / Bưu cục"
-            allowClear
+            allowClear={!(isPostOfficeManager && !isAdmin && !isAccountant && !!user?.assignedPostOfficeId)}
+            disabled={isPostOfficeManager && !isAdmin && !isAccountant && !!user?.assignedPostOfficeId}
             value={selectedWarehouseId}
             onChange={setSelectedWarehouseId}
             className="w-56"
@@ -386,6 +439,7 @@ export const HubPayrollApprovalPage: React.FC = () => {
             options={[
               { label: 'Tất cả trạng thái', value: 'ALL' },
               { label: 'AI đã tạo (Chờ duyệt)', value: 'GENERATED' },
+              { label: 'Chờ Quản lý duyệt', value: 'PENDING_MANAGER_APPROVAL' },
               { label: 'Chờ Kế toán duyệt', value: 'PENDING_ACCOUNTANT_APPROVAL' },
               { label: 'Đã duyệt & Trả lương', value: 'PAID' },
             ]}
@@ -405,15 +459,17 @@ export const HubPayrollApprovalPage: React.FC = () => {
             className="rounded-xl h-10 font-semibold"
           />
 
-          <Button
-            type="primary"
-            icon={<Sparkles size={16} />}
-            onClick={handleGeneratePayroll}
-            loading={generating}
-            className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl h-10 px-4 shadow-xs flex items-center"
-          >
-            Sử Dụng AI Tính Lương Tháng
-          </Button>
+          {isAccountant && (
+            <Button
+              type="primary"
+              icon={<Sparkles size={16} />}
+              onClick={handleGeneratePayroll}
+              loading={generating}
+              className="bg-purple-600 hover:bg-purple-700 font-bold rounded-xl h-10 px-4 shadow-xs flex items-center"
+            >
+              Sử Dụng AI Tính Lương Tháng
+            </Button>
+          )}
         </div>
       </div>
 
@@ -465,7 +521,24 @@ export const HubPayrollApprovalPage: React.FC = () => {
           <Button key="close" onClick={() => setDetailModalOpen(false)} className="rounded-lg">
             Đóng
           </Button>,
-          selectedPayroll?.status !== 'PAID' && (
+          canManagerApprove &&
+            selectedPayroll &&
+            (selectedPayroll.status === 'GENERATED' ||
+              selectedPayroll.status === 'PENDING_MANAGER_APPROVAL') && (
+              <Button
+                key="manager-approve"
+                type="primary"
+                icon={<CheckCircle size={15} />}
+                onClick={() => {
+                  handleManagerApprove(selectedPayroll);
+                  setDetailModalOpen(false);
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 rounded-lg font-semibold"
+              >
+                Duyệt cấp Quản lý
+              </Button>
+            ),
+          isAccountant && selectedPayroll?.status !== 'PAID' && (
             <Button
               key="edit"
               icon={<Edit size={15} />}
@@ -481,7 +554,7 @@ export const HubPayrollApprovalPage: React.FC = () => {
               Sửa / Thêm khoản lương
             </Button>
           ),
-          selectedPayroll?.status !== 'PAID' && (
+          isAccountant && selectedPayroll?.status !== 'PAID' && (
             <Button
               key="approve"
               type="primary"

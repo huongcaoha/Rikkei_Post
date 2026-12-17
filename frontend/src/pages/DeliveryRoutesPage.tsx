@@ -3,19 +3,32 @@ import { Table, Card, Button, Modal, Form, Input, Select, Tag, Space, message, R
 import { Route as RouteIcon, Plus, Edit2, UserCheck, MapPin, Building2, Tag as TagIcon, Truck } from 'lucide-react';
 import { routeApi } from '../api/route';
 import { staffApi } from '../api/staff';
+import { shipperApi } from '../api/shipper';
 import { locationApi } from '../api/location';
 import { truckApi } from '../api/truck';
 import { useAuth } from '../context/AuthContext';
-import { DeliveryRoute, StaffUser, Province, Ward } from '../types';
+import { DeliveryRoute, Province, Ward } from '../types';
+
+type ShipperOption = {
+  id: number;
+  fullName: string;
+  phoneNumber?: string;
+  username: string;
+  assignedPostOfficeId?: number;
+};
 
 export const DeliveryRoutesPage: React.FC = () => {
   const { user } = useAuth();
-  const isAdmin = user?.roles?.includes('ROLE_ADMIN');
+  const userRoles = user?.roles || [];
+  const isAdmin = userRoles.includes('ROLE_ADMIN');
+  const canManageStaff = userRoles.some((r) =>
+    ['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER'].includes(r)
+  );
   const userWarehouseId = user?.assignedPostOfficeId || (user as any)?.warehouseId;
   const userPostOfficeName = user?.postOfficeName || (userWarehouseId ? `Bưu cục ID ${userWarehouseId}` : '');
 
   const [routes, setRoutes] = useState<DeliveryRoute[]>([]);
-  const [shippers, setShippers] = useState<StaffUser[]>([]);
+  const [shippers, setShippers] = useState<ShipperOption[]>([]);
   const [drivers, setDrivers] = useState<Array<{ id: number; fullName: string; phoneNumber?: string; assignedPostOfficeId?: number; postOfficeName?: string }>>([]);
   const [provinces, setProvinces] = useState<Province[]>([]);
   const [selectedProvinceId, setSelectedProvinceId] = useState<number | undefined>(undefined);
@@ -31,6 +44,10 @@ export const DeliveryRoutesPage: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
+      const shipperPromise: Promise<ShipperOption[]> = canManageStaff
+        ? staffApi.getStaffList('ROLE_SHIPPER').catch(() => shipperApi.getPostOfficeShippers().catch(() => []))
+        : shipperApi.getPostOfficeShippers().catch(() => []);
+
       const [routeData, shipperData, provData, driverRes] = await Promise.all([
         routeApi.getRoutes(
           selectedProvinceId,
@@ -38,7 +55,7 @@ export const DeliveryRoutesPage: React.FC = () => {
           undefined,
           activeTab
         ),
-        staffApi.getStaffList('ROLE_SHIPPER'),
+        shipperPromise,
         locationApi.getProvinces(),
         truckApi.getTruckDrivers()
       ]);

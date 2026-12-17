@@ -29,6 +29,7 @@ public class MasterBagTransitProcessor {
     private final WarehouseRepository warehouseRepository;
     private final WebSocketNotificationService webSocketNotificationService;
     private final vn.rikkei.post.repository.DispatchOrderItemRepository dispatchOrderItemRepository;
+    private final vn.rikkei.post.service.RedisService redisService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss dd/MM/yyyy");
     private static final String STATUS_IN_TRANSIT = "IN_TRANSIT";
@@ -151,6 +152,9 @@ public class MasterBagTransitProcessor {
             order.setAssignedShipperName(null);
             order.setAssignedShipperPhone(null);
             orderRepository.save(order);
+            if (redisService != null) {
+                redisService.evictOrderCache(cleanCode);
+            }
 
             String desc = String.format(
                     "Kho Hub trung chuyển [%s] đã quét tiếp nhận bao tải [%s] (Kẹp chì: %s) từ tài xế %s vào lúc %s. Người tiếp nhận: %s. Kiện hàng đã cập bến Hub an toàn và sẵn sàng chia chọn.",

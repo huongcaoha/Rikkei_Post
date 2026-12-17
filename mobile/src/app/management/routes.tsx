@@ -12,21 +12,26 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Sparkles, UserCheck, Zap } from 'lucide-react-native';
+import { AlertTriangle, Sparkles, UserCheck, Zap } from 'lucide-react-native';
 import { routeApi, shipperApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { DeliveryRoute } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { normalizeTrackingCode } from '../../services/cashCalculator';
+import { canRunSmartDispatch } from '../../utils/roles';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function RoutesAndDispatchScreen() {
+  const { user } = useAuth();
+  const allowSmartDispatch = canRunSmartDispatch(user);
   const insets = useSafeAreaInsets();
   const [routes, setRoutes] = useState<DeliveryRoute[]>([]);
   const [shippers, setShippers] = useState<Array<{ id: number; fullName: string; phoneNumber?: string }>>([]);
   const [routeType, setRouteType] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [singleCode, setSingleCode] = useState('');
   const [batchLoading, setBatchLoading] = useState(false);
@@ -34,6 +39,7 @@ export default function RoutesAndDispatchScreen() {
   const [assignRoute, setAssignRoute] = useState<DeliveryRoute | null>(null);
 
   const loadData = useCallback(async () => {
+    setLoadError(null);
     try {
       const [rts, shps] = await Promise.all([
         routeApi.getRoutes(undefined, undefined, undefined, routeType),
@@ -41,8 +47,11 @@ export default function RoutesAndDispatchScreen() {
       ]);
       setRoutes(rts || []);
       setShippers(shps || []);
-    } catch {
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Không thể tải danh sách tuyến đường.';
       setRoutes([]);
+      setLoadError(msg);
+      Alert.alert('Lỗi tải tuyến đường', msg);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -108,35 +117,47 @@ export default function RoutesAndDispatchScreen() {
     >
       <ScreenHeader title="Tuyến Đường & Điều Phối" subtitle="Gán shipper phụ trách tuyến & Smart Dispatch" />
 
-      {/* Smart Dispatch CTA */}
-      <View style={styles.smartCard}>
-        <View style={styles.smartHeader}>
-          <Sparkles size={18} color={COLORS.purple} />
-          <Text style={styles.smartTitle}>Điều Phối Bưu Tá Thông Minh</Text>
-        </View>
-        <TouchableOpacity style={styles.batchBtn} onPress={handleSmartBatch} disabled={batchLoading}>
-          {batchLoading ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <>
-              <Zap size={16} color="#FFFFFF" />
-              <Text style={styles.batchBtnText}>Tự động phân đơn chờ tại Bưu cục</Text>
-            </>
-          )}
-        </TouchableOpacity>
-        <View style={styles.inlineRow}>
-          <TextInput
-            style={styles.input}
-            value={singleCode}
-            onChangeText={setSingleCode}
-            placeholder="Hoặc nhập mã đơn điều phối nhanh..."
-            autoCapitalize="characters"
-          />
-          <TouchableOpacity style={styles.singleBtn} onPress={handleSingleDispatch}>
-            <Text style={styles.singleBtnText}>Gán đơn</Text>
+      {loadError && (
+        <View style={styles.errorBanner}>
+          <AlertTriangle size={16} color={COLORS.danger} />
+          <Text style={styles.errorText}>{loadError}</Text>
+          <TouchableOpacity onPress={loadData}>
+            <Text style={styles.retryText}>Thử lại</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      )}
+
+      {/* Smart Dispatch CTA */}
+      {allowSmartDispatch && (
+        <View style={styles.smartCard}>
+          <View style={styles.smartHeader}>
+            <Sparkles size={18} color={COLORS.purple} />
+            <Text style={styles.smartTitle}>Điều Phối Bưu Tá Thông Minh</Text>
+          </View>
+          <TouchableOpacity style={styles.batchBtn} onPress={handleSmartBatch} disabled={batchLoading}>
+            {batchLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <>
+                <Zap size={16} color="#FFFFFF" />
+                <Text style={styles.batchBtnText}>Tự động phân đơn chờ tại Bưu cục</Text>
+              </>
+            )}
+          </TouchableOpacity>
+          <View style={styles.inlineRow}>
+            <TextInput
+              style={styles.input}
+              value={singleCode}
+              onChangeText={setSingleCode}
+              placeholder="Hoặc nhập mã đơn điều phối nhanh..."
+              autoCapitalize="characters"
+            />
+            <TouchableOpacity style={styles.singleBtn} onPress={handleSingleDispatch}>
+              <Text style={styles.singleBtnText}>Gán đơn</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       <View style={styles.filterRow}>
         {[
@@ -258,4 +279,16 @@ const styles = StyleSheet.create({
   pickName: { fontSize: 14, fontWeight: '800', color: COLORS.text },
   closeBtn: { backgroundColor: '#64748B', paddingVertical: 12, borderRadius: RADIUS.sm, alignItems: 'center' },
   closeBtnText: { color: '#FFFFFF', fontWeight: '800' },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: '#FECDD3',
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  errorText: { flex: 1, fontSize: 12, fontWeight: '700', color: '#9F1239' },
+  retryText: { fontSize: 12, fontWeight: '900', color: COLORS.primary },
 });

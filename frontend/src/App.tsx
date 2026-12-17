@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
-import { Spin } from 'antd';
+import { Alert, Button, Spin } from 'antd';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppLayout } from './components/AppLayout';
 
@@ -84,6 +84,48 @@ const AdminRoute: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   return children ? <>{children}</> : <Outlet />;
 };
 
+const RoleRoute: React.FC<{ allowedRoles: string[]; children?: React.ReactNode }> = ({
+  allowedRoles,
+  children,
+}) => {
+  const { user, token, loading } = useAuth();
+
+  if (loading) {
+    return <div className="h-screen flex items-center justify-center font-bold">Đang tải...</div>;
+  }
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  const normalizedRoles: string[] = Array.isArray(user?.roles)
+    ? user.roles.map((r: any) => (typeof r === 'string' ? r : r.roleName))
+    : [];
+  const hasPermission =
+    normalizedRoles.includes('ROLE_ADMIN') ||
+    normalizedRoles.some((r) => allowedRoles.includes(r));
+
+  if (!hasPermission) {
+    return (
+      <div className="p-8 max-w-2xl mx-auto">
+        <Alert
+          type="error"
+          showIcon
+          message="Từ chối truy cập (Không đủ quyền hạn)"
+          description="Tài khoản của bạn không được phân quyền truy cập chức năng nội bộ này. Vui lòng quay lại trang tổng quan phù hợp với vai trò của bạn."
+          action={
+            <Button type="primary" danger onClick={() => (window.location.href = '/dashboard')}>
+              Về Trang Chủ
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  return children ? <>{children}</> : <Outlet />;
+};
+
 const HomeRedirect: React.FC = () => {
   const { user } = useAuth();
   const isAccountant = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ACCOUNTANT');
@@ -146,28 +188,168 @@ export const App: React.FC = () => {
                   <Route path="/admin/backups" element={<AdminBackupManagementPage />} />
                 </Route>
 
-                <Route path="/admin/staff" element={<StaffManagementPage />} />
-                <Route path="/admin/routes" element={<DeliveryRoutesPage />} />
-                <Route path="/admin/warehouses" element={<WarehouseManagementPage />} />
-                <Route path="/admin/network-map" element={<NetworkTopologyMapPage />} />
-                <Route path="/admin/pricing" element={<PricingManagementPage />} />
-                <Route path="/wms/bags" element={<MasterBagPage />} />
-                <Route path="/wms/dispatch" element={<DispatchManagementPage />} />
-                <Route path="/wms/trucks" element={<TruckManagementPage />} />
-                <Route path="/wms/supplies" element={<SupplyManagementPage />} />
-                <Route path="/inventory" element={<SupplyManagementPage />} />
-                <Route path="/wms/sorting-scanner" element={<AreaSortingScannerPage />} />
-                <Route path="/driver/portal" element={<TruckDriverPortalPage />} />
-                <Route path="/tms/manifests" element={<ShipmentManifestPage />} />
-                <Route path="/tms/carriers" element={<CarrierPartnerPage />} />
-                <Route path="/tms/route-optimizer" element={<VrpRouteOptimizationPage />} />
+                <Route
+                  path="/admin/staff"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER']}>
+                      <StaffManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/admin/routes"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_DISPATCHER']}>
+                      <DeliveryRoutesPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/admin/warehouses"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER']}>
+                      <WarehouseManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/admin/network-map"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_DISPATCHER']}>
+                      <NetworkTopologyMapPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/admin/pricing"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN']}>
+                      <PricingManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/wms/bags"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_DISPATCHER']}>
+                      <MasterBagPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/wms/dispatch"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_DISPATCHER', 'ROLE_TRUCK_DRIVER']}>
+                      <DispatchManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/wms/trucks"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_DISPATCHER']}>
+                      <TruckManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/wms/supplies"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_INVENTORY_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_ACCOUNTANT']}>
+                      <SupplyManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/inventory"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_INVENTORY_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_ACCOUNTANT']}>
+                      <SupplyManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/wms/sorting-scanner"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_DISPATCHER']}>
+                      <AreaSortingScannerPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/driver/portal"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_TRUCK_DRIVER']}>
+                      <TruckDriverPortalPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/tms/manifests"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_DISPATCHER', 'ROLE_TRUCK_DRIVER']}>
+                      <ShipmentManifestPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/tms/carriers"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_DISPATCHER']}>
+                      <CarrierPartnerPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/tms/route-optimizer"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_SHIPPER', 'ROLE_DISPATCHER']}>
+                      <VrpRouteOptimizationPage />
+                    </RoleRoute>
+                  }
+                />
                 <Route path="/billing/reconciliation" element={<BillingReconciliationPage />} />
-                <Route path="/accountant/dashboard" element={<AccountantDashboardPage />} />
-                <Route path="/inventory/dashboard" element={<InventoryDashboardPage />} />
-                <Route path="/vouchers/management" element={<VoucherManagementPage />} />
-                <Route path="/payroll/hub-approval" element={<HubPayrollApprovalPage />} />
+                <Route
+                  path="/accountant/dashboard"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_ACCOUNTANT']}>
+                      <AccountantDashboardPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/inventory/dashboard"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_INVENTORY_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_ACCOUNTANT']}>
+                      <InventoryDashboardPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/vouchers/management"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_INVENTORY_MANAGER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_ACCOUNTANT']}>
+                      <VoucherManagementPage />
+                    </RoleRoute>
+                  }
+                />
+                <Route
+                  path="/payroll/hub-approval"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_ACCOUNTANT', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER']}>
+                      <HubPayrollApprovalPage />
+                    </RoleRoute>
+                  }
+                />
                 <Route path="/payroll/my" element={<MyPayrollPage />} />
-                <Route path="/shipper/tasks" element={<ShipperPortalPage />} />
+                <Route
+                  path="/shipper/tasks"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_ADMIN', 'ROLE_SHIPPER', 'ROLE_WAREHOUSE_STAFF', 'ROLE_POST_OFFICE_MANAGER']}>
+                      <ShipperPortalPage />
+                    </RoleRoute>
+                  }
+                />
                 <Route path="/profile" element={<ProfilePage />} />
               </Route>
             </Route>

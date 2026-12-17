@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -54,10 +55,15 @@ public class OrderController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate date,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate endDate,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         Long merchantId = userDetails != null ? userDetails.getId() : 1L;
+        java.time.LocalDate effectiveStart = startDate != null ? startDate : date;
+        java.time.LocalDate effectiveEnd = endDate != null ? endDate : date;
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<OrderResponse> orders = orderService.getMerchantOrders(merchantId, status, pageRequest);
+        Page<OrderResponse> orders = orderService.getMerchantOrders(merchantId, status, effectiveStart, effectiveEnd, pageRequest);
         return ResponseEntity.ok(ApiResponse.success(orders));
     }
 

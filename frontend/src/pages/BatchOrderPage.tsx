@@ -21,12 +21,14 @@ export const BatchOrderPage: React.FC = () => {
         'SĐT gửi': '0912345678',
         'Địa chỉ gửi': 'Số 10 Phố Chùa Bộc, Đống Đa, Hà Nội',
         'Mã tỉnh gửi': 1,
+        'Xã/Phường gửi': 'Phường Kim Liên',
         'Mã huyện gửi': 6,
         'Mã xã gửi': 35,
         'Tên người nhận': 'Trần Văn Nam',
         'SĐT nhận': '0987654321',
         'Địa chỉ nhận': 'Số 25 Phố Nguyễn Huệ, Quận 1, TP.HCM',
         'Mã tỉnh nhận': 79,
+        'Xã/Phường nhận': 'Phường Bến Nghé',
         'Mã huyện nhận': 760,
         'Mã xã nhận': 26734,
         'Tên hàng hóa': 'Quần Jean nam',
@@ -45,12 +47,14 @@ export const BatchOrderPage: React.FC = () => {
         'SĐT gửi': '0912345678',
         'Địa chỉ gửi': 'Số 10 Phố Chùa Bộc, Đống Đa, Hà Nội',
         'Mã tỉnh gửi': 1,
+        'Xã/Phường gửi': 'Phường Kim Liên',
         'Mã huyện gửi': 6,
         'Mã xã gửi': 35,
         'Tên người nhận': 'Lê Thị Hoa',
         'SĐT nhận': '0977112233',
         'Địa chỉ nhận': 'Số 12 Đường Hùng Vương, Hải Châu, Đà Nẵng',
         'Mã tỉnh nhận': 48,
+        'Xã/Phường nhận': 'Phường Hải Châu',
         'Mã huyện nhận': 490,
         'Mã xã nhận': 20194,
         'Tên hàng hóa': 'Váy dạ hội nữ',
@@ -124,9 +128,22 @@ export const BatchOrderPage: React.FC = () => {
     return false; // Ngăn chặn tự động upload HTTP
   };
 
+  const invalidOrdersCount = parsedOrders.filter(
+    (o) => !o.receiverName?.trim() || !o.receiverPhone?.trim() || !o.receiverAddress?.trim()
+  ).length;
+
   const handleBatchSubmit = async () => {
     if (parsedOrders.length === 0) {
       message.warning('Chưa có dữ liệu đơn hàng để tạo');
+      return;
+    }
+    const invalidRows = parsedOrders
+      .map((o, idx) => ({ o, idx }))
+      .filter(({ o }) => !o.receiverName?.trim() || !o.receiverPhone?.trim() || !o.receiverAddress?.trim());
+    if (invalidRows.length > 0) {
+      message.error(
+        `Có ${invalidRows.length} dòng thiếu thông tin người nhận bắt buộc (Tên, SĐT hoặc Địa chỉ nhận), ví dụ dòng #${invalidRows[0].idx + 1}. Vui lòng kiểm tra lại file!`
+      );
       return;
     }
     setLoading(true);
@@ -240,6 +257,7 @@ export const BatchOrderPage: React.FC = () => {
                 type="primary"
                 size="large"
                 loading={loading}
+                disabled={invalidOrdersCount > 0}
                 icon={<Send size={16} />}
                 onClick={handleBatchSubmit}
                 className="bg-red-600 hover:bg-red-700 font-bold rounded-xl shadow-md flex items-center"
@@ -247,6 +265,13 @@ export const BatchOrderPage: React.FC = () => {
                 Xác nhận tạo {parsedOrders.length} đơn
               </Button>
             </div>
+            {invalidOrdersCount > 0 && (
+              <Alert
+                type="error"
+                showIcon
+                message={`Phát hiện ${invalidOrdersCount} đơn hàng thiếu Tên, SĐT hoặc Địa chỉ người nhận. Vui lòng cập nhật file Excel và tải lên lại trước khi tạo đơn.`}
+              />
+            )}
 
             <Table
               dataSource={parsedOrders}

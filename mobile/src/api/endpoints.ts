@@ -107,9 +107,18 @@ export const orderApi = {
     const res = await apiClient.get('/orders/default-sender-address');
     return res.data.data;
   },
-  getMyOrders: async (page = 0, size = 15, status?: string): Promise<{ content: Order[]; totalElements: number }> => {
+  getMyOrders: async (
+    page = 0,
+    size = 15,
+    status?: string,
+    date?: string
+  ): Promise<{ content: Order[]; totalElements: number }> => {
     const params: Record<string, any> = { page, size };
     if (status && status !== 'ALL') params.status = status;
+    if (date) {
+      params.startDate = date;
+      params.endDate = date;
+    }
     const res = await apiClient.get('/orders/merchant/my-orders', { params });
     return res.data.data;
   },
@@ -152,7 +161,10 @@ export const locationApi = {
   },
   getWardsByProvince: async (provinceId: number): Promise<string[]> => {
     const res = await apiClient.get(`/locations/provinces/${provinceId}/wards`);
-    return res.data.data;
+    const raw = Array.isArray(res.data?.data) ? res.data.data : [];
+    return raw
+      .map((w: any) => (typeof w === 'string' ? w : w?.name))
+      .filter((name: unknown): name is string => typeof name === 'string' && name.trim().length > 0);
   },
   getWarehouses: async (provinceId?: number): Promise<Warehouse[]> => {
     const res = await apiClient.get('/locations/warehouses', { params: provinceId ? { provinceId } : {} });
@@ -497,7 +509,7 @@ export const routeApi = {
     return res.data.data;
   },
   assignShipper: async (routeId: number, shipperId: number): Promise<DeliveryRoute> => {
-    const res = await apiClient.put(`/routes/${routeId}/assign-shipper?shipperId=${shipperId}`);
+    const res = await apiClient.post(`/routes/${routeId}/assign-shipper`, null, { params: { shipperId } });
     return res.data.data;
   },
 };

@@ -74,6 +74,12 @@ const STATUS_TAGS: Record<string, { label: string; color: string }> = {
 
 export const MasterBagPage: React.FC = () => {
   const { user } = useAuth();
+  const userRoles = user?.roles || [];
+  const isAdmin = userRoles.includes('ROLE_ADMIN');
+  const isBranchManager = userRoles.includes('ROLE_BRANCH_MANAGER');
+  const isPostOfficeScoped = !isAdmin && !isBranchManager;
+  const canSelectOriginWarehouse = isAdmin || (isBranchManager && !user?.assignedPostOfficeId);
+
   const [bags, setBags] = useState<MasterBag[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -102,6 +108,7 @@ export const MasterBagPage: React.FC = () => {
   // Modal tạo bao mới kèm quét kiện trực tiếp
   const [createModalOpen, setCreateModalOpen] = useState<boolean>(false);
   const [createForm] = Form.useForm();
+  const watchedOriginWarehouseId = Form.useWatch('originWarehouseId', createForm);
   const [creating, setCreating] = useState<boolean>(false);
   const [scannedItems, setScannedItems] = useState<
     Array<{ trackingCode: string; itemName: string; weightGram: number; receiverAddress?: string }>
@@ -176,6 +183,84 @@ export const MasterBagPage: React.FC = () => {
   const newBagLastCodeRef = useRef<string>('');
   const newBagLastTimeRef = useRef<number>(0);
   const newBagProcessingRef = useRef<boolean>(false);
+  const scannedItemsRef = useRef(scannedItems);
+
+  useEffect(() => {
+    scannedItemsRef.current = scannedItems;
+  }, [scannedItems]);
+
+  const extractScannedCode = (raw: string): string => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const candidate = parsed?.trackingCode || parsed?.bagCode || parsed?.code;
+        if (typeof candidate === 'string' && candidate.trim()) {
+          return candidate.trim().toUpperCase();
+        }
+      } catch {
+        // Ignore invalid JSON
+      }
+    }
+    const match = /\b((?:RKP|BAG|DSP|MNF)[A-Z0-9_-]{3,})\b/i.exec(trimmed);
+    if (match) return match[1].toUpperCase();
+    if (/^https?:\/\//i.test(trimmed)) {
+      const seg = trimmed.split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop();
+      if (seg) return seg.trim().toUpperCase();
+    }
+    return trimmed.toUpperCase();
+  };
+
+  const availableOriginWarehouses = React.useMemo(() => {
+    if (isAdmin) return warehouses;
+    if (isBranchManager) {
+      if (user?.assignedPostOfficeId) {
+        return warehouses.filter((w) => w.id === user.assignedPostOfficeId);
+      }
+      if (user?.managedProvinceId) {
+        return warehouses.filter((w) => w.provinceId === user.managedProvinceId);
+      }
+      return warehouses;
+    }
+    if (user?.assignedPostOfficeId) {
+      return warehouses.filter((w) => w.id === user.assignedPostOfficeId);
+    }
+    return [];
+  }, [warehouses, isAdmin, isBranchManager, user?.assignedPostOfficeId, user?.managedProvinceId]);
+
+  const INELIGIBLE_BAG_ORDER_STATUSES = [
+    'IN_TRANSIT',
+    'DELIVERING',
+    'DELIVERED',
+    'RETURNING',
+    'RETURNED',
+    'CANCELLED',
+  ];
+
+  const getOrderEligibilityError = (
+    order: any,
+    code: string,
+    effectiveOriginId: number
+  ): string | null => {
+    if (!order?.assignedPostOfficeId) {
+      return `Đơn hàng [${code}] chưa xác định được bưu cục/kho hiện tại (assignedPostOfficeId trống), không thể đóng vào bao!`;
+    }
+    if (Number(order.assignedPostOfficeId) !== Number(effectiveOriginId)) {
+      const orderPoName =
+        order.postOfficeName ||
+        warehouses.find((w) => w.id === order.assignedPostOfficeId)?.name ||
+        `Bưu cục #${order.assignedPostOfficeId}`;
+      const originPoName =
+        warehouses.find((w) => w.id === effectiveOriginId)?.name ||
+        `Bưu cục #${effectiveOriginId}`;
+      return `Đơn hàng [${code}] hiện đang ở [${orderPoName}], KHÔNG khớp với bưu cục đóng bao [${originPoName}]! Không thể cho vào bao.`;
+    }
+    if (INELIGIBLE_BAG_ORDER_STATUSES.includes(order.currentStatus)) {
+      return `Đơn hàng [${code}] đang ở trạng thái [${order.currentStatus}], không đủ điều kiện đóng vào bao!`;
+    }
+    return null;
+  };
 
   useEffect(() => {
     fetchData();
@@ -202,7 +287,7 @@ export const MasterBagPage: React.FC = () => {
   };
 
   const handleOpenCreateModal = () => {
-    const defaultOrigin = user?.assignedPostOfficeId || (warehouses.length > 0 ? warehouses[0].id : undefined);
+    const defaultOrigin = user?.assignedPostOfficeId || undefined;
     const suggestedSeal = 'SEAL' + dayjs().format('YYYYMMDD') + '-' + Math.floor(1000 + Math.random() * 9000);
     setScannedItems([]);
     setNewBagScanInput('');
@@ -213,14 +298,32 @@ export const MasterBagPage: React.FC = () => {
       notes: '',
     });
     setCreateModalOpen(true);
+    if (isPostOfficeScoped && !user?.assignedPostOfficeId) {
+      message.error('Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét đơn đóng bao!');
+    }
   };
 
   const handleAddTrackingToNewBag = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const code = newBagScanInput.trim().toUpperCase();
+    const code = extractScannedCode(newBagScanInput);
     if (!code) return;
 
+    if (isPostOfficeScoped && !user?.assignedPostOfficeId) {
+      playBeep(false);
+      message.error('Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét đơn đóng bao!');
+      return;
+    }
+
+    const effectiveOriginId =
+      createForm.getFieldValue('originWarehouseId') ?? user?.assignedPostOfficeId;
+    if (!effectiveOriginId) {
+      playBeep(false);
+      message.error('Vui lòng chọn Kho/Bưu cục đóng bao trước khi quét đơn!');
+      return;
+    }
+
     if (scannedItems.some((item) => item.trackingCode === code)) {
+      playBeep(false);
       message.warning(`Đơn hàng [${code}] đã có trong danh sách đóng bao này rồi!`);
       return;
     }
@@ -228,28 +331,30 @@ export const MasterBagPage: React.FC = () => {
     setCheckingItem(true);
     try {
       const order = await orderApi.getOrderByTrackingCode(code);
+      const validationErr = getOrderEligibilityError(order, code, effectiveOriginId);
+      if (validationErr) {
+        playBeep(false);
+        message.error(validationErr);
+        return;
+      }
+
+      playBeep(true);
       setScannedItems((prev) => [
         ...prev,
         {
-          trackingCode: code,
+          trackingCode: order.trackingCode || code,
           itemName: order.itemName || 'Hàng hóa tổng hợp',
           weightGram: order.billableWeightGram || order.actualWeightGram || 500,
           receiverAddress: order.receiverAddress,
         },
       ]);
-      message.success(`Đã quét đơn hàng [${code}] vào bao thành công!`);
+      message.success(`Đã quét đơn hàng [${order.trackingCode || code}] vào bao thành công!`);
       setNewBagScanInput('');
     } catch (err: any) {
-      setScannedItems((prev) => [
-        ...prev,
-        {
-          trackingCode: code,
-          itemName: 'Kiện hàng gom bao',
-          weightGram: 500,
-        },
-      ]);
-      message.info(`Đã thêm mã vận đơn [${code}] vào danh sách đóng bao.`);
-      setNewBagScanInput('');
+      playBeep(false);
+      const errMsg =
+        err?.response?.data?.message || `Không tìm thấy đơn hàng [${code}] trên hệ thống!`;
+      message.error(errMsg);
     } finally {
       setCheckingItem(false);
     }
@@ -374,7 +479,7 @@ export const MasterBagPage: React.FC = () => {
   };
 
   const handleNewBagCameraDecoded = async (rawCode: string) => {
-    const code = rawCode.trim().toUpperCase();
+    const code = extractScannedCode(rawCode);
     if (!code) return;
 
     const now = Date.now();
@@ -387,7 +492,41 @@ export const MasterBagPage: React.FC = () => {
     newBagLastCodeRef.current = code;
     newBagLastTimeRef.current = now;
 
-    if (scannedItems.some((it) => it.trackingCode === code)) {
+    if (isPostOfficeScoped && !user?.assignedPostOfficeId) {
+      const errMsg = 'Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét đơn đóng bao!';
+      playBeep(false);
+      message.error(errMsg);
+      setNewBagLastFeedback({
+        code,
+        message: errMsg,
+        success: false,
+        time: dayjs().format('HH:mm:ss'),
+      });
+      setTimeout(() => {
+        newBagProcessingRef.current = false;
+      }, 500);
+      return;
+    }
+
+    const effectiveOriginId =
+      createForm.getFieldValue('originWarehouseId') ?? user?.assignedPostOfficeId;
+    if (!effectiveOriginId) {
+      const errMsg = 'Vui lòng chọn Kho/Bưu cục đóng bao trước khi quét đơn!';
+      playBeep(false);
+      message.error(errMsg);
+      setNewBagLastFeedback({
+        code,
+        message: errMsg,
+        success: false,
+        time: dayjs().format('HH:mm:ss'),
+      });
+      setTimeout(() => {
+        newBagProcessingRef.current = false;
+      }, 500);
+      return;
+    }
+
+    if (scannedItemsRef.current.some((it) => it.trackingCode === code)) {
       playBeep(false);
       setNewBagLastFeedback({
         code,
@@ -395,42 +534,53 @@ export const MasterBagPage: React.FC = () => {
         success: false,
         time: dayjs().format('HH:mm:ss'),
       });
-      newBagProcessingRef.current = false;
+      setTimeout(() => {
+        newBagProcessingRef.current = false;
+      }, 500);
       return;
     }
 
     try {
       const order = await orderApi.getOrderByTrackingCode(code);
+      const validationErr = getOrderEligibilityError(order, code, effectiveOriginId);
+      if (validationErr) {
+        playBeep(false);
+        message.error(validationErr);
+        setNewBagLastFeedback({
+          code,
+          message: validationErr,
+          success: false,
+          time: dayjs().format('HH:mm:ss'),
+        });
+        return;
+      }
+
+      const resolvedCode = order.trackingCode || code;
       playBeep(true);
       setScannedItems((prev) => [
         ...prev,
         {
-          trackingCode: code,
+          trackingCode: resolvedCode,
           itemName: order.itemName || 'Hàng hóa tổng hợp',
           weightGram: order.billableWeightGram || order.actualWeightGram || 500,
           receiverAddress: order.receiverAddress,
         },
       ]);
       setNewBagLastFeedback({
-        code,
-        message: `Đã quét đơn hàng [${code}] vào bao thành công! (${order.itemName || 'Hàng hóa'})`,
+        code: resolvedCode,
+        message: `Đã quét đơn hàng [${resolvedCode}] vào bao thành công! (${order.itemName || 'Hàng hóa'})`,
         success: true,
         time: dayjs().format('HH:mm:ss'),
       });
     } catch (err: any) {
-      playBeep(true);
-      setScannedItems((prev) => [
-        ...prev,
-        {
-          trackingCode: code,
-          itemName: 'Kiện hàng gom bao',
-          weightGram: 500,
-        },
-      ]);
+      playBeep(false);
+      const errMsg =
+        err?.response?.data?.message || `Không tìm thấy đơn hàng [${code}] trên hệ thống!`;
+      message.error(errMsg);
       setNewBagLastFeedback({
         code,
-        message: `Đã thêm mã vận đơn [${code}] vào bao!`,
-        success: true,
+        message: errMsg,
+        success: false,
         time: dayjs().format('HH:mm:ss'),
       });
     } finally {
@@ -482,17 +632,21 @@ export const MasterBagPage: React.FC = () => {
     e.preventDefault();
     if (!activeBag || !scanItemInput.trim()) return;
 
-    const code = scanItemInput.trim().toUpperCase();
+    const code = extractScannedCode(scanItemInput);
+    if (!code) return;
+
     setScanningItem(true);
     try {
       const updated = await wmsApi.addItemToBag(activeBag.id, code);
+      playBeep(true);
       setActiveBag(updated);
       message.success(`Đã thêm kiện [${code}] vào bao thành công!`);
       setScanItemInput('');
       // Cập nhật lại trong bảng danh sách
       setBags((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
     } catch (err: any) {
-      message.error(err.response?.data?.message || `Lỗi khi nạp kiện [${code}] vào bao`);
+      playBeep(false);
+      message.error(err?.response?.data?.message || `Lỗi khi nạp kiện [${code}] vào bao`);
     } finally {
       setScanningItem(false);
       setTimeout(() => {
@@ -646,7 +800,7 @@ export const MasterBagPage: React.FC = () => {
   };
 
   const handleCameraDecoded = async (rawCode: string) => {
-    const code = rawCode.trim().toUpperCase();
+    const code = extractScannedCode(rawCode);
     if (!code) return;
 
     // Bỏ qua nếu mã này đã được quét thành công trong phiên làm việc hiện tại
@@ -670,18 +824,27 @@ export const MasterBagPage: React.FC = () => {
   };
 
   const handleProcessInboundCode = async (rawCode?: string) => {
-    const code = (rawCode || hubScanInput).trim().toUpperCase();
+    const code = extractScannedCode(rawCode || hubScanInput);
     if (!code) {
       message.warning('Vui lòng quét hoặc nhập mã bao tải / mã seal!');
       return;
     }
 
+    const effectiveWhId = isPostOfficeScoped
+      ? user?.assignedPostOfficeId
+      : hubSelectedWarehouseId || user?.assignedPostOfficeId;
+    if (!effectiveWhId) {
+      playBeep(false);
+      message.error(
+        isPostOfficeScoped
+          ? 'Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét nhập kho!'
+          : 'Vui lòng chọn Kho/Hub tiếp nhận bao tải trước khi quét!'
+      );
+      return;
+    }
+
     setHubScanning(true);
     try {
-      const effectiveWhId =
-        hubSelectedWarehouseId ||
-        user?.assignedPostOfficeId ||
-        (warehouses.length > 0 ? warehouses[0].id : 1);
       const updated = await wmsApi.hubScanInbound(code, effectiveWhId);
 
       successfullyScannedCodesRef.current.add(code);
@@ -736,10 +899,13 @@ export const MasterBagPage: React.FC = () => {
   const handleOpenHubScanModal = (bag?: MasterBag) => {
     setHubScanInput(bag ? bag.bagCode : '');
     setLastScannedFeedback(null);
-    const defaultWhId =
-      user?.assignedPostOfficeId || (warehouses.length > 0 ? warehouses[0].id : 1);
+    const defaultWhId = user?.assignedPostOfficeId || undefined;
     setHubSelectedWarehouseId(defaultWhId);
     setHubScanModalOpen(true);
+
+    if (isPostOfficeScoped && !user?.assignedPostOfficeId) {
+      message.error('Tài khoản của bạn chưa được gán bưu cục/kho làm việc nên không thể quét nhập kho!');
+    }
 
     if (scanMode === 'CAMERA') {
       setTimeout(() => {
@@ -836,7 +1002,9 @@ export const MasterBagPage: React.FC = () => {
   const totalBags = bags.length;
   const openBags = bags.filter((b) => b.status === 'OPEN').length;
   const sealedBags = bags.filter((b) => b.status === 'SEALED').length;
-  const inTransitBags = bags.filter((b) => ['MANIFESTED', 'DISPATCHED'].includes(b.status)).length;
+  const inTransitBags = bags.filter((b) =>
+    ['ASSIGNED_TO_DRIVER', 'IN_TRANSIT', 'MANIFESTED', 'DISPATCHED'].includes(b.status)
+  ).length;
 
   const columns = [
     {
@@ -1159,6 +1327,9 @@ export const MasterBagPage: React.FC = () => {
               <Option value="ALL">Tất cả trạng thái</Option>
               <Option value="OPEN">Đang mở đóng kiện</Option>
               <Option value="SEALED">Đã kẹp chì (Seal)</Option>
+              <Option value="ASSIGNED_TO_DRIVER">Đã gán tài xế xe tải</Option>
+              <Option value="IN_TRANSIT">Đang trên xe trung chuyển</Option>
+              <Option value="ARRIVED_AT_HUB">Đã đến kho Hub</Option>
               <Option value="MANIFESTED">Đã lên bảng kê xe</Option>
               <Option value="DISPATCHED">Đang luân chuyển</Option>
               <Option value="RECEIVED">Đã nhận kho đích</Option>
@@ -1525,6 +1696,14 @@ export const MasterBagPage: React.FC = () => {
         destroyOnClose
       >
         <Form form={createForm} layout="vertical" className="mt-2 space-y-3">
+          {isPostOfficeScoped && !user?.assignedPostOfficeId && (
+            <Alert
+              type="error"
+              showIcon
+              message="Tài khoản chưa được phân công bưu cục/kho làm việc"
+              description="Vui lòng liên hệ Quản lý để được gán bưu cục trước khi quét đơn và tạo bao tải."
+            />
+          )}
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item
@@ -1532,15 +1711,26 @@ export const MasterBagPage: React.FC = () => {
                 label={
                   <span className="font-semibold text-xs text-gray-700">
                     Kho / Bưu cục xuất phát (Nơi gom hàng){' '}
-                    <Tag color="blue" className="ml-1 text-[10px]">
-                      Cố định địa điểm của bạn
+                    <Tag color={canSelectOriginWarehouse ? 'green' : 'blue'} className="ml-1 text-[10px]">
+                      {canSelectOriginWarehouse ? 'Chọn kho đóng bao' : 'Cố định địa điểm của bạn'}
                     </Tag>
                   </span>
                 }
                 rules={[{ required: true, message: 'Vui lòng chọn kho xuất phát' }]}
               >
-                <Select disabled placeholder="Kho / bưu cục xuất phát">
-                  {warehouses.map((w) => (
+                <Select
+                  disabled={!canSelectOriginWarehouse}
+                  placeholder="Chọn kho / bưu cục xuất phát"
+                  showSearch
+                  optionFilterProp="children"
+                  onChange={() => {
+                    if (scannedItemsRef.current.length > 0) {
+                      setScannedItems([]);
+                      message.info('Đã xóa danh sách đơn đã quét vì kho xuất phát vừa thay đổi.');
+                    }
+                  }}
+                >
+                  {availableOriginWarehouses.map((w) => (
                     <Option key={w.id} value={w.id}>
                       {w.name} ({w.type})
                     </Option>
@@ -1561,7 +1751,7 @@ export const MasterBagPage: React.FC = () => {
               >
                 <Select placeholder="Chọn kho / Hub đích đến" showSearch optionFilterProp="children">
                   {warehouses
-                    .filter((w) => w.id !== createForm.getFieldValue('originWarehouseId'))
+                    .filter((w) => w.id !== watchedOriginWarehouseId)
                     .map((w) => (
                       <Option key={w.id} value={w.id}>
                         {w.name} ({w.type})
@@ -1811,6 +2001,14 @@ export const MasterBagPage: React.FC = () => {
         destroyOnClose={false}
       >
         <div className="my-2 space-y-4">
+          {isPostOfficeScoped && !user?.assignedPostOfficeId && (
+            <Alert
+              type="error"
+              showIcon
+              message="Tài khoản chưa được phân công bưu cục/kho làm việc"
+              description="Vui lòng liên hệ Quản lý để được gán bưu cục/kho trước khi quét nhập kho bao tải."
+            />
+          )}
           {/* Chọn kho tiếp nhận */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-purple-50 p-3 rounded-xl border border-purple-200 text-xs gap-2">
             <div className="flex items-center gap-2">
@@ -1818,11 +2016,15 @@ export const MasterBagPage: React.FC = () => {
               <span className="font-bold text-purple-900">Kho Tiếp Nhận:</span>
               <Select
                 size="middle"
+                disabled={isPostOfficeScoped}
+                placeholder="Chọn kho / Hub tiếp nhận"
                 value={hubSelectedWarehouseId}
                 onChange={(val) => setHubSelectedWarehouseId(val)}
                 className="min-w-[240px]"
+                showSearch
+                optionFilterProp="children"
               >
-                {warehouses.map((wh) => (
+                {availableOriginWarehouses.map((wh) => (
                   <Option key={wh.id} value={wh.id}>
                     {wh.name} {wh.type === 'HUB' ? '(Hub Trung Tâm)' : '(Bưu Cục)'}
                   </Option>
@@ -1830,7 +2032,7 @@ export const MasterBagPage: React.FC = () => {
               </Select>
             </div>
             <Tag color="purple" className="font-semibold text-xs self-start sm:self-center">
-              Tác Nghiệp Nhập Kho
+              {isPostOfficeScoped ? 'Cố định kho của bạn' : 'Tác Nghiệp Nhập Kho'}
             </Tag>
           </div>
 

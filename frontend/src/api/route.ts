@@ -32,7 +32,7 @@ export const routeApi = {
   },
 
   assignShipper: async (routeId: number, shipperId: number): Promise<DeliveryRoute> => {
-    const res = await apiClient.put(`/routes/${routeId}/assign-shipper?shipperId=${shipperId}`);
+    const res = await apiClient.post(`/routes/${routeId}/assign-shipper?shipperId=${shipperId}`);
     return res.data.data;
   },
 };

@@ -41,6 +41,13 @@ import { RoleOverviewResponse } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { StatusBadge } from '../../components/StatusBadge';
 import { formatVnd } from '../../services/cashCalculator';
+import {
+  canAccessHubPayroll,
+  canCreateVoucher,
+  canManageRoutes,
+  canManageStaffList,
+  canOptimizeVrpRoute,
+} from '../../utils/roles';
 import { getScreenTopPadding } from '../../utils/safeArea';
 
 export default function DashboardScreen() {
@@ -56,6 +63,11 @@ export default function DashboardScreen() {
     isMerchantOrCustomer,
   } = useAuth();
   const insets = useSafeAreaInsets();
+  const showVrpOptimizer = canOptimizeVrpRoute(user);
+  const showRouteManagement = canManageRoutes(user);
+  const showStaffManagement = canManageStaffList(user);
+  const showVoucherModule = canCreateVoucher(user);
+  const showHubPayroll = canAccessHubPayroll(user);
   const [overview, setOverview] = useState<RoleOverviewResponse | null>(null);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
@@ -135,7 +147,7 @@ export default function DashboardScreen() {
             <Text style={styles.quickBtnText}>Tạo đơn hàng mới</Text>
           </TouchableOpacity>
         )}
-        {(isShipper || isManagerOrWarehouse) && (
+        {isShipper && (
           <TouchableOpacity
             style={[styles.quickBtn, { backgroundColor: COLORS.emerald }]}
             onPress={() => router.push('/shipper/cash-submit')}
@@ -167,7 +179,7 @@ export default function DashboardScreen() {
       {/* Phase 2 Modules Grid */}
       <Text style={styles.sectionTitle}>Nghiệp vụ Vận hành & Tiện ích</Text>
       <View style={styles.moduleGrid}>
-        {(isManagerOrWarehouse || isShipper) && (
+        {showVrpOptimizer && (
           <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/tms/route-optimizer')}>
             <Route size={18} color={COLORS.purple} />
             <Text style={styles.moduleText}>Tối ưu Lộ trình VRP</Text>
@@ -195,17 +207,17 @@ export default function DashboardScreen() {
             <Text style={styles.moduleText}>Chuyến xe Manifest</Text>
           </TouchableOpacity>
         )}
-        {isManagerOrWarehouse && (
-          <>
-            <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/management/routes')}>
-              <Navigation size={18} color={COLORS.purple} />
-              <Text style={styles.moduleText}>Tuyến & Smart Dispatch</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/management/staff')}>
-              <Users size={18} color={COLORS.secondary} />
-              <Text style={styles.moduleText}>Nhân sự Bưu cục</Text>
-            </TouchableOpacity>
-          </>
+        {showRouteManagement && (
+          <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/management/routes')}>
+            <Navigation size={18} color={COLORS.purple} />
+            <Text style={styles.moduleText}>Tuyến & Smart Dispatch</Text>
+          </TouchableOpacity>
+        )}
+        {showStaffManagement && (
+          <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/management/staff')}>
+            <Users size={18} color={COLORS.secondary} />
+            <Text style={styles.moduleText}>Nhân sự Bưu cục</Text>
+          </TouchableOpacity>
         )}
         <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/pricing/calculator')}>
           <Calculator size={18} color={COLORS.primary} />
@@ -221,13 +233,15 @@ export default function DashboardScreen() {
               <Wallet size={18} color={COLORS.secondary} />
               <Text style={styles.moduleText}>Phiếu lương 3P của tôi</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/finance/vouchers')}>
-              <FileText size={18} color={COLORS.amber} />
-              <Text style={styles.moduleText}>Phiếu Thu / Chi</Text>
-            </TouchableOpacity>
           </>
         )}
-        {(isAccountant || isManagerOrWarehouse) && (
+        {showVoucherModule && (
+          <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/finance/vouchers')}>
+            <FileText size={18} color={COLORS.amber} />
+            <Text style={styles.moduleText}>Phiếu Thu / Chi</Text>
+          </TouchableOpacity>
+        )}
+        {showHubPayroll && (
           <TouchableOpacity style={styles.moduleBtn} onPress={() => router.push('/payroll/hub-approval')}>
             <Users size={18} color={COLORS.emerald} />
             <Text style={styles.moduleText}>Duyệt Lương Bưu cục</Text>

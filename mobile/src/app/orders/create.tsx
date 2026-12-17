@@ -26,11 +26,15 @@ export default function CreateOrderScreen() {
   const [senderName, setSenderName] = useState(user?.fullName || '');
   const [senderPhone, setSenderPhone] = useState(user?.phoneNumber || '');
   const [senderProvinceId, setSenderProvinceId] = useState<number>(1);
+  const [senderWards, setSenderWards] = useState<string[]>([]);
+  const [senderWardName, setSenderWardName] = useState<string>('');
   const [senderAddress, setSenderAddress] = useState('');
 
   const [receiverName, setReceiverName] = useState('');
   const [receiverPhone, setReceiverPhone] = useState('');
   const [receiverProvinceId, setReceiverProvinceId] = useState<number>(79);
+  const [receiverWards, setReceiverWards] = useState<string[]>([]);
+  const [receiverWardName, setReceiverWardName] = useState<string>('');
   const [receiverAddress, setReceiverAddress] = useState('');
 
   const [itemName, setItemName] = useState('Quần áo / Bưu phẩm');
@@ -47,7 +51,63 @@ export default function CreateOrderScreen() {
 
   useEffect(() => {
     locationApi.getProvinces().then(setProvinces).catch(() => {});
+    orderApi
+      .getDefaultSenderAddress()
+      .then((addr) => {
+        if (!addr) return;
+        const name = addr.contactName ?? addr.senderName;
+        const phone = addr.contactPhone ?? addr.senderPhone;
+        const street = addr.streetAddress ?? addr.senderAddress;
+        const provId = addr.provinceId ?? addr.senderProvinceId;
+        const ward = addr.wardName ?? addr.senderWardName;
+        if (name) setSenderName(name);
+        if (phone) setSenderPhone(phone);
+        if (street) setSenderAddress(street);
+        if (provId) setSenderProvinceId(provId);
+        if (ward) setSenderWardName(ward);
+      })
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!senderProvinceId) return;
+    let active = true;
+    locationApi
+      .getWardsByProvince(senderProvinceId)
+      .then((list) => {
+        if (!active) return;
+        const wards = Array.isArray(list) ? list : [];
+        setSenderWards(wards);
+        setSenderWardName((prev) => (prev && wards.includes(prev) ? prev : wards[0] || ''));
+      })
+      .catch(() => {
+        if (!active) return;
+        setSenderWards([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [senderProvinceId]);
+
+  useEffect(() => {
+    if (!receiverProvinceId) return;
+    let active = true;
+    locationApi
+      .getWardsByProvince(receiverProvinceId)
+      .then((list) => {
+        if (!active) return;
+        const wards = Array.isArray(list) ? list : [];
+        setReceiverWards(wards);
+        setReceiverWardName((prev) => (prev && wards.includes(prev) ? prev : wards[0] || ''));
+      })
+      .catch(() => {
+        if (!active) return;
+        setReceiverWards([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [receiverProvinceId]);
 
   useEffect(() => {
     const timer = setTimeout(async () => {
@@ -88,12 +148,12 @@ export default function CreateOrderScreen() {
         senderPhone: senderPhone.trim(),
         senderAddress: senderAddress.trim(),
         senderProvinceId,
-        senderWardName: 'Phường Trung Tâm',
+        senderWardName: senderWardName || senderWards[0] || 'Phường Trung Tâm',
         receiverName: receiverName.trim(),
         receiverPhone: receiverPhone.trim(),
         receiverAddress: receiverAddress.trim(),
         receiverProvinceId,
-        receiverWardName: 'Phường Trung Tâm',
+        receiverWardName: receiverWardName || receiverWards[0] || 'Phường Trung Tâm',
         itemName: itemName.trim() || 'Hàng hóa',
         itemValue: Number(itemValue) || 0,
         actualWeightGram: Math.max(50, Number(weightGram) || 500),
@@ -136,6 +196,26 @@ export default function CreateOrderScreen() {
     </ScrollView>
   );
 
+  const renderWardChips = (wards: string[], selected: string, onSelect: (w: string) => void) => {
+    if (!wards || wards.length === 0) return null;
+    return (
+      <>
+        <Text style={styles.miniLabel}>Phường / Xã</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
+          {wards.map((w) => (
+            <TouchableOpacity
+              key={w}
+              style={[styles.provChip, selected === w && styles.wardChipActive]}
+              onPress={() => onSelect(w)}
+            >
+              <Text style={[styles.provText, selected === w && styles.provTextActive]}>{w}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </>
+    );
+  };
+
   return (
     <ScrollView
       style={styles.container}
@@ -158,6 +238,7 @@ export default function CreateOrderScreen() {
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>1. Điểm lấy hàng (Shop / Người gửi)</Text>
         {renderProvinceChips(senderProvinceId, setSenderProvinceId)}
+        {renderWardChips(senderWards, senderWardName, setSenderWardName)}
         <TextInput style={styles.input} value={senderName} onChangeText={setSenderName} placeholder="Tên người gửi" />
         <TextInput style={styles.input} value={senderPhone} onChangeText={setSenderPhone} keyboardType="phone-pad" placeholder="SĐT người gửi" />
         <TextInput style={styles.input} value={senderAddress} onChangeText={setSenderAddress} placeholder="Địa chỉ chi tiết (Số nhà, đường...)" />
@@ -166,6 +247,7 @@ export default function CreateOrderScreen() {
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>2. Điểm giao hàng (Người nhận)</Text>
         {renderProvinceChips(receiverProvinceId, setReceiverProvinceId)}
+        {renderWardChips(receiverWards, receiverWardName, setReceiverWardName)}
         <TextInput style={styles.input} value={receiverName} onChangeText={setReceiverName} placeholder="Tên người nhận" />
         <TextInput style={styles.input} value={receiverPhone} onChangeText={setReceiverPhone} keyboardType="phone-pad" placeholder="SĐT người nhận" />
         <TextInput style={styles.input} value={receiverAddress} onChangeText={setReceiverAddress} placeholder="Địa chỉ giao hàng" />
@@ -315,6 +397,7 @@ const styles = StyleSheet.create({
   row2: { flexDirection: 'row', gap: 10 },
   provChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: '#F1F5F9' },
   provChipActive: { backgroundColor: COLORS.secondary },
+  wardChipActive: { backgroundColor: COLORS.primary },
   provText: { fontSize: 11, fontWeight: '700', color: COLORS.text },
   provTextActive: { color: '#FFFFFF' },
   toggleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

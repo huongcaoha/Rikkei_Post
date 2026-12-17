@@ -28,6 +28,7 @@ import vn.rikkei.post.repository.*;
 import vn.rikkei.post.security.JwtTokenProvider;
 import vn.rikkei.post.service.impl.AuthServiceImpl;
 import vn.rikkei.post.service.impl.NotificationServiceImpl;
+import vn.rikkei.post.util.TrackingCodeUtil;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -183,5 +184,14 @@ class MobileBackendSupportTest {
 
         ResponseEntity<ApiResponse<Map<String, String>>> resOther = mediaController.uploadMedia(file, "../../etc");
         assertEquals("https://cdn.example.com/rikkei-post/mobile/abc.jpg", resOther.getBody().getData().get("url"));
+    }
+
+    @Test
+    @DisplayName("TrackingCodeUtil trích xuất chính xác mã vận đơn từ QR URL và chuỗi thô")
+    void trackingCodeUtil_ExtractsCleanCodeFromQrUrl() {
+        assertEquals("RKP261216372694", TrackingCodeUtil.normalize("https://rikkeipost.vn/track/RKP261216372694"));
+        assertEquals("RKP261216372694", TrackingCodeUtil.normalize("HTTPS://RIKKEIPOST.VN/TRACK/RKP261216372694?src=qr"));
+        assertEquals("BAG-202612-01", TrackingCodeUtil.normalize(" bag-202612-01 "));
+        assertEquals("", TrackingCodeUtil.normalize(null));
     }
 }

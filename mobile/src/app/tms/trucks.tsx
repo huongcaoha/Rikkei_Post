@@ -13,15 +13,19 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Truck as TruckIcon, UserCheck } from 'lucide-react-native';
 import { truckApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { Truck, TruckDriverOption } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { StatusBadge } from '../../components/StatusBadge';
+import { canAssignTruckDriver } from '../../utils/roles';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 const TRUCK_STATUSES = ['ALL', 'AT_WAREHOUSE', 'IN_TRANSIT', 'MAINTENANCE'];
 
 export default function TrucksManagementScreen() {
+  const { user } = useAuth();
+  const allowAssignDriver = canAssignTruckDriver(user);
   const insets = useSafeAreaInsets();
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [drivers, setDrivers] = useState<TruckDriverOption[]>([]);
@@ -117,10 +121,12 @@ export default function TrucksManagementScreen() {
               Tài xế phụ trách: {t.currentDriverName || 'Chưa phân công'}
             </Text>
             <View style={styles.actions}>
-              <TouchableOpacity style={[styles.btn, { backgroundColor: COLORS.secondary }]} onPress={() => setAssignTruck(t)}>
-                <UserCheck size={13} color="#FFFFFF" />
-                <Text style={styles.btnText}>Gán Tài xế</Text>
-              </TouchableOpacity>
+              {allowAssignDriver && (
+                <TouchableOpacity style={[styles.btn, { backgroundColor: COLORS.secondary }]} onPress={() => setAssignTruck(t)}>
+                  <UserCheck size={13} color="#FFFFFF" />
+                  <Text style={styles.btnText}>Gán Tài xế</Text>
+                </TouchableOpacity>
+              )}
               {t.status !== 'MAINTENANCE' ? (
                 <TouchableOpacity style={[styles.btn, { backgroundColor: COLORS.amber }]} onPress={() => handleStatusChange(t.id, 'MAINTENANCE')}>
                   <Text style={styles.btnText}>Bảo trì</Text>

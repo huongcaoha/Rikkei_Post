@@ -13,17 +13,20 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Banknote, CheckCircle2, Navigation, Phone, Route, Scan, Truck } from 'lucide-react-native';
+import { Banknote, CheckCircle2, Navigation, Phone, Route, Scan } from 'lucide-react-native';
 import { shipperApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { Order, ShipperSummary } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { StatusBadge } from '../../components/StatusBadge';
 import {
+  buildTelUrl,
+  canShipperCompleteReturn,
   computeExpectedCustomerCollection,
   formatVnd,
   requiresShopPickupFeeConfirmation,
 } from '../../services/cashCalculator';
+import { canInboundOrder } from '../../utils/roles';
 import { getScreenTopPadding } from '../../utils/safeArea';
 
 const TABS = [
@@ -37,7 +40,8 @@ const TABS = [
 ];
 
 export default function ShipperScreen() {
-  const { isManagerOrWarehouse } = useAuth();
+  const { user } = useAuth();
+  const allowInbound = canInboundOrder(user);
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState('PICKUP_PENDING');
   const [summary, setSummary] = useState<ShipperSummary | null>(null);
@@ -70,16 +74,6 @@ export default function ShipperScreen() {
     const dest = lat && lng ? `${lat},${lng}` : encodeURIComponent(address || '');
     if (!dest) return;
     Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${dest}`);
-  };
-
-  const handleScanOutDelivery = async (trackingCode: string) => {
-    try {
-      await shipperApi.scanDelivery(trackingCode);
-      Alert.alert('Thành công', `Đã xuất kho đơn [${trackingCode}] đi giao!`);
-      loadData();
-    } catch (err: any) {
-      Alert.alert('Không thể xuất kho', err?.response?.data?.message || err?.message || 'Lỗi xuất kho');
-    }
   };
 
   const tabCount = (key: string) => {
@@ -223,14 +217,21 @@ export default function ShipperScreen() {
 
                 <View style={styles.actionRow}>
                   <TouchableOpacity
-                    style={styles.iconBtn}
-                    onPress={() =>
-                      Linking.openURL(
-                        `tel:${item.currentStatus === 'CREATED' ? item.senderPhone : item.receiverPhone}`
-                      )
-                    }
+                    style={styles.callBtn}
+                    onPress={() => {
+                      const rawPhone = item.currentStatus === 'CREATED' ? item.senderPhone : item.receiverPhone;
+                      const telUrl = buildTelUrl(rawPhone);
+                      if (!telUrl) {
+                        Alert.alert('Thiếu số điện thoại', 'Không tìm thấy số điện thoại liên hệ hợp lệ.');
+                        return;
+                      }
+                      Linking.openURL(telUrl).catch(() => {
+                        Alert.alert('Không thể mở trình gọi điện', `Số điện thoại: ${rawPhone}`);
+                      });
+                    }}
                   >
-                    <Phone size={15} color={COLORS.secondary} />
+                    <Phone size={14} color="#FFFFFF" />
+                    <Text style={styles.callBtnText}>{item.currentStatus === 'CREATED' ? 'Gọi Shop' : 'Gọi khách'}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.iconBtn}
@@ -260,7 +261,7 @@ export default function ShipperScreen() {
                     </TouchableOpacity>
                   )}
 
-                  {item.currentStatus === 'PICKED_UP' && isManagerOrWarehouse && (
+                  {item.currentStatus === 'PICKED_UP' && allowInbound && (
                     <TouchableOpacity
                       style={[styles.mainAction, { backgroundColor: COLORS.amber }]}
                       onPress={() =>
@@ -275,13 +276,13 @@ export default function ShipperScreen() {
                   )}
 
                   {item.currentStatus === 'AT_SORTING_HUB' && (
-                    <TouchableOpacity
-                      style={[styles.mainAction, { backgroundColor: COLORS.amber }]}
-                      onPress={() => handleScanOutDelivery(item.trackingCode)}
-                    >
-                      <Truck size={15} color="#FFFFFF" />
-                      <Text style={styles.mainActionText}>Xuất kho đi giao</Text>
-                    </TouchableOpacity>
+                    <View style={styles.warehouseInfoPill}>
+                      <Text style={styles.warehouseInfoText}>
+                        {(item.deliveryAttempts ?? 0) > 0
+                          ? `Lưu kho (Chờ phát lại ${item.deliveryAttempts}/3) • Quét mã để giao`
+                          : 'Đã về kho bưu cục (Cần quét mã nếu đi giao)'}
+                      </Text>
+                    </View>
                   )}
 
                   {item.currentStatus === 'DELIVERING' && (
@@ -306,7 +307,7 @@ export default function ShipperScreen() {
                     </>
                   )}
 
-                  {(item.currentStatus === 'DELIVERY_FAILED' || item.currentStatus === 'RETURNING') && (
+                  {canShipperCompleteReturn(item) ? (
                     <TouchableOpacity
                       style={[styles.mainAction, { backgroundColor: COLORS.purple }]}
                       onPress={() =>
@@ -315,7 +316,45 @@ export default function ShipperScreen() {
                     >
                       <Text style={styles.mainActionText}>Hoàn trả Shop</Text>
                     </TouchableOpacity>
-                  )}
+                  ) : item.currentStatus === 'DELIVERY_FAILED' ? (
+                    (item.deliveryAttempts ?? 0) >= 3 ? (
+                      <TouchableOpacity
+                        style={[styles.mainAction, { backgroundColor: COLORS.amber }]}
+                        onPress={() => {
+                          if (allowInbound) {
+                            router.push({
+                              pathname: '/shipper/scanner',
+                              params: { mode: 'INBOUND', prefill: item.trackingCode },
+                            });
+                          } else {
+                            Alert.alert(
+                              'Cần nhập kho chuyển hoàn',
+                              `Đơn [${item.trackingCode}] đã giao thất bại ${item.deliveryAttempts} lần. Vui lòng bàn giao về bưu cục để quét nhập kho trước khi hoàn trả Shop.`
+                            );
+                          }
+                        }}
+                      >
+                        <Text style={styles.mainActionText}>
+                          {allowInbound ? 'Quét nhập kho để hoàn' : 'Chờ nhập kho hoàn (3/3)'}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={[styles.mainAction, { backgroundColor: COLORS.secondary }]}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/shipper/scanner',
+                            params: { mode: 'DELIVERY' },
+                          })
+                        }
+                      >
+                        <Scan size={15} color="#FFFFFF" />
+                        <Text style={styles.mainActionText}>
+                          Quét giao lại ({item.deliveryAttempts || 1}/3)
+                        </Text>
+                      </TouchableOpacity>
+                    )
+                  ) : null}
                 </View>
               </View>
             );
@@ -411,7 +450,18 @@ const styles = StyleSheet.create({
   shopFeePaidText: { fontSize: 11, fontWeight: '700', color: '#047857' },
   moneyRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   moneyText: { fontSize: 12, color: COLORS.textMuted, fontWeight: '600' },
-  actionRow: { flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'center' },
+  actionRow: { flexDirection: 'row', gap: 6, marginTop: 8, alignItems: 'center' },
+  callBtn: {
+    height: 38,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.emerald,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  callBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   iconBtn: {
     width: 38,
     height: 38,
@@ -431,4 +481,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   mainActionText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  warehouseInfoPill: {
+    flex: 1,
+    minHeight: 38,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    backgroundColor: '#ECFEFF',
+    borderWidth: 1,
+    borderColor: '#A5F3FC',
+    justifyContent: 'center',
+  },
+  warehouseInfoText: { fontSize: 11, fontWeight: '700', color: '#155E75', textAlign: 'center' },
 });

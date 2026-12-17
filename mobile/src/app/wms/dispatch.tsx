@@ -14,16 +14,21 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CheckCircle2, PlusCircle, QrCode, Truck } from 'lucide-react-native';
 import { dispatchApi, locationApi, truckApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { DispatchOrder, MasterBag, Truck as TruckType, TruckDriverOption, Warehouse } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { normalizeTrackingCode } from '../../services/cashCalculator';
+import { canCreateDispatch, canHubScanInboundBag } from '../../utils/roles';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 const FILTERS = ['ALL', 'PICKED_UP', 'IN_TRANSIT', 'COMPLETED'];
 
 export default function DispatchManagementScreen() {
+  const { user } = useAuth();
+  const allowCreateDispatch = canCreateDispatch(user);
+  const allowHubInbound = canHubScanInboundBag(user);
   const insets = useSafeAreaInsets();
   const [orders, setOrders] = useState<DispatchOrder[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -168,10 +173,12 @@ export default function DispatchManagementScreen() {
         title="Điều Vận Trung Chuyển"
         subtitle="Lệnh xe & bàn giao bao tải giữa các Kho/Hub"
         rightSlot={
-          <TouchableOpacity style={styles.addBtn} onPress={openCreateModal}>
-            <PlusCircle size={15} color="#FFFFFF" />
-            <Text style={styles.addBtnText}>Tạo lệnh</Text>
-          </TouchableOpacity>
+          allowCreateDispatch ? (
+            <TouchableOpacity style={styles.addBtn} onPress={openCreateModal}>
+              <PlusCircle size={15} color="#FFFFFF" />
+              <Text style={styles.addBtnText}>Tạo lệnh</Text>
+            </TouchableOpacity>
+          ) : undefined
         }
       />
 
@@ -219,10 +226,12 @@ export default function DispatchManagementScreen() {
               <QrCode size={14} color="#FFFFFF" />
               <Text style={styles.smallBtnText}>Nạp xe</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.smallBtn, { backgroundColor: COLORS.emerald }]} onPress={() => handleBagAction('INBOUND')}>
-              <CheckCircle2 size={14} color="#FFFFFF" />
-              <Text style={styles.smallBtnText}>Nhận Hub</Text>
-            </TouchableOpacity>
+            {allowHubInbound && (
+              <TouchableOpacity style={[styles.smallBtn, { backgroundColor: COLORS.emerald }]} onPress={() => handleBagAction('INBOUND')}>
+                <CheckCircle2 size={14} color="#FFFFFF" />
+                <Text style={styles.smallBtnText}>Nhận Hub</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <View style={styles.inlineRow}>
@@ -235,7 +244,7 @@ export default function DispatchManagementScreen() {
                 <Text style={styles.wideBtnText}>Bắt đầu xuất phát</Text>
               </TouchableOpacity>
             )}
-            {selectedOrder.status === 'IN_TRANSIT' && (
+            {allowHubInbound && selectedOrder.status === 'IN_TRANSIT' && (
               <TouchableOpacity
                 style={[styles.wideBtn, { backgroundColor: COLORS.emerald }]}
                 onPress={() => handleStatusUpdate(selectedOrder.id, 'COMPLETED')}

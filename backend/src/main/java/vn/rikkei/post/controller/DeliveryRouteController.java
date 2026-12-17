@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.rikkei.post.dto.common.ApiResponse;
@@ -52,6 +53,7 @@ public class DeliveryRouteController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<DeliveryRoute>> createRoute(
             @RequestBody DeliveryRoute route,
             @AuthenticationPrincipal CustomUserDetails userDetails
@@ -71,6 +73,7 @@ public class DeliveryRouteController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<DeliveryRoute>> updateRoute(
             @PathVariable Long id,
             @RequestBody DeliveryRoute route,
@@ -95,6 +98,7 @@ public class DeliveryRouteController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<Void>> deleteRoute(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails
@@ -115,11 +119,25 @@ public class DeliveryRouteController {
         return ResponseEntity.ok(ApiResponse.success(null, "Đã xóa tuyến đường thành công"));
     }
 
-    @PostMapping("/{id}/assign-shipper")
+    @RequestMapping(value = "/{id}/assign-shipper", method = {RequestMethod.POST, RequestMethod.PUT})
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'WAREHOUSE_STAFF', 'DISPATCHER')")
     public ResponseEntity<ApiResponse<DeliveryRoute>> assignShipper(
             @PathVariable Long id,
-            @RequestParam Long shipperId
+            @RequestParam Long shipperId,
+            @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
+        if (userDetails != null) {
+            User user = userRepository.findById(userDetails.getId()).orElse(null);
+            if (user != null) {
+                boolean isAdmin = user.getRoles().stream().anyMatch(r -> "ROLE_ADMIN".equalsIgnoreCase(r.getRoleName()));
+                if (!isAdmin && user.getAssignedPostOfficeId() != null) {
+                    DeliveryRoute existing = routeService.getRouteById(id);
+                    if (!user.getAssignedPostOfficeId().equals(existing.getPostOfficeId())) {
+                        throw new AccessDeniedException("Bạn chỉ có quyền phân công bưu tá cho các tuyến đường trực thuộc kho bưu cục của mình!");
+                    }
+                }
+            }
+        }
         DeliveryRoute updated = routeService.assignShipper(id, shipperId);
         return ResponseEntity.ok(ApiResponse.success(updated, "Gán bưu tá/tài xế phụ trách tuyến thành công"));
     }

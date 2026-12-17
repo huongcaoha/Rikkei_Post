@@ -836,10 +836,21 @@ export interface CompleteReturnRequest {
 }
 
 export interface MerchantAddress {
-  senderName: string;
-  senderPhone: string;
-  senderAddress: string;
-  senderProvinceId: number;
+  id?: number;
+  contactName?: string;
+  contactPhone?: string;
+  streetAddress?: string;
+  provinceId?: number;
+  provinceName?: string;
+  wardName?: string;
+  lat?: number;
+  lng?: number;
+  isDefault?: boolean;
+  // Optional aliases for legacy callers
+  senderName?: string;
+  senderPhone?: string;
+  senderAddress?: string;
+  senderProvinceId?: number;
   senderWardName?: string;
   senderLat?: number;
   senderLng?: number;

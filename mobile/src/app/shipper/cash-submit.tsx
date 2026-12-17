@@ -15,22 +15,31 @@ import { ArrowLeft, Banknote } from 'lucide-react-native';
 import { shipperApi } from '../../api/endpoints';
 import { CashReconciliationResponse } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
-import { formatVnd } from '../../services/cashCalculator';
+import { formatLocalDate, formatVnd } from '../../services/cashCalculator';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function CashSubmitScreen() {
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<CashReconciliationResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = formatLocalDate(new Date());
 
   const loadData = () => {
     setLoading(true);
+    setError(null);
     shipperApi
       .getCashReconciliation(today, today)
-      .then(setData)
+      .then((res) => {
+        setData(res);
+      })
+      .catch((err: any) => {
+        const msg = err?.response?.data?.message || err?.message || 'Không thể tải bảng đối soát tiền ca.';
+        setError(msg);
+        Alert.alert('Lỗi tải dữ liệu', msg);
+      })
       .finally(() => setLoading(false));
   };
 
@@ -90,6 +99,15 @@ export default function CashSubmitScreen() {
         </TouchableOpacity>
         <Text style={styles.topTitle}>Đối Soát & Nộp Tiền Cuối Ca</Text>
       </View>
+
+      {error && (
+        <View style={styles.debtAlert}>
+          <Text style={styles.debtText}>{error}</Text>
+          <TouchableOpacity onPress={loadData} style={styles.retryBtn}>
+            <Text style={styles.retryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <View style={styles.heroCard}>
         <Banknote size={28} color="#FFFFFF" />
@@ -161,8 +179,16 @@ const styles = StyleSheet.create({
   heroLabel: { color: '#A7F3D0', fontSize: 11, fontWeight: '800' },
   heroAmount: { color: '#FFFFFF', fontSize: 28, fontWeight: '900' },
   heroSub: { color: '#D1FAE5', fontSize: 11, textAlign: 'center' },
-  debtAlert: { backgroundColor: '#FEE2E2', borderRadius: RADIUS.md, padding: SPACING.md },
+  debtAlert: { backgroundColor: '#FEE2E2', borderRadius: RADIUS.md, padding: SPACING.md, gap: 6 },
   debtText: { color: '#991B1B', fontWeight: '700', fontSize: 12 },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+  },
+  retryText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   btnGroup: { gap: 8 },
   submitBtn: { borderRadius: RADIUS.md, paddingVertical: 14, alignItems: 'center' },
   submitText: { color: '#FFFFFF', fontWeight: '800', fontSize: 14 },
