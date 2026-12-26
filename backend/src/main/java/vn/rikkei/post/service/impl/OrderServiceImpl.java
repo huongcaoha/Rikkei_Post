@@ -1,35 +1,58 @@
 package vn.rikkei.post.service.impl;
 
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import vn.rikkei.post.exception.ResourceNotFoundException;
+import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.order.*;
 import vn.rikkei.post.dto.pricing.CalculatePriceRequest;
+import vn.rikkei.post.dto.pricing.InstantQuoteRequest;
+import vn.rikkei.post.dto.pricing.InstantQuoteResponse;
 import vn.rikkei.post.dto.pricing.PriceEstimateResponse;
+import vn.rikkei.post.entity.EmployeeFaceProfile;
+import vn.rikkei.post.entity.EmployeeProfile;
 import vn.rikkei.post.entity.DeliveryRoute;
 import vn.rikkei.post.entity.MerchantAddress;
 import vn.rikkei.post.entity.Order;
 import vn.rikkei.post.entity.OrderTrackingLog;
+import vn.rikkei.post.entity.Province;
 import vn.rikkei.post.entity.ShipperAssignment;
 import vn.rikkei.post.entity.User;
 import vn.rikkei.post.entity.Warehouse;
 import vn.rikkei.post.repository.DeliveryRouteRepository;
+import vn.rikkei.post.repository.EmployeeFaceProfileRepository;
+import vn.rikkei.post.repository.EmployeeProfileRepository;
 import vn.rikkei.post.repository.MerchantAddressRepository;
 import vn.rikkei.post.repository.OrderRepository;
 import vn.rikkei.post.repository.OrderTrackingLogRepository;
+import vn.rikkei.post.repository.ProvinceRepository;
 import vn.rikkei.post.repository.ShipperAssignmentRepository;
 import vn.rikkei.post.repository.UserRepository;
 import vn.rikkei.post.repository.WarehouseRepository;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.DeliveryRouteService;
 import vn.rikkei.post.service.EmailService;
+import vn.rikkei.post.service.InstantPricingService;
 import vn.rikkei.post.service.OrderService;
 import vn.rikkei.post.service.PricingService;
 import vn.rikkei.post.service.RedisService;
@@ -37,11 +60,13 @@ import vn.rikkei.post.service.WebSocketNotificationService;
 import vn.rikkei.post.util.TrackingCodeUtil;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -88,6 +113,27 @@ public class OrderServiceImpl implements OrderService {
     @Autowired
     private OrderService self;
 
+    @Autowired(required = false)
+    private InstantPricingService instantPricingService;
+
+    @Autowired(required = false)
+    private ProvinceRepository provinceRepository;
+
+    @Autowired(required = false)
+    private RestTemplate restTemplate;
+
+    @Autowired(required = false)
+    private EmployeeProfileRepository employeeProfileRepository;
+
+    @Autowired(required = false)
+    private EmployeeFaceProfileRepository employeeFaceProfileRepository;
+
+    @Value("${app.go-dispatch.url:http://go-dispatch:8085}")
+    private String goDispatchUrl = "http://go-dispatch:8085";
+
+    @Value("${app.internal-secret:rkp-internal-dispatch-secret-2026}")
+    private String internalSecret = "rkp-internal-dispatch-secret-2026";
+
     private String getWarehouseName(Long warehouseId) {
         if (warehouseId == null)
             return null;
@@ -98,7 +144,12 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public OrderResponse createOrder(CreateOrderRequest request, Long merchantId) {
-        validateMerchantOrderCreationPermission(merchantId);
+        boolean isInstant = "INSTANT".equalsIgnoreCase(request.getServiceType());
+        validateMerchantOrderCreationPermission(merchantId, isInstant);
+
+        if (isInstant) {
+            return createInstantOrder(request, merchantId);
+        }
 
         PriceEstimateResponse priceRes = pricingService.calculatePrice(CalculatePriceRequest.builder()
                 .senderProvinceId(request.getSenderProvinceId())
@@ -144,12 +195,235 @@ public class OrderServiceImpl implements OrderService {
         return response;
     }
 
-    private void validateMerchantOrderCreationPermission(Long merchantId) {
+    private OrderResponse createInstantOrder(CreateOrderRequest request, Long merchantId) {
+        boolean hasDist = request.getDistanceKm() != null && request.getDistanceKm() > 0;
+        boolean hasCoords = InstantPricingServiceImpl.hasValidCoordinates(
+                request.getSenderLat(), request.getSenderLng(),
+                request.getReceiverLat(), request.getReceiverLng());
+        if (!hasDist && !hasCoords) {
+            throw new IllegalArgumentException("Đơn Hỏa tốc (INSTANT) yêu cầu quãng đường (distanceKm > 0) hoặc tọa độ GPS hợp lệ của người gửi và người nhận!");
+        }
+
+        String paymentMethod = (request.getPaymentMethod() == null || request.getPaymentMethod().isBlank())
+                ? "CASH"
+                : request.getPaymentMethod().trim().toUpperCase();
+        if (!Set.of("CASH", "ONLINE", "WALLET").contains(paymentMethod)) {
+            throw new IllegalArgumentException("Phương thức thanh toán đơn Hỏa tốc không hợp lệ (chỉ hỗ trợ CASH, ONLINE, WALLET): " + paymentMethod);
+        }
+
+        String provinceName = null;
+        if (provinceRepository != null && request.getSenderProvinceId() != null) {
+            provinceName = provinceRepository.findById(request.getSenderProvinceId())
+                    .map(Province::getName)
+                    .orElse(null);
+        }
+
+        InstantQuoteResponse quote = resolveInstantQuote(request, provinceName);
+        String trackingCode = generateUniqueTrackingCode();
+        String routingCode = generateRoutingCode(request.getReceiverProvinceId(), request.getReceiverDistrictId());
+
+        int length = defaultInt(request.getLengthCm(), 10);
+        int width = defaultInt(request.getWidthCm(), 10);
+        int height = defaultInt(request.getHeightCm(), 10);
+        int actualWeight = request.getActualWeightGram() != null ? request.getActualWeightGram() : 500;
+        int volWeight = (int) Math.ceil(((length * width * height) / 6000.0) * 1000.0);
+        int billableWeight = Math.max(actualWeight, volWeight);
+
+        Order order = Order.builder()
+                .trackingCode(trackingCode)
+                .merchantId(merchantId != null ? merchantId : 1L)
+                .senderName(request.getSenderName())
+                .senderPhone(request.getSenderPhone())
+                .senderAddress(request.getSenderAddress())
+                .senderProvinceId(request.getSenderProvinceId())
+                .senderDistrictId(defaultInt(request.getSenderDistrictId(), 0))
+                .senderWardId(defaultInt(request.getSenderWardId(), 0))
+                .senderWardName(request.getSenderWardName())
+                .senderLat(request.getSenderLat())
+                .senderLng(request.getSenderLng())
+                .receiverName(request.getReceiverName())
+                .receiverPhone(request.getReceiverPhone())
+                .receiverAddress(request.getReceiverAddress())
+                .receiverProvinceId(request.getReceiverProvinceId())
+                .receiverDistrictId(defaultInt(request.getReceiverDistrictId(), 0))
+                .receiverWardId(defaultInt(request.getReceiverWardId(), 0))
+                .receiverWardName(request.getReceiverWardName())
+                .receiverLat(request.getReceiverLat())
+                .receiverLng(request.getReceiverLng())
+                .itemName(request.getItemName())
+                .itemValue(defaultDecimal(request.getItemValue()))
+                .actualWeightGram(actualWeight)
+                .lengthCm(length)
+                .widthCm(width)
+                .heightCm(height)
+                .volumetricWeightGram(volWeight)
+                .billableWeightGram(billableWeight)
+                .shippingFee(quote.getShippingFee())
+                .insuranceFee(defaultDecimal(quote.getInsuranceFee()))
+                .codFee(defaultDecimal(quote.getCodFee()))
+                .totalFee(quote.getTotalFee())
+                .codAmount(defaultDecimal(request.getCodAmount()))
+                .paymentParty(defaultStr(request.getPaymentParty(), "SENDER"))
+                .paymentMethod(paymentMethod)
+                .serviceType("INSTANT")
+                .pickupType("DOOR_PICKUP")
+                .pickupFee(BigDecimal.ZERO)
+                .distanceKm(quote.getDistanceKm())
+                .surgeAmount(defaultDecimal(quote.getSurgeAmount()))
+                .surgeRuleSummary(quote.getSurgeRuleSummary())
+                .driverCommissionAmount(defaultDecimal(quote.getDriverCommissionAmount()))
+                .instantDriverId(null)
+                .instantDispatchStatus("SEARCHING")
+                .estimatedDeliveryAt(LocalDateTime.now().plusHours(2))
+                .routingCode(routingCode)
+                .currentStatus(STATUS_CREATED)
+                .deliveryAttempts(0)
+                .notes(request.getNotes())
+                .assignedRouteId(null)
+                .assignedPostOfficeId(null)
+                .assignedShipperId(null)
+                .assignedShipperName(null)
+                .assignedShipperPhone(null)
+                .build();
+
+        final Order savedOrder = orderRepository.save(order);
+
+        trackingLogRepository.save(OrderTrackingLog.builder()
+                .trackingCode(savedOrder.getTrackingCode())
+                .status(STATUS_CREATED)
+                .locationType("INSTANT_DISPATCH")
+                .locationId(0L)
+                .locationName("Hệ thống điều phối Hỏa tốc")
+                .description("Đơn hàng Hỏa tốc (INSTANT) mới được tạo. Đang tìm kiếm tài xế gần nhất (bán kính 3km -> 5km -> 10km).")
+                .actorId(merchantId)
+                .actorName(request.getSenderName())
+                .deviceInfo("INSTANT_DISPATCH")
+                .build());
+
+        safePersistDefaultSenderAndNotify(merchantId, request, savedOrder);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    triggerGoDispatchAsync(savedOrder);
+                }
+            });
+        } else {
+            triggerGoDispatchAsync(savedOrder);
+        }
+
+        OrderResponse response = mapToResponse(savedOrder);
+        try {
+            redisService.evictOrderCache(savedOrder.getTrackingCode());
+            webSocketNotificationService.notifyOrderCreated(response);
+        } catch (Exception e) {
+            log.warn("Không thể gửi thông báo WebSocket tạo đơn Hỏa tốc #{}: {}", savedOrder.getTrackingCode(), e.getMessage());
+        }
+        return response;
+    }
+
+    private InstantQuoteResponse resolveInstantQuote(CreateOrderRequest request, String provinceName) {
+        InstantQuoteRequest quoteReq = InstantQuoteRequest.builder()
+                .senderLat(request.getSenderLat())
+                .senderLng(request.getSenderLng())
+                .receiverLat(request.getReceiverLat())
+                .receiverLng(request.getReceiverLng())
+                .distanceKm(request.getDistanceKm())
+                .provinceName(provinceName)
+                .codAmount(request.getCodAmount())
+                .itemValue(request.getItemValue())
+                .build();
+        if (instantPricingService != null) {
+            return instantPricingService.calculateInstantQuote(quoteReq);
+        }
+        double distKm = request.getDistanceKm() != null && request.getDistanceKm() > 0
+                ? request.getDistanceKm()
+                : Math.max(0.5, InstantPricingServiceImpl.haversineKm(
+                        request.getSenderLat(), request.getSenderLng(),
+                        request.getReceiverLat(), request.getReceiverLng()) * 1.3);
+        BigDecimal rawBase = distKm <= 2.0
+                ? BigDecimal.valueOf(10000)
+                : BigDecimal.valueOf(10000).add(BigDecimal.valueOf(distKm - 2.0).multiply(BigDecimal.valueOf(5000)));
+        BigDecimal shipFee = rawBase.setScale(0, RoundingMode.HALF_UP).max(BigDecimal.valueOf(10000));
+        BigDecimal commission = shipFee.multiply(new BigDecimal("0.20")).setScale(0, RoundingMode.HALF_UP);
+        return InstantQuoteResponse.builder()
+                .distanceKm(distKm)
+                .baseAmount(shipFee)
+                .surgeAmount(BigDecimal.ZERO)
+                .shippingFee(shipFee)
+                .codFee(BigDecimal.ZERO)
+                .insuranceFee(BigDecimal.ZERO)
+                .totalFee(shipFee)
+                .driverCommissionRate(new BigDecimal("0.20"))
+                .driverCommissionAmount(commission)
+                .driverNetAmount(shipFee.subtract(commission))
+                .requiredDriverWalletBalance(commission)
+                .build();
+    }
+
+    public InternalOrderDto buildDispatchOrderPayload(Order savedOrder) {
+        return InternalOrderDto.builder()
+                .orderId(savedOrder.getId())
+                .trackingCode(savedOrder.getTrackingCode())
+                .serviceType(savedOrder.getServiceType())
+                .senderName(savedOrder.getSenderName())
+                .senderPhone(savedOrder.getSenderPhone())
+                .senderAddress(savedOrder.getSenderAddress())
+                .senderLat(savedOrder.getSenderLat())
+                .senderLng(savedOrder.getSenderLng())
+                .receiverName(savedOrder.getReceiverName())
+                .receiverPhone(savedOrder.getReceiverPhone())
+                .receiverAddress(savedOrder.getReceiverAddress())
+                .receiverLat(savedOrder.getReceiverLat())
+                .receiverLng(savedOrder.getReceiverLng())
+                .distanceKm(savedOrder.getDistanceKm())
+                .shippingFee(savedOrder.getShippingFee())
+                .surgeAmount(savedOrder.getSurgeAmount())
+                .totalFee(savedOrder.getTotalFee())
+                .codAmount(savedOrder.getCodAmount())
+                .paymentParty(savedOrder.getPaymentParty())
+                .paymentMethod(savedOrder.getPaymentMethod())
+                .driverCommissionAmount(savedOrder.getDriverCommissionAmount())
+                .instantDriverId(savedOrder.getInstantDriverId())
+                .instantDispatchStatus(savedOrder.getInstantDispatchStatus())
+                .currentStatus(savedOrder.getCurrentStatus())
+                .build();
+    }
+
+    private void triggerGoDispatchAsync(Order savedOrder) {
+        if (goDispatchUrl == null || goDispatchUrl.isBlank()) {
+            return;
+        }
+        InternalOrderDto payload = buildDispatchOrderPayload(savedOrder);
+        CompletableFuture.runAsync(() -> {
+            try {
+                RestTemplate rt = restTemplate != null ? restTemplate : new RestTemplate();
+                HttpHeaders headers = new HttpHeaders();
+                headers.setContentType(MediaType.APPLICATION_JSON);
+                if (internalSecret != null && !internalSecret.isBlank()) {
+                    headers.set("X-Internal-Secret", internalSecret);
+                }
+                rt.postForEntity(goDispatchUrl + "/api/v1/internal/dispatch/orders",
+                        new HttpEntity<>(payload, headers), String.class);
+            } catch (Exception ex) {
+                log.warn("Không thể kích hoạt go-dispatch cho đơn Hỏa tốc #{}: {}",
+                        savedOrder.getTrackingCode(), ex.getMessage());
+            }
+        });
+    }
+
+    private void validateMerchantOrderCreationPermission(Long merchantId, boolean allowAdminForInstant) {
         if (merchantId == null) {
             return;
         }
         User caller = userRepository.findById(merchantId).orElse(null);
         if (caller == null) {
+            return;
+        }
+        boolean isAdmin = caller.getRoles().stream()
+                .anyMatch(r -> ROLE_ADMIN.equalsIgnoreCase(r.getRoleName()));
+        if (allowAdminForInstant && isAdmin) {
             return;
         }
         boolean hasStaffOrAdminRole = caller.getRoles().stream()
@@ -160,6 +434,7 @@ public class OrderServiceImpl implements OrderService {
                         ROLE_WAREHOUSE_STAFF.equalsIgnoreCase(r.getRoleName()) ||
                         ROLE_DISPATCHER.equalsIgnoreCase(r.getRoleName()) ||
                         "ROLE_TRUCK_DRIVER".equalsIgnoreCase(r.getRoleName()) ||
+                        "ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName()) ||
                         "ROLE_ACCOUNTANT".equalsIgnoreCase(r.getRoleName()) ||
                         "ROLE_INVENTORY_MANAGER".equalsIgnoreCase(r.getRoleName()) ||
                         "ROLE_SECURITY_GUARD".equalsIgnoreCase(r.getRoleName()) ||
@@ -891,8 +1166,19 @@ public class OrderServiceImpl implements OrderService {
     @Cacheable(value = "order:timeline", key = "#trackingCode")
     public List<OrderTrackingLog> getOrderTimeline(String trackingCode) {
         List<OrderTrackingLog> list = trackingLogRepository.findByTrackingCodeOrderByCreatedAtDesc(trackingCode);
+        String cleanCode = TrackingCodeUtil.normalize(trackingCode);
+        boolean isInstantOrder = trackingCode != null && orderRepository.findByTrackingCode(trackingCode)
+                .or(() -> cleanCode.isBlank() || cleanCode.equals(trackingCode)
+                        ? Optional.empty()
+                        : orderRepository.findByTrackingCode(cleanCode))
+                .map(o -> "INSTANT".equalsIgnoreCase(o.getServiceType()))
+                .orElse(false);
+        if (isInstantOrder) {
+            return list;
+        }
         for (OrderTrackingLog logEntry : list) {
-            if (logEntry.getGpsLat() == null && logEntry.getLocationId() != null) {
+            if (logEntry.getGpsLat() == null && logEntry.getLocationId() != null && logEntry.getLocationId() > 0
+                    && !"INSTANT_DISPATCH".equalsIgnoreCase(logEntry.getLocationType())) {
                 warehouseRepository.findById(logEntry.getLocationId()).ifPresent(wh -> {
                     logEntry.setGpsLat(wh.getLatitude());
                     logEntry.setGpsLng(wh.getLongitude());
@@ -938,7 +1224,9 @@ public class OrderServiceImpl implements OrderService {
             return waypoints;
 
         waypoints.add(buildSenderWaypoint(order));
-        appendWarehouseWaypoints(waypoints, timeline);
+        if (!"INSTANT".equalsIgnoreCase(order.getServiceType())) {
+            appendWarehouseWaypoints(waypoints, timeline);
+        }
         waypoints.add(buildReceiverWaypoint(order, waypoints.size() + 1));
 
         String status = order.getCurrentStatus();
@@ -1061,7 +1349,35 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private OrderResponse mapToResponse(Order order) {
-        String poName = getWarehouseName(order.getAssignedPostOfficeId());
+        String poName = "INSTANT".equalsIgnoreCase(order.getServiceType())
+                ? null
+                : getWarehouseName(order.getAssignedPostOfficeId());
+
+        String instantDriverName = null;
+        String instantDriverPhone = null;
+        String instantDriverAvatarUrl = null;
+        String instantDriverVehiclePlate = null;
+        String instantDriverVehicleBrand = null;
+        if (order.getInstantDriverId() != null) {
+            User driverUser = userRepository.findById(order.getInstantDriverId()).orElse(null);
+            if (driverUser != null) {
+                instantDriverName = driverUser.getFullName();
+                instantDriverPhone = driverUser.getPhoneNumber();
+                instantDriverAvatarUrl = driverUser.getAvatarUrl();
+            }
+            if ((instantDriverAvatarUrl == null || instantDriverAvatarUrl.isBlank()) && employeeFaceProfileRepository != null) {
+                instantDriverAvatarUrl = employeeFaceProfileRepository.findByUserId(order.getInstantDriverId())
+                        .map(EmployeeFaceProfile::getFacePhotoUrl)
+                        .orElse(null);
+            }
+            if (employeeProfileRepository != null) {
+                EmployeeProfile ep = employeeProfileRepository.findByUserId(order.getInstantDriverId()).orElse(null);
+                if (ep != null) {
+                    instantDriverVehiclePlate = ep.getVehiclePlate();
+                    instantDriverVehicleBrand = ep.getVehicleBrand();
+                }
+            }
+        }
 
         return OrderResponse.builder()
                 .id(order.getId())
@@ -1095,6 +1411,17 @@ public class OrderServiceImpl implements OrderService {
                 .serviceType(order.getServiceType())
                 .pickupType(order.getPickupType())
                 .pickupFee(order.getPickupFee())
+                .distanceKm(order.getDistanceKm())
+                .surgeAmount(order.getSurgeAmount())
+                .surgeRuleSummary(order.getSurgeRuleSummary())
+                .driverCommissionAmount(order.getDriverCommissionAmount())
+                .instantDriverId(order.getInstantDriverId())
+                .instantDispatchStatus(order.getInstantDispatchStatus())
+                .instantDriverName(instantDriverName)
+                .instantDriverPhone(instantDriverPhone)
+                .instantDriverAvatarUrl(instantDriverAvatarUrl)
+                .instantDriverVehiclePlate(instantDriverVehiclePlate)
+                .instantDriverVehicleBrand(instantDriverVehicleBrand)
                 .routingCode(order.getRoutingCode())
                 .currentStatus(order.getCurrentStatus())
                 .deliveryAttempts(order.getDeliveryAttempts())
@@ -1189,5 +1516,158 @@ public class OrderServiceImpl implements OrderService {
 
             merchantAddressRepository.save(addr);
         }
+    }
+
+    @Override
+    @Transactional
+    public OrderResponse cancelOrder(String trackingCode, String reason, CustomUserDetails currentUser) {
+        boolean isAdmin = currentUser != null && currentUser.getAuthorities() != null
+                && currentUser.getAuthorities().stream().anyMatch(a -> ROLE_ADMIN.equalsIgnoreCase(a.getAuthority()));
+        Long callerId = currentUser != null ? currentUser.getId() : null;
+        return cancelOrderForMerchant(trackingCode, reason, callerId, isAdmin);
+    }
+
+    @Override
+    @Transactional
+    public OrderResponse cancelOrderForMerchant(String trackingCode, String reason, Long merchantId, boolean isAdmin) {
+        String cleanCode = TrackingCodeUtil.normalize(trackingCode);
+        if (cleanCode.isBlank()) {
+            throw new IllegalArgumentException("Mã vận đơn không hợp lệ!");
+        }
+
+        Order order = orderRepository.findByTrackingCodeForUpdate(cleanCode)
+                .or(() -> orderRepository.findByTrackingCode(cleanCode))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với mã: " + cleanCode));
+
+        if (!isAdmin && merchantId != null && !Objects.equals(order.getMerchantId(), merchantId)) {
+            throw new AccessDeniedException("Bạn không có quyền hủy đơn hàng của Shop khác!");
+        }
+
+        String currentStatus = order.getCurrentStatus() != null
+                ? order.getCurrentStatus().trim().toUpperCase()
+                : STATUS_CREATED;
+
+        if ("CANCELLED".equals(currentStatus) || STATUS_DELIVERED.equals(currentStatus) || STATUS_RETURNED.equals(currentStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Đơn hàng [" + cleanCode + "] đang ở trạng thái cuối (" + currentStatus + "), không thể hủy!"
+            );
+        }
+        if (!STATUS_CREATED.equals(currentStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Không thể hủy đơn hàng từ trạng thái Đã lấy hàng (PICKED_UP) trở đi! Trạng thái hiện tại: " + currentStatus
+            );
+        }
+
+        boolean isInstant = "INSTANT".equalsIgnoreCase(order.getServiceType());
+        if (isInstant) {
+            String dispatchStatus = order.getInstantDispatchStatus() != null
+                    ? order.getInstantDispatchStatus().trim().toUpperCase()
+                    : "SEARCHING";
+            if (!Set.of("SEARCHING", "WAITING_DRIVER", "NO_DRIVER", "ASSIGNED").contains(dispatchStatus)) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Không thể hủy đơn Hỏa tốc từ trạng thái [" + dispatchStatus + "] trở đi!"
+                );
+            }
+        }
+
+        Long assignedDriverId = order.getInstantDriverId();
+        String cancelReason = (reason != null && !reason.isBlank()) ? reason.trim() : "Shop hủy đơn hàng";
+
+        order.setCurrentStatus("CANCELLED");
+        if (isInstant) {
+            order.setInstantDispatchStatus("CANCELLED");
+        }
+        Order savedOrder = orderRepository.save(order);
+
+        trackingLogRepository.save(OrderTrackingLog.builder()
+                .trackingCode(cleanCode)
+                .status("CANCELLED")
+                .locationType(isInstant ? "INSTANT_DISPATCH" : "POST_OFFICE")
+                .locationId(0L)
+                .locationName(isInstant ? "Hệ thống điều phối Hỏa tốc" : "Cổng thông tin Shop")
+                .description("Đơn hàng đã bị hủy. Lý do: " + cancelReason)
+                .actorId(merchantId)
+                .actorName(order.getSenderName() != null ? order.getSenderName() : "Shop")
+                .deviceInfo("WEB_CUSTOMER_PORTAL")
+                .build());
+
+        OrderResponse response = mapToResponse(savedOrder);
+        try {
+            if (redisService != null) {
+                redisService.evictOrderCache(cleanCode);
+            }
+            webSocketNotificationService.notifyOrderStatusUpdated(response, currentStatus,
+                    order.getSenderName() != null ? order.getSenderName() : "Shop", cancelReason);
+        } catch (Exception e) {
+            log.warn("Không thể gửi WebSocket hủy đơn #{}: {}", cleanCode, e.getMessage());
+        }
+
+        if (isInstant) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId);
+                    }
+                });
+            } else {
+                triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId);
+            }
+        }
+
+        return response;
+    }
+
+    private void triggerGoDispatchCancelAsync(Long orderId, Long driverId) {
+        if (goDispatchUrl == null || goDispatchUrl.isBlank() || orderId == null) {
+            return;
+        }
+        Map<String, Object> body = new HashMap<>();
+        if (driverId != null) {
+            body.put("driverId", driverId);
+        }
+        CompletableFuture.runAsync(() -> {
+            try {
+                RestTemplate rt = restTemplate != null ? restTemplate : new RestTemplate();
+                HttpHeaders headers = new HttpHeaders();
+                headers.setContentType(MediaType.APPLICATION_JSON);
+                if (internalSecret != null && !internalSecret.isBlank()) {
+                    headers.set("X-Internal-Secret", internalSecret);
+                }
+                rt.postForEntity(goDispatchUrl + "/api/v1/internal/dispatch/orders/" + orderId + "/cancel",
+                        new HttpEntity<>(body, headers), String.class);
+            } catch (Exception ex) {
+                log.warn("Không thể thông báo hủy đơn {} tới go-dispatch: {}", orderId, ex.getMessage());
+            }
+        });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> getInstantDriverOrderHistory(
+            Long driverId, String status, LocalDate startDate, LocalDate endDate, Pageable pageable) {
+        if (driverId == null) {
+            throw new IllegalArgumentException("Không xác định được tài xế!");
+        }
+        Specification<Order> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("serviceType"), "INSTANT"));
+            predicates.add(cb.equal(root.get("instantDriverId"), driverId));
+            if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
+                predicates.add(cb.equal(cb.upper(root.get("currentStatus")), status.trim().toUpperCase()));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate.atStartOfDay()));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate.atTime(java.time.LocalTime.MAX)));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+        Page<Order> page = orderRepository.findAll(spec, pageable);
+        return page.map(this::mapToResponse);
     }
 }

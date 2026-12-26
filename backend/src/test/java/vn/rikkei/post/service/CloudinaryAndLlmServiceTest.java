@@ -78,6 +78,24 @@ class CloudinaryAndLlmServiceTest {
     }
 
     @Test
+    @DisplayName("Chuẩn bị upload ngầm qua Kafka trả về URL Cloudinary dự kiến ngay lập tức")
+    void prepareAsyncUpload_ShouldReturnDeterministicCloudinaryUrl() throws Exception {
+        byte[] pngMagic = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        MockMultipartFile pngFile = new MockMultipartFile(
+                "file", "pod-proof.png", "image/png", pngMagic);
+
+        CloudinaryUploadService.PreparedAsyncUpload prepared =
+                cloudinaryUploadService.prepareAsyncUpload(pngFile, "rikkei-post/pod");
+
+        assertNotNull(prepared.taskId());
+        assertEquals("rikkei-post/pod", prepared.folder());
+        assertEquals("png", prepared.format());
+        assertTrue(prepared.expectedUrl().startsWith("https://res.cloudinary.com/"));
+        assertTrue(prepared.expectedUrl().endsWith(".png"));
+        assertNotNull(prepared.base64Bytes());
+    }
+
+    @Test
     @DisplayName("Kiểm tra Test Key báo lỗi rõ ràng khi chưa nhập key và không có configId")
     void testKey_ShouldFailGracefully_WhenApiKeyBlankAndNoConfigId() {
         LlmDto.TestKeyRequest req = LlmDto.TestKeyRequest.builder()

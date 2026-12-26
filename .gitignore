@@ -47,5 +47,6 @@ backups/
 *.sql
 *.sql.gz
 .env
+osrm-data/
 
 

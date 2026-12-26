@@ -2,6 +2,8 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +20,8 @@ import vn.rikkei.post.repository.UserRepository;
 import vn.rikkei.post.repository.WarehouseRepository;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.AttendanceService;
+import vn.rikkei.post.service.CloudinaryUploadService;
+import vn.rikkei.post.service.RedisService;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
@@ -26,13 +30,24 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -44,12 +59,112 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final UserRepository userRepository;
     private final WarehouseRepository warehouseRepository;
 
+    @Autowired(required = false)
+    private CloudinaryUploadService cloudinaryUploadService;
+
+    @Autowired(required = false)
+    private RedisService redisService;
+
+    @Value("${app.attendance.require-liveness:true}")
+    private boolean requireLiveness = true;
+
+    private final Map<String, StoredLivenessChallenge> localChallengeStore = new ConcurrentHashMap<>();
+
     private static final double MAX_ALLOWED_DISTANCE_KM = 0.8; // Bán kính tối đa 800m quanh kho bưu cục
-    private static final double MIN_FACE_SIMILARITY_THRESHOLD = 70.0; // Ngưỡng nhận diện khớp khuôn mặt >= 70%
+    private static final double MIN_FACE_SIMILARITY_THRESHOLD = 68.0; // Ngưỡng nhận diện khớp khuôn mặt >= 68%
+    private static final long LIVENESS_TTL_SECONDS = 180L;
+    private static final String REDIS_LIVENESS_PREFIX = "rkp:ekyc:challenge:";
+    private static final double MIN_FRAME_MOTION_DIFF = 1.4; // Chống ảnh tĩnh / giữ nguyên 1 bức ảnh
+    private static final double MIN_PEAK_MOTION_DIFF = 2.0;
+    private static final double MAX_SCENE_SWAP_DIFF = 62.0; // Chống tráo đổi khung cảnh khác hoàn toàn giữa 3 bước
+    private static final double MIN_INTRA_SESSION_SIMILARITY = 40.0;
     private static final String ERR_EMPLOYEE_NOT_FOUND = "Không tìm thấy thông tin nhân viên!";
     private static final String ROLE_ADMIN = "ROLE_ADMIN";
     private static final String ROLE_BRANCH_MANAGER = "ROLE_BRANCH_MANAGER";
     private static final String ROLE_POST_OFFICE_MANAGER = "ROLE_POST_OFFICE_MANAGER";
+
+    @Override
+    public LivenessChallengeResponse issueLivenessChallenge(Long userId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Chưa xác thực người dùng để tạo phiên eKYC!");
+        }
+
+        // Cleanup expired local entries opportunistically
+        Instant now = Instant.now();
+        localChallengeStore.entrySet().removeIf(e -> e.getValue().expiresAtEpochSec() < now.getEpochSecond());
+
+        List<String> primaryDirection = new ArrayList<>(Arrays.asList("TURN_LEFT", "TURN_RIGHT"));
+        Collections.shuffle(primaryDirection);
+        String action1 = primaryDirection.get(0);
+
+        List<String> secondaryPool = new ArrayList<>(Arrays.asList(
+                primaryDirection.get(1), "LOOK_CLOSE", "SMILE_NOD"
+        ));
+        Collections.shuffle(secondaryPool);
+        String action2 = secondaryPool.get(0);
+
+        List<LivenessChallengeResponse.LivenessStepDto> steps = List.of(
+                LivenessChallengeResponse.LivenessStepDto.builder()
+                        .stepIndex(1)
+                        .code("STRAIGHT")
+                        .instruction("Nhìn thẳng vào chính giữa khung hình oval")
+                        .durationMs(1200)
+                        .build(),
+                buildStepDto(2, action1),
+                buildStepDto(3, action2)
+        );
+
+        String challengeId = UUID.randomUUID().toString();
+        long expiresAt = now.getEpochSecond() + LIVENESS_TTL_SECONDS;
+        StoredLivenessChallenge stored = new StoredLivenessChallenge(
+                challengeId, userId, List.of("STRAIGHT", action1, action2), expiresAt
+        );
+        localChallengeStore.put(challengeId, stored);
+
+        if (redisService != null) {
+            redisService.set(
+                    REDIS_LIVENESS_PREFIX + challengeId,
+                    userId + "|" + String.join(",", stored.actionCodes()) + "|" + expiresAt,
+                    LIVENESS_TTL_SECONDS,
+                    TimeUnit.SECONDS
+            );
+        }
+
+        return LivenessChallengeResponse.builder()
+                .challengeId(challengeId)
+                .expiresInSeconds(LIVENESS_TTL_SECONDS)
+                .steps(steps)
+                .build();
+    }
+
+    private LivenessChallengeResponse.LivenessStepDto buildStepDto(int stepIndex, String code) {
+        return switch (code) {
+            case "TURN_LEFT" -> LivenessChallengeResponse.LivenessStepDto.builder()
+                    .stepIndex(stepIndex)
+                    .code("TURN_LEFT")
+                    .instruction("Quay nhẹ khuôn mặt sang TRÁI")
+                    .durationMs(1500)
+                    .build();
+            case "TURN_RIGHT" -> LivenessChallengeResponse.LivenessStepDto.builder()
+                    .stepIndex(stepIndex)
+                    .code("TURN_RIGHT")
+                    .instruction("Quay nhẹ khuôn mặt sang PHẢI")
+                    .durationMs(1500)
+                    .build();
+            case "LOOK_CLOSE" -> LivenessChallengeResponse.LivenessStepDto.builder()
+                    .stepIndex(stepIndex)
+                    .code("LOOK_CLOSE")
+                    .instruction("Đưa khuôn mặt lại GẦN camera hơn một chút")
+                    .durationMs(1400)
+                    .build();
+            default -> LivenessChallengeResponse.LivenessStepDto.builder()
+                    .stepIndex(stepIndex)
+                    .code("SMILE_NOD")
+                    .instruction("Mỉm cười tươi hoặc gật đầu nhẹ")
+                    .durationMs(1400)
+                    .build();
+        };
+    }
 
     @Override
     @Transactional
@@ -87,8 +202,14 @@ public class AttendanceServiceImpl implements AttendanceService {
                             wh.getName(), distanceKm, MAX_ALLOWED_DISTANCE_KM, (int) (MAX_ALLOWED_DISTANCE_KM * 1000)));
         }
 
-        // 3. Nhận diện và đối chiếu khuôn mặt FaceID chính chủ
-        FaceVerificationResult faceResult = verifyFace(userId, request.getPhotoBase64());
+        // 3. Nhận diện và đối chiếu khuôn mặt + eKYC Liveness (chống ảnh cũ / chụp lại màn hình)
+        FaceVerificationResult faceResult = verifyBankingLivenessAndFace(
+                userId,
+                request.getPhotoBase64(),
+                request.getLivenessChallengeId(),
+                request.getLivenessFrames()
+        );
+        String storedPhoto = resolveStoredFramePhoto(request.getPhotoBase64(), request.getLivenessFrames());
         if (!faceResult.isMatched()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     String.format(
@@ -115,7 +236,7 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .build());
 
         attRecord.setCheckInTime(now);
-        attRecord.setCheckInPhotoUrl(request.getPhotoBase64());
+        attRecord.setCheckInPhotoUrl(storedPhoto);
         attRecord.setCheckInLat(request.getLat());
         attRecord.setCheckInLng(request.getLng());
         attRecord.setDistanceFromWarehouseKm(Math.round(distanceKm * 100.0) / 100.0);
@@ -130,6 +251,68 @@ public class AttendanceServiceImpl implements AttendanceService {
                 user.getFullName(), wh.getName(), status, attRecord.getDistanceFromWarehouseKm(),
                 faceResult.similarityScore());
         return mapToResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public AttendanceResponse instantDriverCheckIn(CheckInRequest request, Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException(ERR_EMPLOYEE_NOT_FOUND));
+
+        boolean isInstantDriver = user.getRoles() != null && user.getRoles().stream()
+                .anyMatch(r -> "ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName()));
+        if (!isInstantDriver) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Chỉ tài xế Hỏa tốc (ROLE_INSTANT_DRIVER) mới sử dụng luồng check-in này!");
+        }
+
+        LocalDate today = LocalDate.now();
+        Optional<AttendanceRecord> existingOpt = attendanceRepository.findByUserIdAndWorkDate(userId, today);
+
+        if (request.getLat() == null || request.getLng() == null
+                || (Math.abs(request.getLat()) < 0.0001 && Math.abs(request.getLng()) < 0.0001)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Không thể xác định tọa độ GPS! Vui lòng bật định vị trước khi check-in khuôn mặt.");
+        }
+
+        FaceVerificationResult faceResult = verifyBankingLivenessAndFace(
+                userId,
+                request.getPhotoBase64(),
+                request.getLivenessChallengeId(),
+                request.getLivenessFrames()
+        );
+        String storedPhoto = resolveStoredFramePhoto(request.getPhotoBase64(), request.getLivenessFrames());
+        if (!faceResult.isMatched()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    String.format(
+                            "Xác thực khuôn mặt thất bại! Khuôn mặt không khớp với hồ sơ FaceID đã đăng ký (Độ khớp %.1f%%, yêu cầu >= %.1f%%). Vui lòng không chạy hộ tài khoản người khác!",
+                            faceResult.similarityScore(), MIN_FACE_SIMILARITY_THRESHOLD));
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        AttendanceRecord attRecord = existingOpt.orElseGet(() -> AttendanceRecord.builder()
+                .userId(userId)
+                .employeeName(user.getFullName())
+                .roleName("ROLE_INSTANT_DRIVER")
+                .warehouseId(null)
+                .warehouseName("Tài xế Hỏa tốc (Độc lập)")
+                .workDate(today)
+                .build());
+
+        attRecord.setCheckInTime(now);
+        attRecord.setCheckInPhotoUrl(storedPhoto);
+        attRecord.setCheckInLat(request.getLat());
+        attRecord.setCheckInLng(request.getLng());
+        attRecord.setDistanceFromWarehouseKm(0.0);
+        attRecord.setIsLocationValid(true);
+        attRecord.setIsFaceMatched(true);
+        attRecord.setFaceMatchConfidence(faceResult.similarityScore());
+        attRecord.setStatus("CHECKED_IN");
+        attRecord.setNotes(request.getNotes() != null && !request.getNotes().isBlank()
+                ? request.getNotes()
+                : "Check-in khuôn mặt trước ca chạy Hỏa tốc");
+
+        return mapToResponse(attendanceRepository.save(attRecord));
     }
 
     @Override
@@ -171,8 +354,14 @@ public class AttendanceServiceImpl implements AttendanceService {
                             wh.getName(), distanceKm, MAX_ALLOWED_DISTANCE_KM, (int) (MAX_ALLOWED_DISTANCE_KM * 1000)));
         }
 
-        // 3. Nhận diện và đối chiếu khuôn mặt FaceID chính chủ
-        FaceVerificationResult faceResult = verifyFace(userId, request.getPhotoBase64());
+        // 3. Nhận diện và đối chiếu khuôn mặt + eKYC Liveness
+        FaceVerificationResult faceResult = verifyBankingLivenessAndFace(
+                userId,
+                request.getPhotoBase64(),
+                request.getLivenessChallengeId(),
+                request.getLivenessFrames()
+        );
+        String storedPhoto = resolveStoredFramePhoto(request.getPhotoBase64(), request.getLivenessFrames());
         if (!faceResult.isMatched()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     String.format(
@@ -183,7 +372,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         // 4. Lưu bản ghi Check-out hợp lệ và tính thời gian làm việc
         LocalDateTime now = LocalDateTime.now();
         attRecord.setCheckOutTime(now);
-        attRecord.setCheckOutPhotoUrl(request.getPhotoBase64());
+        attRecord.setCheckOutPhotoUrl(storedPhoto);
         attRecord.setCheckOutLat(request.getLat());
         attRecord.setCheckOutLng(request.getLng());
 
@@ -275,6 +464,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         profile.setFaceFeatures("ENROLLED_SELF_MANAGER_" + user.getUsername());
 
         EmployeeFaceProfile saved = faceProfileRepository.save(profile);
+        syncUserAvatarFromFacePhoto(user, request.getFacePhotoBase64());
         log.info("Đã cập nhật hồ sơ khuôn mặt nhân viên: {} (ID: {})", user.getFullName(), userId);
 
         return FaceProfileResponse.builder()
@@ -317,6 +507,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         profile.setFaceFeatures("ENROLLED_BY_MANAGER_" + manager.getUsername());
 
         EmployeeFaceProfile saved = faceProfileRepository.save(profile);
+        syncUserAvatarFromFacePhoto(targetUser, request.getFacePhotoBase64());
         log.info("Quản lý {} đã cập nhật hồ sơ FaceID cho nhân viên: {} (ID: {})",
                 manager.getUsername(), targetUser.getFullName(), targetUserId);
 
@@ -330,6 +521,26 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .build();
     }
 
+    private void syncUserAvatarFromFacePhoto(User targetUser, String facePhotoBase64) {
+        if (targetUser == null || facePhotoBase64 == null || facePhotoBase64.isBlank()) {
+            return;
+        }
+        String resolvedAvatar = facePhotoBase64;
+        if (cloudinaryUploadService != null && !facePhotoBase64.startsWith("http")) {
+            try {
+                resolvedAvatar = cloudinaryUploadService.uploadBase64Image(
+                        facePhotoBase64,
+                        "rikkei-post/avatars",
+                        "driver_" + targetUser.getId()
+                );
+            } catch (Exception ex) {
+                log.warn("Không thể upload ảnh avatar FaceID lên Cloudinary (dùng ảnh gốc): {}", ex.getMessage());
+            }
+        }
+        targetUser.setAvatarUrl(resolvedAvatar);
+        userRepository.save(targetUser);
+    }
+
     private boolean hasAuthority(CustomUserDetails user, String role) {
         return user != null && user.getAuthorities().stream().anyMatch(a -> a.getAuthority().equalsIgnoreCase(role));
     }
@@ -339,6 +550,11 @@ public class AttendanceServiceImpl implements AttendanceService {
             throw new IllegalArgumentException("Chưa xác thực tài khoản quản lý!");
         }
         if (hasAuthority(manager, ROLE_ADMIN)) {
+            return;
+        }
+        boolean targetIsInstantDriver = targetUser.getRoles() != null && targetUser.getRoles().stream()
+                .anyMatch(r -> "ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName()));
+        if (targetIsInstantDriver && (hasAuthority(manager, ROLE_BRANCH_MANAGER) || hasAuthority(manager, ROLE_POST_OFFICE_MANAGER))) {
             return;
         }
         User managerEntity = userRepository.findById(manager.getId())
@@ -422,12 +638,22 @@ public class AttendanceServiceImpl implements AttendanceService {
         return null;
     }
 
-    private FaceVerificationResult verifyFace(Long userId, String photoBase64) {
-        if (photoBase64 == null || photoBase64.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Vui lòng chụp ảnh khuôn mặt trước khi thực hiện chấm công!");
+    private String resolveStoredFramePhoto(String photoBase64, List<String> livenessFrames) {
+        if (photoBase64 != null && !photoBase64.isBlank()) {
+            return photoBase64;
         }
+        if (livenessFrames != null && !livenessFrames.isEmpty()) {
+            return livenessFrames.get(0);
+        }
+        return null;
+    }
 
+    private FaceVerificationResult verifyBankingLivenessAndFace(
+            Long userId,
+            String photoBase64,
+            String challengeId,
+            List<String> livenessFrames
+    ) {
         Optional<EmployeeFaceProfile> profileOpt = faceProfileRepository.findByUserId(userId);
         if (profileOpt.isEmpty() || profileOpt.get().getFacePhotoUrl() == null
                 || profileOpt.get().getFacePhotoUrl().isBlank()) {
@@ -436,35 +662,229 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
 
         String baselinePhoto = profileOpt.get().getFacePhotoUrl();
-        double similarity = computeImageSimilarity(baselinePhoto, photoBase64);
+        String primaryLivePhoto = resolveStoredFramePhoto(photoBase64, livenessFrames);
+
+        if (requireLiveness) {
+            if (challengeId == null || challengeId.isBlank()
+                    || livenessFrames == null || livenessFrames.size() < 3) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Yêu cầu xác thực thực thể sống eKYC 3 bước trực tiếp từ camera (Nhìn thẳng & cử động theo hướng dẫn). Không chấp nhận ảnh tĩnh hoặc ảnh chọn từ thư viện!");
+            }
+
+            StoredLivenessChallenge challenge = consumeLivenessChallenge(challengeId, userId);
+            String raw0 = livenessFrames.get(0);
+            String raw1 = livenessFrames.get(1);
+            String raw2 = livenessFrames.get(2);
+
+            if (raw0 == null || raw0.isBlank() || raw1 == null || raw1.isBlank() || raw2 == null || raw2.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Thiếu khung hình xác thực eKYC! Vui lòng thực hiện đủ 3 bước trước camera.");
+            }
+
+            String hash0 = sha256Hex(raw0);
+            String hash1 = sha256Hex(raw1);
+            String hash2 = sha256Hex(raw2);
+            String baseHash = sha256Hex(baselinePhoto);
+            if (hash0.equals(hash1) || hash1.equals(hash2) || hash0.equals(hash2)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Phát hiện khung hình trùng lặp bất thường (nghi vấn giả mạo video/ảnh tĩnh)! Vui lòng thực hiện trực tiếp qua camera.");
+            }
+            if (hash0.equals(baseHash) || hash1.equals(baseHash) || hash2.equals(baseHash)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Phát hiện sử dụng lại ảnh hồ sơ mẫu FaceID! Bắt buộc chụp trực tiếp người thật trước camera.");
+            }
+
+            BufferedImage img0 = decodeImageSource(raw0);
+            BufferedImage img1 = decodeImageSource(raw1);
+            BufferedImage img2 = decodeImageSource(raw2);
+            if (img0 == null || img1 == null || img2 == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Không thể phân tích khung hình camera eKYC! Vui lòng thử chụp lại rõ nét.");
+            }
+
+            validateFrameAntiSpoofing(img0, 1);
+            validateFrameAntiSpoofing(img1, 2);
+            validateFrameAntiSpoofing(img2, 3);
+            validateMultiFrameLivenessMotion(img0, img1, img2, challenge.actionCodes());
+
+            primaryLivePhoto = raw0;
+        } else if (primaryLivePhoto == null || primaryLivePhoto.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Vui lòng chụp ảnh khuôn mặt trước khi thực hiện chấm công!");
+        }
+
+        double similarity = computeImageSimilarity(baselinePhoto, primaryLivePhoto);
         boolean matched = similarity >= MIN_FACE_SIMILARITY_THRESHOLD;
         return new FaceVerificationResult(matched, similarity);
     }
 
+    private StoredLivenessChallenge consumeLivenessChallenge(String challengeId, Long userId) {
+        StoredLivenessChallenge challenge = localChallengeStore.remove(challengeId);
+        if (challenge == null && redisService != null) {
+            Object raw = redisService.get(REDIS_LIVENESS_PREFIX + challengeId);
+            if (raw != null) {
+                String[] parts = raw.toString().split("\\|");
+                if (parts.length == 3) {
+                    try {
+                        Long uid = Long.parseLong(parts[0]);
+                        List<String> codes = Arrays.asList(parts[1].split(","));
+                        long exp = Long.parseLong(parts[2]);
+                        challenge = new StoredLivenessChallenge(challengeId, uid, codes, exp);
+                    } catch (NumberFormatException ignored) {
+                        challenge = null;
+                    }
+                }
+            }
+        }
+        if (redisService != null) {
+            redisService.delete(REDIS_LIVENESS_PREFIX + challengeId);
+        }
+
+        if (challenge == null || !userId.equals(challenge.userId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Phiên xác thực eKYC không tồn tại hoặc đã được sử dụng! Vui lòng bấm Thử lại để tạo phiên mới.");
+        }
+        if (Instant.now().getEpochSecond() > challenge.expiresAtEpochSec()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Phiên xác thực eKYC đã hết hạn! Vui lòng thực hiện lại xác thực 3 bước.");
+        }
+        return challenge;
+    }
+
+    private void validateFrameAntiSpoofing(BufferedImage img, int stepNum) {
+        if (img.getWidth() < 80 || img.getHeight() < 80) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Độ phân giải ảnh bước " + stepNum + " quá thấp! Vui lòng mở camera rõ nét.");
+        }
+        BufferedImage faceCrop = extractCenterFaceCrop(img);
+        int[][] gray = toGrayscaleMatrix(faceCrop, 64, 64);
+
+        long sum = 0;
+        int brightClipped = 0;
+        int gridOscillations = 0;
+        int totalPixels = 64 * 64;
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 64; x++) {
+                int v = gray[y][x];
+                sum += v;
+                if (v >= 253) {
+                    brightClipped++;
+                }
+                if (x >= 1 && x < 63) {
+                    int lap = Math.abs(gray[y][x - 1] - 2 * v + gray[y][x + 1]);
+                    if (lap > 36 && Math.abs(gray[y][x - 1] - gray[y][x + 1]) < 12) {
+                        gridOscillations++;
+                    }
+                }
+            }
+        }
+
+        double mean = (double) sum / totalPixels;
+        double varSum = 0;
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 64; x++) {
+                double d = gray[y][x] - mean;
+                varSum += d * d;
+            }
+        }
+        double stdDev = Math.sqrt(varSum / totalPixels);
+
+        if (mean < 22.0 || mean > 240.0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Ánh sáng khuôn mặt bước " + stepNum + " không đạt chuẩn eKYC (quá tối hoặc chói sáng). Vui lòng giữ camera ở nơi đủ sáng!");
+        }
+        if (stdDev < 10.5) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Không phát hiện chi tiết khuôn mặt rõ ràng ở bước " + stepNum + " (nghi vấn che camera hoặc ảnh phẳng). Vui lòng thử lại!");
+        }
+        if ((double) brightClipped / totalPixels > 0.38) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Phát hiện ánh sáng chói phản chiếu bất thường (nghi vấn chụp lại màn hình điện thoại / ảnh bóng). Vui lòng xác thực trực tiếp!");
+        }
+        if ((double) gridOscillations / totalPixels > 0.28) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Phát hiện nhiễu vân lưới màn hình Moiré (nghi vấn quay/chụp từ màn hình khác). Vui lòng xác thực bằng khuôn mặt thật!");
+        }
+    }
+
+    private void validateMultiFrameLivenessMotion(
+            BufferedImage img0,
+            BufferedImage img1,
+            BufferedImage img2,
+            List<String> actionCodes
+    ) {
+        int size = 32;
+        int[][] c0 = toNormalizedCenterMatrix(img0, size);
+        int[][] c1 = toNormalizedCenterMatrix(img1, size);
+        int[][] c2 = toNormalizedCenterMatrix(img2, size);
+
+        double diff01 = computeNormalizedMotionDiff(c0, c1, size);
+        double diff02 = computeNormalizedMotionDiff(c0, c2, size);
+        double diff12 = computeNormalizedMotionDiff(c1, c2, size);
+
+        double peakDiff = Math.max(diff01, diff02);
+        if (peakDiff < MIN_PEAK_MOTION_DIFF || diff01 < MIN_FRAME_MOTION_DIFF || diff02 < MIN_FRAME_MOTION_DIFF || diff12 < 1.2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    String.format(
+                            "Phát hiện khuôn mặt đứng yên (độ biến thiên %.1f%%) — nghi vấn dùng ảnh cũ / ảnh in / màn hình tĩnh! Vui lòng cử động xoay mặt đúng theo hướng dẫn eKYC.",
+                            peakDiff));
+        }
+
+        if (diff01 > MAX_SCENE_SWAP_DIFF || diff02 > MAX_SCENE_SWAP_DIFF) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Phát hiện thay đổi khung cảnh bất thường trong lúc xác thực eKYC! Vui lòng giữ khuôn mặt ổn định trong khung hình oval.");
+        }
+
+        // Verify directional horizontal shift when head turn was challenged
+        double centroid0 = computeHorizontalCentroid(c0, size);
+        double centroid1 = computeHorizontalCentroid(c1, size);
+        double centroid2 = computeHorizontalCentroid(c2, size);
+
+        if (actionCodes != null && actionCodes.size() >= 3) {
+            String code1 = actionCodes.get(1);
+            String code2 = actionCodes.get(2);
+            if ("TURN_LEFT".equals(code1) || "TURN_RIGHT".equals(code1)) {
+                if (Math.abs(centroid1 - centroid0) < 0.18 && diff01 < 3.5) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Không nhận diện được thao tác quay mặt bước 2! Vui lòng quay nhẹ khuôn mặt theo hướng dẫn.");
+                }
+            }
+            if ("TURN_LEFT".equals(code2) || "TURN_RIGHT".equals(code2)) {
+                if (Math.abs(centroid2 - centroid0) < 0.18 && diff02 < 3.5) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Không nhận diện được thao tác quay mặt bước 3! Vui lòng quay nhẹ khuôn mặt theo hướng dẫn.");
+                }
+            }
+        }
+
+        // Intra-session continuity: all 3 frames must belong to the same session subject
+        double sim01 = computeCenterSimilarityWithMirror(c0, c1, size);
+        double sim02 = computeCenterSimilarityWithMirror(c0, c2, size);
+        if (sim01 < MIN_INTRA_SESSION_SIMILARITY || sim02 < MIN_INTRA_SESSION_SIMILARITY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Khuôn mặt không nhất quán giữa các bước xác thực eKYC! Vui lòng giữ chính chủ trong suốt 3 bước.");
+        }
+    }
+
     /**
      * Thuật toán so khớp tương đồng ảnh khuôn mặt:
-     * Kết hợp Difference Hash (dHash 32x32) và Normalized Cross-Correlation (NCC)
-     * trên vùng khuôn mặt trung tâm.
-     * Trả về độ tương đồng từ 0% đến 100%.
+     * Cắt vùng khuôn mặt trung tâm, chuẩn hóa ánh sáng, và hỗ trợ tự động đối chiếu lật gương (camera trước).
      */
-    private double computeImageSimilarity(String imgBase64A, String imgBase64B) {
+    private double computeImageSimilarity(String imgSourceA, String imgSourceB) {
         try {
-            BufferedImage imgA = decodeBase64ToImage(imgBase64A);
-            BufferedImage imgB = decodeBase64ToImage(imgBase64B);
+            BufferedImage imgA = decodeImageSource(imgSourceA);
+            BufferedImage imgB = decodeImageSource(imgSourceB);
             if (imgA == null || imgB == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Dữ liệu ảnh chụp không hợp lệ hoặc không thể phân tích! Vui lòng chụp lại rõ nét.");
             }
 
             int size = 32;
-            int[][] grayA = toGrayscaleMatrix(imgA, size, size);
-            int[][] grayB = toGrayscaleMatrix(imgB, size, size);
+            int[][] normA = toNormalizedCenterMatrix(imgA, size);
+            int[][] normB = toNormalizedCenterMatrix(imgB, size);
 
-            double dHashScore = computeDHashScore(grayA, grayB, size);
-            double[] centerScores = computeCenterNccAndPixelScores(grayA, grayB);
-            double totalScore = (0.40 * dHashScore) + (0.35 * centerScores[0]) + (0.25 * centerScores[1]);
-
-            double finalScore = Math.min(99.9, Math.max(0.0, totalScore));
+            double score = computeCenterSimilarityWithMirror(normA, normB, size);
+            double finalScore = Math.min(99.9, Math.max(0.0, score));
             return Math.round(finalScore * 10.0) / 10.0;
         } catch (ResponseStatusException rse) {
             throw rse;
@@ -473,6 +893,140 @@ public class AttendanceServiceImpl implements AttendanceService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Không thể xử lý ảnh khuôn mặt để đối soát! Vui lòng chụp lại rõ nét.");
         }
+    }
+
+    private double computeCenterSimilarityWithMirror(int[][] normA, int[][] normB, int size) {
+        double directScore = scoreNormalizedMatrices(normA, normB, size);
+        int[][] mirroredB = mirrorHorizontally(normB, size);
+        double mirroredScore = scoreNormalizedMatrices(normA, mirroredB, size);
+        return Math.max(directScore, mirroredScore);
+    }
+
+    private double scoreNormalizedMatrices(int[][] grayA, int[][] grayB, int size) {
+        double dHashScore = computeDHashScore(grayA, grayB, size);
+        double[] centerScores = computeCenterNccAndPixelScores(grayA, grayB);
+        return (0.35 * dHashScore) + (0.45 * centerScores[0]) + (0.20 * centerScores[1]);
+    }
+
+    private int[][] mirrorHorizontally(int[][] src, int size) {
+        int[][] out = new int[size][size];
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size; c++) {
+                out[r][c] = src[r][size - 1 - c];
+            }
+        }
+        return out;
+    }
+
+    private BufferedImage extractCenterFaceCrop(BufferedImage src) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int cropW = Math.max(40, (int) Math.round(w * 0.64));
+        int cropH = Math.max(40, (int) Math.round(h * 0.72));
+        int startX = Math.max(0, (w - cropW) / 2);
+        int startY = Math.max(0, (int) Math.round((h - cropH) * 0.42));
+        if (startX + cropW > w) cropW = w - startX;
+        if (startY + cropH > h) cropH = h - startY;
+        return src.getSubimage(startX, startY, cropW, cropH);
+    }
+
+    private int[][] toNormalizedCenterMatrix(BufferedImage img, int size) {
+        BufferedImage crop = extractCenterFaceCrop(img);
+        int[][] raw = toGrayscaleMatrix(crop, size, size);
+
+        // Contrast / illumination stretch per frame so lighting differences don't break real user matches
+        double mean = 0.0;
+        int n = size * size;
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size; c++) {
+                mean += raw[r][c];
+            }
+        }
+        mean /= n;
+
+        double var = 0.0;
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size; c++) {
+                double d = raw[r][c] - mean;
+                var += d * d;
+            }
+        }
+        double std = Math.max(12.0, Math.sqrt(var / n));
+
+        int[][] normalized = new int[size][size];
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size; c++) {
+                double z = ((raw[r][c] - mean) / std) * 48.0 + 128.0;
+                normalized[r][c] = Math.max(0, Math.min(255, (int) Math.round(z)));
+            }
+        }
+        return normalized;
+    }
+
+    private double computeNormalizedMotionDiff(int[][] a, int[][] b, int size) {
+        long diffSum = 0;
+        int start = 4;
+        int end = size - 4;
+        int count = (end - start) * (end - start);
+        for (int r = start; r < end; r++) {
+            for (int c = start; c < end; c++) {
+                diffSum += Math.abs(a[r][c] - b[r][c]);
+            }
+        }
+        return ((double) diffSum / count) / 255.0 * 100.0;
+    }
+
+    private double computeHorizontalCentroid(int[][] mat, int size) {
+        double weighted = 0.0;
+        double weightSum = 0.0;
+        for (int r = 4; r < size - 4; r++) {
+            for (int c = 4; c < size - 5; c++) {
+                double edge = Math.abs(mat[r][c + 1] - mat[r][c]) + 1.0;
+                weighted += c * edge;
+                weightSum += edge;
+            }
+        }
+        return weightSum > 0 ? (weighted / weightSum) : (size / 2.0);
+    }
+
+    private String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            String clean = input == null ? "" : input.replaceAll("\\s+", "");
+            byte[] digest = md.digest(clean.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(input != null ? input.hashCode() : 0);
+        }
+    }
+
+    private BufferedImage decodeImageSource(String source) {
+        if (source == null || source.isBlank()) {
+            return null;
+        }
+        String trimmed = source.trim();
+        try {
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                return ImageIO.read(URI.create(trimmed).toURL());
+            }
+            String clean = trimmed;
+            if (clean.contains(",")) {
+                clean = clean.substring(clean.indexOf(",") + 1);
+            }
+            clean = clean.replaceAll("\\s+", "");
+            byte[] bytes = Base64.getMimeDecoder().decode(clean);
+            return ImageIO.read(new ByteArrayInputStream(bytes));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private BufferedImage decodeBase64ToImage(String base64Data) {
+        return decodeImageSource(base64Data);
     }
 
     private double computeDHashScore(int[][] grayA, int[][] grayB, int size) {
@@ -521,19 +1075,6 @@ public class AttendanceServiceImpl implements AttendanceService {
         double nccScore = Math.max(0.0, Math.min(100.0, ((ncc + 1.0) / 2.0) * 100.0));
         double pixelDiffScore = Math.max(0.0, 100.0 - (((double) sumDiff / centerPixels) / 255.0 * 100.0));
         return new double[]{nccScore, pixelDiffScore};
-    }
-
-    private BufferedImage decodeBase64ToImage(String base64Data) {
-        try {
-            String clean = base64Data;
-            if (clean.contains(",")) {
-                clean = clean.substring(clean.indexOf(",") + 1);
-            }
-            byte[] bytes = Base64.getDecoder().decode(clean);
-            return ImageIO.read(new ByteArrayInputStream(bytes));
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     private int[][] toGrayscaleMatrix(BufferedImage src, int width, int height) {
@@ -589,6 +1130,13 @@ public class AttendanceServiceImpl implements AttendanceService {
                 .createdAt(r.getCreatedAt())
                 .build();
     }
+
+    private record StoredLivenessChallenge(
+            String challengeId,
+            Long userId,
+            List<String> actionCodes,
+            long expiresAtEpochSec
+    ) {}
 
     private record FaceVerificationResult(boolean isMatched, double similarityScore) {
     }

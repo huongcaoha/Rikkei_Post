@@ -1,0 +1,483 @@
+package handler
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"rkp-go-dispatch/internal/auth"
+	"rkp-go-dispatch/internal/client"
+	"rkp-go-dispatch/internal/dispatch"
+	"rkp-go-dispatch/internal/kafka"
+	"rkp-go-dispatch/internal/routing"
+	"rkp-go-dispatch/internal/ws"
+)
+
+type OrderDispatcher interface {
+	DispatchOrder(ctx context.Context, order client.InternalOrderDto) dispatch.DispatchResult
+	CancelOrder(orderID int64, driverID *int64)
+}
+
+type Server struct {
+	internalSecret string
+	jwtValidator   *auth.JWTValidator
+	router         routing.Router
+	backend        client.BackendClient
+	dispatcher     OrderDispatcher
+	publisher      kafka.EventPublisher
+	hub            *ws.Hub
+}
+
+func NewServer(
+	internalSecret string,
+	jwtValidator *auth.JWTValidator,
+	router routing.Router,
+	backend client.BackendClient,
+	dispatcher OrderDispatcher,
+	publisher kafka.EventPublisher,
+	hub *ws.Hub,
+) *Server {
+	return &Server{
+		internalSecret: internalSecret,
+		jwtValidator:   jwtValidator,
+		router:         router,
+		backend:        backend,
+		dispatcher:     dispatcher,
+		publisher:      publisher,
+		hub:            hub,
+	}
+}
+
+func (s *Server) SetupRouter() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(corsMiddleware())
+
+	r.GET("/health", s.Health)
+	if s.hub != nil {
+		r.GET("/ws/driver", s.hub.ServeWS)
+	}
+
+	v1 := r.Group("/api/v1")
+	{
+		v1.GET("/dispatch/route", s.GetRoute)
+		v1.GET("/dispatch/live", s.GetLiveTracking)
+
+		internal := v1.Group("/internal/dispatch")
+		internal.Use(s.requireInternalSecret())
+		{
+			internal.POST("/orders", s.StartDispatch)
+			internal.POST("/orders/:orderId/cancel", s.CancelDispatchOrder)
+		}
+
+		driver := v1.Group("/driver")
+		driver.Use(s.requireDriverJWT())
+		{
+			driver.POST("/orders/:orderId/pickup", s.PickupOrder)
+			driver.POST("/orders/:orderId/complete", s.CompleteOrder)
+			driver.POST("/orders/:orderId/return-initiate", s.InitiateReturnOrder)
+			driver.POST("/orders/:orderId/return-complete", s.CompleteReturnOrder)
+		}
+	}
+
+	return r
+}
+
+func corsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Internal-Secret")
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) Health(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+func (s *Server) GetRoute(c *gin.Context) {
+	originLat, err1 := strconv.ParseFloat(c.Query("originLat"), 64)
+	originLng, err2 := strconv.ParseFloat(c.Query("originLng"), 64)
+	destLat, err3 := strconv.ParseFloat(c.Query("destLat"), 64)
+	destLng, err4 := strconv.ParseFloat(c.Query("destLng"), 64)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "originLat, originLng, destLat, destLng are required numeric query params"})
+		return
+	}
+	if !validCoords(originLat, originLng) || !validCoords(destLat, destLng) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid latitude/longitude coordinates"})
+		return
+	}
+
+	res := s.router.GetRoute(c.Request.Context(), originLat, originLng, destLat, destLng)
+	c.JSON(http.StatusOK, res)
+}
+
+// GetLiveTracking returns the live driver location from Redis GEO (if online)
+// plus the real-road route polyline for customer & driver map tracking.
+func (s *Server) GetLiveTracking(c *gin.Context) {
+	driverID, _ := strconv.ParseInt(c.Query("driverId"), 10, 64)
+	originLat, err1 := strconv.ParseFloat(c.Query("originLat"), 64)
+	originLng, err2 := strconv.ParseFloat(c.Query("originLng"), 64)
+	destLat, err3 := strconv.ParseFloat(c.Query("destLat"), 64)
+	destLng, err4 := strconv.ParseFloat(c.Query("destLng"), 64)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || !validCoords(originLat, originLng) || !validCoords(destLat, destLng) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "valid originLat, originLng, destLat, destLng are required"})
+		return
+	}
+
+	var driverLat, driverLng *float64
+	online := false
+	if driverID > 0 && s.hub != nil {
+		if loc, ok, err := s.hub.GetDriverLocation(c.Request.Context(), driverID); err == nil && ok && loc != nil {
+			online = true
+			driverLat = &loc.Lat
+			driverLng = &loc.Lng
+		}
+	}
+
+	routeOriginLat, routeOriginLng := originLat, originLng
+	if online && driverLat != nil && driverLng != nil && c.Query("status") == "PICKED_UP" {
+		routeOriginLat = *driverLat
+		routeOriginLng = *driverLng
+	}
+
+	routeRes := s.router.GetRoute(c.Request.Context(), routeOriginLat, routeOriginLng, destLat, destLng)
+	c.JSON(http.StatusOK, gin.H{
+		"driverId":  driverID,
+		"online":    online,
+		"driverLat": driverLat,
+		"driverLng": driverLng,
+		"route":     routeRes,
+	})
+}
+
+func (s *Server) StartDispatch(c *gin.Context) {
+	var order client.InternalOrderDto
+	if err := c.ShouldBindJSON(&order); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid dispatch order payload"})
+		return
+	}
+	if order.OrderID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "orderId must be positive"})
+		return
+	}
+
+	if order.SenderLat == 0 && order.SenderLng == 0 && s.backend != nil {
+		if fetched, err := s.backend.GetOrder(c.Request.Context(), order.OrderID); err == nil && fetched != nil {
+			order = *fetched
+		}
+	}
+
+	go func(o client.InternalOrderDto) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		s.dispatcher.DispatchOrder(ctx, o)
+	}(order)
+
+	c.JSON(http.StatusAccepted, gin.H{
+		"accepted": true,
+		"orderId":  order.OrderID,
+	})
+}
+
+func (s *Server) PickupOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+	driverID := c.GetInt64("driverId")
+
+	updated, err := s.backend.UpdateOrderStatus(c.Request.Context(), orderID, client.UpdateOrderStatusRequest{
+		DriverID: &driverID,
+		Status:   "PICKED_UP",
+	})
+	if err != nil {
+		writeBackendError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, updated)
+}
+
+type CompleteOrderRequest struct {
+	PodPhotoUrl     string   `json:"podPhotoUrl"`
+	PodSignatureUrl string   `json:"podSignatureUrl"`
+	PodLatitude     *float64 `json:"podLatitude"`
+	PodLongitude    *float64 `json:"podLongitude"`
+	PodReceiverName string   `json:"podReceiverName"`
+}
+
+func (s *Server) CompleteOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+	driverID := c.GetInt64("driverId")
+
+	var body CompleteOrderRequest
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid completion payload"})
+			return
+		}
+	}
+
+	updated, err := s.backend.UpdateOrderStatus(c.Request.Context(), orderID, client.UpdateOrderStatusRequest{
+		DriverID:        &driverID,
+		Status:          "DELIVERED",
+		PodPhotoUrl:     body.PodPhotoUrl,
+		PodSignatureUrl: body.PodSignatureUrl,
+		PodLatitude:     body.PodLatitude,
+		PodLongitude:    body.PodLongitude,
+		PodReceiverName: body.PodReceiverName,
+	})
+	if err != nil {
+		// Do NOT emit Kafka event on 403/409/error
+		writeBackendError(c, err)
+		return
+	}
+
+	kafkaPublished, eventID := s.publishOrderCompletedEvent(c.Request.Context(), updated, driverID)
+
+	c.JSON(http.StatusOK, gin.H{
+		"order":          updated,
+		"kafkaPublished": kafkaPublished,
+		"eventId":        eventID,
+	})
+}
+
+type CancelDispatchOrderRequest struct {
+	DriverID *int64 `json:"driverId"`
+}
+
+func (s *Server) CancelDispatchOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+
+	var body CancelDispatchOrderRequest
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cancel payload"})
+			return
+		}
+	}
+
+	if s.dispatcher != nil {
+		s.dispatcher.CancelOrder(orderID, body.DriverID)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"cancelled": true,
+		"orderId":   orderID,
+	})
+}
+
+type ReturnInitiateRequest struct {
+	ReturnFeeAmount *float64 `json:"returnFeeAmount"`
+	ReturnReason    string   `json:"returnReason"`
+}
+
+func (s *Server) InitiateReturnOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+	driverID := c.GetInt64("driverId")
+
+	var body ReturnInitiateRequest
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid return-initiate payload"})
+			return
+		}
+	}
+
+	fee := 0.0
+	if body.ReturnFeeAmount != nil {
+		if math.IsNaN(*body.ReturnFeeAmount) || math.IsInf(*body.ReturnFeeAmount, 0) || *body.ReturnFeeAmount < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "returnFeeAmount must be >= 0"})
+			return
+		}
+		fee = *body.ReturnFeeAmount
+	}
+
+	updated, err := s.backend.UpdateOrderStatus(c.Request.Context(), orderID, client.UpdateOrderStatusRequest{
+		DriverID:        &driverID,
+		Status:          "RETURNING",
+		ReturnFeeAmount: &fee,
+		ReturnReason:    strings.TrimSpace(body.ReturnReason),
+	})
+	if err != nil {
+		writeBackendError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, updated)
+}
+
+type ReturnCompleteRequest struct {
+	PodPhotoUrl     string   `json:"podPhotoUrl"`
+	PodSignatureUrl string   `json:"podSignatureUrl"`
+	PodLatitude     *float64 `json:"podLatitude"`
+	PodLongitude    *float64 `json:"podLongitude"`
+	PodReceiverName string   `json:"podReceiverName"`
+	ReturnFeeAmount *float64 `json:"returnFeeAmount"`
+}
+
+func (s *Server) CompleteReturnOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+	driverID := c.GetInt64("driverId")
+
+	var body ReturnCompleteRequest
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid return-complete payload"})
+			return
+		}
+	}
+
+	if body.ReturnFeeAmount != nil {
+		if math.IsNaN(*body.ReturnFeeAmount) || math.IsInf(*body.ReturnFeeAmount, 0) || *body.ReturnFeeAmount < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "returnFeeAmount must be >= 0"})
+			return
+		}
+	}
+
+	updated, err := s.backend.UpdateOrderStatus(c.Request.Context(), orderID, client.UpdateOrderStatusRequest{
+		DriverID:        &driverID,
+		Status:          "RETURNED",
+		PodPhotoUrl:     body.PodPhotoUrl,
+		PodSignatureUrl: body.PodSignatureUrl,
+		PodLatitude:     body.PodLatitude,
+		PodLongitude:    body.PodLongitude,
+		PodReceiverName: body.PodReceiverName,
+		ReturnFeeAmount: body.ReturnFeeAmount,
+	})
+	if err != nil {
+		// Do NOT emit Kafka event on 403/409/error
+		writeBackendError(c, err)
+		return
+	}
+
+	kafkaPublished, eventID := s.publishOrderCompletedEvent(c.Request.Context(), updated, driverID)
+
+	c.JSON(http.StatusOK, gin.H{
+		"order":          updated,
+		"kafkaPublished": kafkaPublished,
+		"eventId":        eventID,
+	})
+}
+
+func (s *Server) publishOrderCompletedEvent(ctx context.Context, updated *client.InternalOrderDto, driverID int64) (bool, string) {
+	commission := updated.DriverCommissionAmount
+	if commission <= 0 && updated.ShippingFee > 0 {
+		commission = math.Round(updated.ShippingFee * 0.20)
+	}
+	driverNet := updated.ShippingFee - commission
+	if driverNet < 0 {
+		driverNet = 0
+	}
+
+	paymentMethod := updated.PaymentMethod
+	if paymentMethod == "" {
+		paymentMethod = "CASH"
+	}
+
+	evt := kafka.OrderCompletedEvent{
+		EventID:                fmt.Sprintf("evt-order-%d-%d", updated.OrderID, time.Now().UnixMilli()),
+		OrderID:                updated.OrderID,
+		TrackingCode:           updated.TrackingCode,
+		DriverID:               driverID,
+		ShippingFee:            updated.ShippingFee,
+		DriverCommissionAmount: commission,
+		DriverNetAmount:        driverNet,
+		PaymentMethod:          paymentMethod,
+		CompletedAt:            time.Now().UTC().Format(time.RFC3339),
+	}
+
+	kafkaPublished := false
+	if s.publisher != nil {
+		if pubErr := s.publisher.PublishOrderCompleted(ctx, evt); pubErr != nil {
+			log.Printf("failed to publish instant-order-completed for order %d: %v", updated.OrderID, pubErr)
+		} else {
+			kafkaPublished = true
+		}
+	}
+	return kafkaPublished, evt.EventID
+}
+
+func (s *Server) requireInternalSecret() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		provided := c.GetHeader("X-Internal-Secret")
+		if len(provided) == 0 || subtle.ConstantTimeCompare([]byte(provided), []byte(s.internalSecret)) != 1 {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid X-Internal-Secret"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) requireDriverJWT() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
+		token := ""
+		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			token = strings.TrimSpace(authHeader[7:])
+		}
+		claims, err := s.jwtValidator.ValidateInstantDriverToken(token)
+		if err != nil {
+			status := http.StatusUnauthorized
+			if errors.Is(err, auth.ErrInsufficientRole) {
+				status = http.StatusForbidden
+			}
+			c.AbortWithStatusJSON(status, gin.H{"error": err.Error()})
+			return
+		}
+		c.Set("driverId", claims.UserID)
+		c.Set("username", claims.Subject)
+		c.Next()
+	}
+}
+
+func parseOrderIDParam(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("orderId"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid orderId"})
+		return 0, false
+	}
+	return id, true
+}
+
+func writeBackendError(c *gin.Context, err error) {
+	var be *client.BackendError
+	if errors.As(err, &be) {
+		c.JSON(be.StatusCode, gin.H{"error": be.Message})
+		return
+	}
+	c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+}
+
+func validCoords(lat, lng float64) bool {
+	return !math.IsNaN(lat) && !math.IsNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+}

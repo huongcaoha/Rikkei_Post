@@ -2,13 +2,25 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.payos.PayOS;
+import vn.payos.model.v2.paymentRequests.CreatePaymentLinkRequest;
+import vn.payos.model.v2.paymentRequests.CreatePaymentLinkResponse;
+import vn.payos.model.v2.paymentRequests.PaymentLink;
+import vn.payos.model.v2.paymentRequests.PaymentLinkStatus;
+import vn.payos.model.webhooks.Webhook;
+import vn.payos.model.webhooks.WebhookData;
 import vn.rikkei.post.dto.billing.*;
 import vn.rikkei.post.entity.*;
+import vn.rikkei.post.exception.ResourceNotFoundException;
+import vn.rikkei.post.exception.ServiceOperationException;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.BillingService;
 import vn.rikkei.post.service.EmailService;
@@ -17,10 +29,12 @@ import vn.rikkei.post.util.RandomCodeUtil;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -43,6 +57,18 @@ public class BillingServiceImpl implements BillingService {
     private final UserRepository userRepository;
     private final EmailService emailService;
     private final WebSocketNotificationService webSocketNotificationService;
+
+    @Autowired(required = false)
+    private PayOS payOS;
+
+    @Autowired(required = false)
+    private DriverWalletTopupRepository driverWalletTopupRepository;
+
+    @Autowired(required = false)
+    private ShipperCashSubmissionRepository cashSubmissionRepository;
+
+    @Value("${app.public-base-url:https://huongcaoha.site}")
+    private String publicBaseUrl = "https://huongcaoha.site";
 
     @Override
     @Transactional
@@ -123,11 +149,15 @@ public class BillingServiceImpl implements BillingService {
         if (request.getTrackingCodes() != null && !request.getTrackingCodes().isEmpty()) {
             return orderRepository.findByTrackingCodeIn(request.getTrackingCodes()).stream()
                     .filter(o -> targetMerchantId.equals(o.getMerchantId()))
+                    .filter(o -> !"INSTANT".equalsIgnoreCase(o.getServiceType()))
                     .filter(o -> "DELIVERED".equalsIgnoreCase(o.getCurrentStatus()))
                     .filter(o -> !Boolean.TRUE.equals(o.getIsReconciled()))
                     .toList();
         }
-        return orderRepository.findByMerchantIdAndCurrentStatusAndIsReconciledFalse(targetMerchantId, "DELIVERED");
+        return orderRepository.findByMerchantIdAndCurrentStatusAndIsReconciledFalse(targetMerchantId, "DELIVERED")
+                .stream()
+                .filter(o -> !"INSTANT".equalsIgnoreCase(o.getServiceType()))
+                .toList();
     }
 
     private BigDecimal sumOrderField(List<Order> orders, java.util.function.Function<Order, BigDecimal> extractor) {
@@ -267,7 +297,7 @@ public class BillingServiceImpl implements BillingService {
         ReconciliationSheet savedSheet = sheetRepository.save(sheet);
 
         // Cập nhật số dư Ví Shop: chuyển từ holdingCod sang availableBalance
-        MerchantWallet wallet = getOrCreateWallet(sheet.getMerchantId());
+        MerchantWallet wallet = getOrCreateWalletForUpdate(sheet.getMerchantId());
         BigDecimal net = sheet.getNetPayout();
 
         wallet.setHoldingCodBalance(wallet.getHoldingCodBalance().subtract(net).max(BigDecimal.ZERO));
@@ -275,7 +305,7 @@ public class BillingServiceImpl implements BillingService {
         walletRepository.save(wallet);
 
         // Tạo WalletTransaction
-        String txCode = "TX-PAY-" + System.currentTimeMillis();
+        String txCode = generateTxCode("PAY");
         WalletTransaction tx = WalletTransaction.builder()
                 .merchantId(sheet.getMerchantId())
                 .walletId(wallet.getId())
@@ -307,7 +337,11 @@ public class BillingServiceImpl implements BillingService {
     @Override
     @Transactional
     public WalletTransactionResponse requestWithdrawal(WithdrawalRequest request, Long merchantId) {
-        MerchantWallet wallet = getOrCreateWallet(merchantId);
+        if (request == null || request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Số tiền rút phải lớn hơn 0");
+        }
+
+        MerchantWallet wallet = getOrCreateWalletForUpdate(merchantId);
 
         if (wallet.getAvailableBalance().compareTo(request.getAmount()) < 0) {
             throw new IllegalArgumentException("Số dư khả dụng không đủ để rút tiền! Số dư hiện tại: " + wallet.getAvailableBalance() + " đ");
@@ -317,8 +351,12 @@ public class BillingServiceImpl implements BillingService {
         wallet.setTotalWithdrawn(wallet.getTotalWithdrawn().add(request.getAmount()));
         walletRepository.save(wallet);
 
-        String txCode = "TX-WTD-" + System.currentTimeMillis();
-        WalletTransaction tx = WalletTransaction.builder()
+        User owner = userRepository.findById(merchantId).orElse(null);
+        boolean isInstantDriver = owner != null && owner.getRoles() != null && owner.getRoles().stream()
+                .anyMatch(r -> "ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName()));
+
+        String txCode = generateTxCode("WTD");
+        WalletTransaction.WalletTransactionBuilder txBuilder = WalletTransaction.builder()
                 .merchantId(merchantId)
                 .walletId(wallet.getId())
                 .transactionCode(txCode)
@@ -328,10 +366,65 @@ public class BillingServiceImpl implements BillingService {
                 .status(STATUS_COMPLETED)
                 .referenceCode(request.getBankAccountNumber() != null ? request.getBankAccountNumber() : wallet.getBankAccountNumber())
                 .description("Rút tiền về tài khoản ngân hàng " + (request.getBankName() != null ? request.getBankName() : wallet.getBankName())
-                        + " - STK: " + (request.getBankAccountNumber() != null ? request.getBankAccountNumber() : wallet.getBankAccountNumber()))
-                .build();
+                        + " - STK: " + (request.getBankAccountNumber() != null ? request.getBankAccountNumber() : wallet.getBankAccountNumber()));
 
+        if (isInstantDriver) {
+            txBuilder.reviewedByName("AUTO_SYSTEM")
+                    .reviewedAt(LocalDateTime.now())
+                    .auditNote("Tự động duyệt rút tiền tài xế Hỏa tốc");
+        }
+
+        WalletTransaction savedTx = transactionRepository.save(txBuilder.build());
+        return mapToTransactionResponse(savedTx);
+    }
+
+    @Override
+    @Transactional
+    public WalletTransactionResponse depositForDriver(DepositRequest request, Long driverId) {
+        if (driverId == null) {
+            throw new IllegalArgumentException("Không xác định được tài khoản tài xế!");
+        }
+        if (request == null || request.getAmount() == null || request.getAmount().compareTo(BigDecimal.valueOf(10000)) < 0) {
+            throw new IllegalArgumentException("Số tiền nạp tối thiểu là 10,000 VNĐ!");
+        }
+        User driver = userRepository.findById(driverId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài xế ID: " + driverId));
+        boolean isInstantDriver = driver.getRoles() != null && driver.getRoles().stream()
+                .anyMatch(r -> "ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName()));
+        if (!isInstantDriver) {
+            throw new IllegalArgumentException("Chỉ tài xế Hỏa tốc (ROLE_INSTANT_DRIVER) mới được sử dụng chức năng nạp tiền tự động này!");
+        }
+
+        MerchantWallet wallet = getOrCreateWalletForUpdate(driverId);
+        wallet.setAvailableBalance(wallet.getAvailableBalance().add(request.getAmount()));
+        wallet = walletRepository.save(wallet);
+
+        String txCode = generateTxCode("DEP");
+        String desc = (request.getDescription() != null && !request.getDescription().isBlank())
+                ? request.getDescription().trim()
+                : "Nạp tiền tự động vào ví tài xế Hỏa tốc (" + (request.getPaymentMethod() != null ? request.getPaymentMethod() : "BANK_TRANSFER") + ")";
+        WalletTransaction tx = WalletTransaction.builder()
+                .merchantId(driverId)
+                .walletId(wallet.getId())
+                .transactionCode(txCode)
+                .transactionType("DEPOSIT")
+                .amount(request.getAmount())
+                .balanceAfter(wallet.getAvailableBalance())
+                .status(STATUS_COMPLETED)
+                .referenceCode(request.getReferenceCode())
+                .description(desc)
+                .reviewedByName("AUTO_SYSTEM")
+                .reviewedAt(LocalDateTime.now())
+                .auditNote("Nạp tiền ví tài xế Hỏa tốc tự động")
+                .build();
         WalletTransaction savedTx = transactionRepository.save(tx);
+
+        try {
+            webSocketNotificationService.notifyGeneric("/topic/wallet/" + driverId, mapToWalletResponse(wallet, driver.getFullName()));
+        } catch (Exception e) {
+            log.warn("Không thể gửi WebSocket cập nhật ví tài xế #{}: {}", driverId, e.getMessage());
+        }
+
         return mapToTransactionResponse(savedTx);
     }
 
@@ -392,7 +485,7 @@ public class BillingServiceImpl implements BillingService {
             throw new IllegalArgumentException("Không xác định được người nhận tiền vào ví!");
         }
 
-        MerchantWallet wallet = getOrCreateWallet(userId);
+        MerchantWallet wallet = getOrCreateWalletForUpdate(userId);
         BigDecimal safeAmount = amount != null && amount.compareTo(BigDecimal.ZERO) > 0
                 ? amount
                 : BigDecimal.ZERO;
@@ -408,8 +501,8 @@ public class BillingServiceImpl implements BillingService {
             wallet = walletRepository.save(wallet);
         }
 
-        String prefix = "SALARY_PAYOUT".equalsIgnoreCase(transactionType) ? "TX-SAL-" : "TX-CRD-";
-        String txCode = prefix + System.currentTimeMillis() + "-" + RandomCodeUtil.nextInt(100, 1000);
+        String prefix = "SALARY_PAYOUT".equalsIgnoreCase(transactionType) ? "SAL" : "CRD";
+        String txCode = generateTxCode(prefix);
         WalletTransaction tx = WalletTransaction.builder()
                 .merchantId(userId)
                 .walletId(wallet.getId())
@@ -435,6 +528,18 @@ public class BillingServiceImpl implements BillingService {
         log.info("Đã cộng {} đ ({}) vào ví user #{}, số dư mới: {} đ",
                 safeAmount, transactionType, userId, wallet.getAvailableBalance());
         return mapToTransactionResponse(savedTx);
+    }
+
+    private String generateTxCode(String prefix) {
+        return "TX-" + prefix + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
+    }
+
+    private MerchantWallet getOrCreateWalletForUpdate(Long merchantId) {
+        Optional<MerchantWallet> locked = walletRepository.findByMerchantIdForUpdate(merchantId);
+        if (locked != null && locked.isPresent()) {
+            return locked.get();
+        }
+        return getOrCreateWallet(merchantId);
     }
 
     private MerchantWallet getOrCreateWallet(Long merchantId) {
@@ -841,5 +946,453 @@ public class BillingServiceImpl implements BillingService {
                 .reviewedAt(tx.getReviewedAt())
                 .createdAt(tx.getCreatedAt())
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public PayOsTopupResponse createPayOsTopup(PayOsTopupRequest request, Long driverId, String baseUrl) {
+        if (driverId == null) {
+            throw new IllegalArgumentException("Không xác định được tài khoản tài xế!");
+        }
+        if (request == null || request.getAmount() == null || request.getAmount().compareTo(BigDecimal.valueOf(10000)) < 0) {
+            throw new IllegalArgumentException("Số tiền nạp tối thiểu là 10,000 VNĐ!");
+        }
+        User driver = userRepository.findById(driverId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài xế ID: " + driverId));
+        boolean isInstantDriver = driver.getRoles() != null && driver.getRoles().stream()
+                .anyMatch(r -> "ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName()));
+        if (!isInstantDriver) {
+            throw new AccessDeniedException("Chỉ tài xế Hỏa tốc (ROLE_INSTANT_DRIVER) mới được nạp tiền qua cổng PayOS tài xế!");
+        }
+        if (!Boolean.TRUE.equals(driver.getIsActive()) || !"APPROVED".equalsIgnoreCase(driver.getApprovalStatus())) {
+            throw new AccessDeniedException("Tài khoản tài xế chưa được kích hoạt hoặc chưa được phê duyệt!");
+        }
+        if (payOS == null || driverWalletTopupRepository == null) {
+            throw new ServiceOperationException("Cổng thanh toán PayOS chưa được cấu hình trên hệ thống!");
+        }
+
+        String datePart = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String topupCode = "TOP-" + datePart + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+        long orderCode = Long.parseLong(String.valueOf(System.currentTimeMillis()).substring(3)
+                + String.format("%03d", RandomCodeUtil.nextInt(1000)));
+        String description = "Nap vi TX " + (orderCode % 1000000);
+        if (description.length() > 25) {
+            description = description.substring(0, 25);
+        }
+
+        String resolvedBase = resolveHttpBaseUrl(baseUrl);
+        String defaultSuccessUrl = resolvedBase + "/api/v1/billing/wallet/payos/callback?topupCode=" + topupCode + "&status=success";
+        String defaultCancelUrl = resolvedBase + "/api/v1/billing/wallet/payos/callback?topupCode=" + topupCode + "&status=cancelled";
+        String returnUrl = isHttpUrl(request.getReturnUrl()) ? request.getReturnUrl().trim() : defaultSuccessUrl;
+        String cancelUrl = isHttpUrl(request.getCancelUrl()) ? request.getCancelUrl().trim() : defaultCancelUrl;
+
+        try {
+            CreatePaymentLinkRequest payOsReq = CreatePaymentLinkRequest.builder()
+                    .orderCode(orderCode)
+                    .amount(request.getAmount().longValue())
+                    .description(description)
+                    .returnUrl(returnUrl)
+                    .cancelUrl(cancelUrl)
+                    .build();
+            CreatePaymentLinkResponse payOsRes = payOS.paymentRequests().create(payOsReq);
+
+            DriverWalletTopup topup = DriverWalletTopup.builder()
+                    .topupCode(topupCode)
+                    .driverId(driverId)
+                    .amount(request.getAmount())
+                    .status(STATUS_PENDING)
+                    .payosOrderCode(orderCode)
+                    .payosPaymentLinkId(payOsRes.getPaymentLinkId())
+                    .checkoutUrl(payOsRes.getCheckoutUrl())
+                    .qrCode(payOsRes.getQrCode())
+                    .build();
+            driverWalletTopupRepository.save(topup);
+
+            return PayOsTopupResponse.builder()
+                    .topupCode(topupCode)
+                    .orderCode(orderCode)
+                    .amount(request.getAmount())
+                    .description(description)
+                    .checkoutUrl(payOsRes.getCheckoutUrl())
+                    .qrCode(payOsRes.getQrCode())
+                    .accountName(payOsRes.getAccountName())
+                    .accountNumber(payOsRes.getAccountNumber())
+                    .bin(payOsRes.getBin())
+                    .status(STATUS_PENDING)
+                    .build();
+        } catch (Exception e) {
+            log.error("[PayOS Driver Top-up] Lỗi khởi tạo link thanh toán cho tài xế #{}: {}", driverId, e.getMessage(), e);
+            throw new ServiceOperationException("Không thể tạo giao dịch PayOS: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    @Transactional
+    public PayOsTopupResponse getPayOsTopupStatus(String topupCode, Long callerId, boolean isAdmin) {
+        if (driverWalletTopupRepository == null) {
+            throw new ServiceOperationException("Chức năng nạp tiền PayOS chưa sẵn sàng!");
+        }
+        DriverWalletTopup topup = driverWalletTopupRepository.findByTopupCode(topupCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch nạp tiền: " + topupCode));
+
+        if (!isAdmin && !Objects.equals(topup.getDriverId(), callerId)) {
+            throw new AccessDeniedException("Bạn không có quyền tra cứu giao dịch nạp tiền của tài xế khác!");
+        }
+
+        if (STATUS_PENDING.equalsIgnoreCase(topup.getStatus()) && topup.getPayosOrderCode() != null && payOS != null) {
+            try {
+                PaymentLink link = payOS.paymentRequests().get(topup.getPayosOrderCode());
+                if (link != null && link.getStatus() != null) {
+                    if (PaymentLinkStatus.PAID.equals(link.getStatus())) {
+                        completePayOsTopup(topup.getTopupCode(), "PayOS Status Check");
+                        topup = driverWalletTopupRepository.findByTopupCode(topupCode).orElse(topup);
+                    } else if (PaymentLinkStatus.CANCELLED.equals(link.getStatus())) {
+                        topup.setStatus("CANCELLED");
+                        topup = driverWalletTopupRepository.save(topup);
+                    } else if ("EXPIRED".equalsIgnoreCase(link.getStatus().name())) {
+                        topup.setStatus("EXPIRED");
+                        topup = driverWalletTopupRepository.save(topup);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Không thể kiểm tra trạng thái PayOS orderCode={}: {}", topup.getPayosOrderCode(), e.getMessage());
+            }
+        }
+
+        return PayOsTopupResponse.builder()
+                .topupCode(topup.getTopupCode())
+                .orderCode(topup.getPayosOrderCode())
+                .amount(topup.getAmount())
+                .checkoutUrl(topup.getCheckoutUrl())
+                .qrCode(topup.getQrCode())
+                .status(topup.getStatus())
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> handlePayOsTopupWebhook(Webhook webhook) {
+        if (payOS == null) {
+            throw new ServiceOperationException("PayOS chưa được cấu hình trên hệ thống!");
+        }
+        try {
+            WebhookData data = payOS.webhooks().verify(webhook);
+            if (data != null && ("00".equals(data.getCode()) || "success".equalsIgnoreCase(data.getDesc()))) {
+                Long orderCode = data.getOrderCode();
+                if (orderCode != null) {
+                    boolean handled = completePayOsTopupByOrderCode(orderCode, "PayOS Webhook");
+                    if (!handled && cashSubmissionRepository != null) {
+                        cashSubmissionRepository.findByPayosOrderCode(orderCode).ifPresent(sub -> {
+                            if (!STATUS_COMPLETED.equalsIgnoreCase(sub.getStatus())) {
+                                sub.setStatus(STATUS_COMPLETED);
+                                sub.setAmountPaid(sub.getTotalAmount());
+                                sub.setPaidAt(LocalDateTime.now());
+                                cashSubmissionRepository.save(sub);
+                            }
+                        });
+                    }
+                }
+            }
+            Map<String, Object> res = new HashMap<>();
+            res.put("success", true);
+            return res;
+        } catch (Exception e) {
+            log.error("[PayOS Driver Webhook] Xác thực chữ ký PayOS thất bại: {}", e.getMessage(), e);
+            throw new ServiceOperationException("Xác thực chữ ký Webhook PayOS thất bại: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    @Transactional
+    public boolean completePayOsTopupByOrderCode(Long payosOrderCode, String source) {
+        if (payosOrderCode == null || driverWalletTopupRepository == null) {
+            return false;
+        }
+        Optional<DriverWalletTopup> topupOpt = driverWalletTopupRepository.findByPayosOrderCode(payosOrderCode);
+        if (topupOpt.isEmpty()) {
+            return false;
+        }
+        completePayOsTopup(topupOpt.get().getTopupCode(), source);
+        return true;
+    }
+
+    private void completePayOsTopup(String topupCode, String source) {
+        if (driverWalletTopupRepository == null || topupCode == null) {
+            return;
+        }
+        DriverWalletTopup topup = driverWalletTopupRepository.findByTopupCodeForUpdate(topupCode)
+                .or(() -> driverWalletTopupRepository.findByTopupCode(topupCode))
+                .orElse(null);
+        if (topup == null) {
+            return;
+        }
+        if (STATUS_COMPLETED.equalsIgnoreCase(topup.getStatus())) {
+            return;
+        }
+        topup.setStatus(STATUS_COMPLETED);
+        topup.setPaidAt(LocalDateTime.now());
+        driverWalletTopupRepository.save(topup);
+
+        creditWallet(
+                topup.getDriverId(),
+                topup.getAmount(),
+                "DEPOSIT",
+                topup.getTopupCode(),
+                "Nạp tiền ví tài xế qua PayOS VietQR #" + topup.getTopupCode() + " (" + source + ")"
+        );
+    }
+
+    private String resolveHttpBaseUrl(String baseUrl) {
+        if (isHttpUrl(baseUrl)) {
+            return baseUrl.trim().replaceAll("/+$", "");
+        }
+        if (isHttpUrl(publicBaseUrl)) {
+            return publicBaseUrl.trim().replaceAll("/+$", "");
+        }
+        return "https://huongcaoha.site";
+    }
+
+    private boolean isHttpUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
+        String lower = url.trim().toLowerCase();
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DriverEarningsStatsResponse getDriverEarningsStats(Long driverId, String period, LocalDate anchorDate) {
+        if (driverId == null) {
+            throw new IllegalArgumentException("Không xác định được tài xế!");
+        }
+        LocalDate anchor = anchorDate != null ? anchorDate : LocalDate.now();
+        String normPeriod = (period == null || period.isBlank()) ? "MONTH" : period.trim().toUpperCase();
+        if (!Set.of("DAY", "WEEK", "MONTH", "YEAR").contains(normPeriod)) {
+            throw new IllegalArgumentException("Chu kỳ thống kê không hợp lệ (hỗ trợ DAY, WEEK, MONTH, YEAR): " + period);
+        }
+
+        List<Order> completedOrders = orderRepository.findByInstantDriverIdAndServiceTypeAndCurrentStatusIn(
+                driverId, "INSTANT", List.of("DELIVERED", "RETURNED"));
+        if (completedOrders == null) {
+            completedOrders = Collections.emptyList();
+        }
+
+        LocalDate weekStart = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate weekEnd = weekStart.plusDays(6);
+
+        LocalDate rangeStart;
+        LocalDate rangeEnd;
+        switch (normPeriod) {
+            case "DAY" -> {
+                rangeStart = anchor;
+                rangeEnd = anchor;
+            }
+            case "WEEK" -> {
+                rangeStart = weekStart;
+                rangeEnd = weekEnd;
+            }
+            case "YEAR" -> {
+                rangeStart = LocalDate.of(anchor.getYear(), 1, 1);
+                rangeEnd = LocalDate.of(anchor.getYear(), 12, 31);
+            }
+            default -> {
+                YearMonth ym = YearMonth.from(anchor);
+                rangeStart = ym.atDay(1);
+                rangeEnd = ym.atEndOfMonth();
+            }
+        }
+
+        BigDecimal todayEarnings = BigDecimal.ZERO;
+        BigDecimal weekEarnings = BigDecimal.ZERO;
+        BigDecimal monthEarnings = BigDecimal.ZERO;
+        BigDecimal yearEarnings = BigDecimal.ZERO;
+
+        BigDecimal periodGross = BigDecimal.ZERO;
+        BigDecimal periodCommission = BigDecimal.ZERO;
+        BigDecimal periodNet = BigDecimal.ZERO;
+        BigDecimal periodOnline = BigDecimal.ZERO;
+        BigDecimal periodCashNet = BigDecimal.ZERO;
+        long periodCompletedCount = 0;
+        long periodReturnedCount = 0;
+
+        Map<Integer, BucketAcc> bucketAccs = new LinkedHashMap<>();
+        initEarningsBuckets(bucketAccs, normPeriod, anchor, weekStart);
+
+        for (Order o : completedOrders) {
+            LocalDateTime ts = resolveInstantOrderTimestamp(o);
+            if (ts == null) {
+                continue;
+            }
+            LocalDate orderDate = ts.toLocalDate();
+            BigDecimal gross = safeAmount(o.getShippingFee());
+            BigDecimal commission = (o.getDriverCommissionAmount() != null && o.getDriverCommissionAmount().compareTo(BigDecimal.ZERO) > 0)
+                    ? o.getDriverCommissionAmount()
+                    : gross.multiply(new BigDecimal("0.20")).setScale(0, RoundingMode.HALF_UP);
+            BigDecimal net = gross.subtract(commission).max(BigDecimal.ZERO);
+
+            if (orderDate.equals(anchor)) {
+                todayEarnings = todayEarnings.add(net);
+            }
+            if (!orderDate.isBefore(weekStart) && !orderDate.isAfter(weekEnd)) {
+                weekEarnings = weekEarnings.add(net);
+            }
+            if (orderDate.getYear() == anchor.getYear() && orderDate.getMonthValue() == anchor.getMonthValue()) {
+                monthEarnings = monthEarnings.add(net);
+            }
+            if (orderDate.getYear() == anchor.getYear()) {
+                yearEarnings = yearEarnings.add(net);
+            }
+
+            if (!orderDate.isBefore(rangeStart) && !orderDate.isAfter(rangeEnd)) {
+                periodGross = periodGross.add(gross);
+                periodCommission = periodCommission.add(commission);
+                periodNet = periodNet.add(net);
+
+                String pm = o.getPaymentMethod() != null ? o.getPaymentMethod().trim().toUpperCase() : "CASH";
+                if ("ONLINE".equals(pm) || "WALLET".equals(pm)) {
+                    periodOnline = periodOnline.add(net);
+                } else {
+                    periodCashNet = periodCashNet.add(net);
+                }
+
+                boolean isReturned = "RETURNED".equalsIgnoreCase(o.getCurrentStatus());
+                if (isReturned) {
+                    periodReturnedCount++;
+                } else {
+                    periodCompletedCount++;
+                }
+
+                int bucketIdx = switch (normPeriod) {
+                    case "DAY" -> ts.getHour();
+                    case "WEEK" -> orderDate.getDayOfWeek().getValue();
+                    case "YEAR" -> orderDate.getMonthValue();
+                    default -> orderDate.getDayOfMonth();
+                };
+                BucketAcc acc = bucketAccs.get(bucketIdx);
+                if (acc != null) {
+                    acc.gross = acc.gross.add(gross);
+                    acc.commission = acc.commission.add(commission);
+                    acc.net = acc.net.add(net);
+                    if (isReturned) {
+                        acc.returnedCount++;
+                    } else {
+                        acc.completedCount++;
+                    }
+                }
+            }
+        }
+
+        List<WalletTransaction> txs = transactionRepository.findByMerchantIdOrderByCreatedAtDesc(driverId);
+        BigDecimal totalDeposited = BigDecimal.ZERO;
+        BigDecimal totalWithdrawn = BigDecimal.ZERO;
+        BigDecimal walletEarningTxSum = BigDecimal.ZERO;
+        BigDecimal walletCommissionTxSum = BigDecimal.ZERO;
+
+        if (txs != null) {
+            for (WalletTransaction tx : txs) {
+                if (tx.getCreatedAt() == null || !STATUS_COMPLETED.equalsIgnoreCase(tx.getStatus())) {
+                    continue;
+                }
+                LocalDate txDate = tx.getCreatedAt().toLocalDate();
+                if (txDate.isBefore(rangeStart) || txDate.isAfter(rangeEnd)) {
+                    continue;
+                }
+                BigDecimal amt = safeAmount(tx.getAmount());
+                String type = tx.getTransactionType() != null ? tx.getTransactionType().trim().toUpperCase() : "";
+                switch (type) {
+                    case "DEPOSIT" -> totalDeposited = totalDeposited.add(amt);
+                    case "WITHDRAWAL" -> totalWithdrawn = totalWithdrawn.add(amt);
+                    case "INSTANT_EARNING" -> walletEarningTxSum = walletEarningTxSum.add(amt);
+                    case "INSTANT_COMMISSION_DEDUCT" -> walletCommissionTxSum = walletCommissionTxSum.add(amt);
+                    default -> {
+                    }
+                }
+            }
+        }
+
+        List<DriverEarningsStatsResponse.EarningsBucketDto> buckets = bucketAccs.values().stream()
+                .map(b -> DriverEarningsStatsResponse.EarningsBucketDto.builder()
+                        .key(b.key)
+                        .label(b.label)
+                        .grossShippingFee(b.gross)
+                        .commissionAmount(b.commission)
+                        .netEarnings(b.net)
+                        .completedCount(b.completedCount)
+                        .returnedCount(b.returnedCount)
+                        .build())
+                .toList();
+
+        return DriverEarningsStatsResponse.builder()
+                .period(normPeriod)
+                .anchorDate(anchor)
+                .todayEarnings(todayEarnings)
+                .weekEarnings(weekEarnings)
+                .monthEarnings(monthEarnings)
+                .yearEarnings(yearEarnings)
+                .periodGrossShippingFee(periodGross)
+                .periodCommissionAmount(periodCommission)
+                .periodNetEarnings(periodNet)
+                .periodOnlineEarnings(periodOnline)
+                .periodCashNetEarnings(periodCashNet)
+                .periodCompletedCount(periodCompletedCount)
+                .periodReturnedCount(periodReturnedCount)
+                .periodTotalDeposited(totalDeposited)
+                .periodTotalWithdrawn(totalWithdrawn)
+                .periodWalletEarningTxSum(walletEarningTxSum)
+                .periodWalletCommissionTxSum(walletCommissionTxSum)
+                .buckets(buckets)
+                .build();
+    }
+
+    private LocalDateTime resolveInstantOrderTimestamp(Order o) {
+        if (o.getDeliveredAt() != null) return o.getDeliveredAt();
+        if (o.getUpdatedAt() != null) return o.getUpdatedAt();
+        return o.getCreatedAt();
+    }
+
+    private void initEarningsBuckets(Map<Integer, BucketAcc> map, String period, LocalDate anchor, LocalDate weekStart) {
+        switch (period) {
+            case "DAY" -> {
+                for (int h = 0; h < 24; h++) {
+                    String k = String.format("%02d", h);
+                    map.put(h, new BucketAcc(k, k + "h"));
+                }
+            }
+            case "WEEK" -> {
+                String[] labels = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+                for (int d = 1; d <= 7; d++) {
+                    LocalDate day = weekStart.plusDays(d - 1L);
+                    map.put(d, new BucketAcc(day.toString(), labels[d - 1]));
+                }
+            }
+            case "YEAR" -> {
+                for (int m = 1; m <= 12; m++) {
+                    map.put(m, new BucketAcc(String.format("%04d-%02d", anchor.getYear(), m), "T" + m));
+                }
+            }
+            default -> {
+                int daysInMonth = YearMonth.from(anchor).lengthOfMonth();
+                for (int d = 1; d <= daysInMonth; d++) {
+                    LocalDate day = LocalDate.of(anchor.getYear(), anchor.getMonthValue(), d);
+                    map.put(d, new BucketAcc(day.toString(), String.format("%02d/%02d", d, anchor.getMonthValue())));
+                }
+            }
+        }
+    }
+
+    private static final class BucketAcc {
+        final String key;
+        final String label;
+        BigDecimal gross = BigDecimal.ZERO;
+        BigDecimal commission = BigDecimal.ZERO;
+        BigDecimal net = BigDecimal.ZERO;
+        long completedCount = 0;
+        long returnedCount = 0;
+
+        BucketAcc(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
     }
 }

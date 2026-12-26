@@ -8,6 +8,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.rikkei.post.dto.common.ApiResponse;
@@ -98,5 +99,36 @@ public class OrderController {
         Long merchantId = userDetails != null ? userDetails.getId() : 1L;
         MerchantAddress saved = orderService.saveDefaultSenderAddress(address, merchantId);
         return ResponseEntity.ok(ApiResponse.success(saved, "Lưu thông tin người gửi mặc định thành công"));
+    }
+
+    @PostMapping("/{trackingCode}/cancel")
+    public ResponseEntity<ApiResponse<OrderResponse>> cancelOrder(
+            @PathVariable String trackingCode,
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        String reason = body != null ? body.get("reason") : null;
+        OrderResponse response = orderService.cancelOrder(trackingCode, reason, userDetails);
+        return ResponseEntity.ok(ApiResponse.success(response, "Hủy đơn hàng thành công"));
+    }
+
+    @GetMapping("/instant-driver/history")
+    @PreAuthorize("hasAnyRole('INSTANT_DRIVER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<Page<OrderResponse>>> getInstantDriverHistory(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate endDate,
+            @RequestParam(required = false) Long driverId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        boolean isAdmin = userDetails != null && userDetails.getAuthorities() != null
+                && userDetails.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equalsIgnoreCase(a.getAuthority()));
+        Long targetDriverId = (isAdmin && driverId != null)
+                ? driverId
+                : (userDetails != null ? userDetails.getId() : 1L);
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<OrderResponse> history = orderService.getInstantDriverOrderHistory(
+                targetDriverId, status, startDate, endDate, pageRequest);
+        return ResponseEntity.ok(ApiResponse.success(history, "Lấy lịch sử đơn hàng Hỏa tốc thành công"));
     }
 }

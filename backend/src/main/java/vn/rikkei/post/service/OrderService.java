@@ -28,4 +28,7 @@ public interface OrderService {
     java.util.Map<String, Object> getPublicTrackingData(String trackingCode);
     MerchantAddress getDefaultSenderAddress(Long merchantId);
     MerchantAddress saveDefaultSenderAddress(MerchantAddress request, Long merchantId);
+    OrderResponse cancelOrder(String trackingCode, String reason, CustomUserDetails currentUser);
+    OrderResponse cancelOrderForMerchant(String trackingCode, String reason, Long merchantId, boolean isAdmin);
+    Page<OrderResponse> getInstantDriverOrderHistory(Long driverId, String status, LocalDate startDate, LocalDate endDate, Pageable pageable);
 }

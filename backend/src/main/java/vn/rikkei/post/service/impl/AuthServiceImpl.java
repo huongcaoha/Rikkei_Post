@@ -2,6 +2,7 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
@@ -18,9 +19,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 import vn.rikkei.post.dto.auth.*;
+import vn.rikkei.post.entity.EmployeeProfile;
 import vn.rikkei.post.entity.RefreshToken;
 import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
+import vn.rikkei.post.exception.ResourceNotFoundException;
+import vn.rikkei.post.repository.EmployeeProfileRepository;
 import vn.rikkei.post.repository.RefreshTokenRepository;
 import vn.rikkei.post.repository.RoleRepository;
 import vn.rikkei.post.repository.UserRepository;
@@ -50,6 +54,9 @@ public class AuthServiceImpl implements AuthService {
     private final RestTemplate restTemplate;
     private final RefreshTokenRepository refreshTokenRepository;
 
+    @Autowired(required = false)
+    private EmployeeProfileRepository employeeProfileRepository;
+
     @Value("${oauth2.github.client-id:Ov23li7ujz4ZyEXugVa5}")
     private String githubClientId;
 
@@ -65,6 +72,13 @@ public class AuthServiceImpl implements AuthService {
                 .or(() -> userRepository.findByEmail(request.getIdentifier()))
                 .or(() -> userRepository.findByPhoneNumber(request.getIdentifier()))
                 .orElse(null);
+
+        if (userOpt != null && "PENDING_APPROVAL".equalsIgnoreCase(userOpt.getApprovalStatus())) {
+            throw new IllegalArgumentException("Tài khoản tài xế hỏa tốc đang chờ văn phòng xét duyệt (PENDING_APPROVAL).");
+        }
+        if (userOpt != null && "REJECTED".equalsIgnoreCase(userOpt.getApprovalStatus())) {
+            throw new IllegalArgumentException("Hồ sơ tài xế hỏa tốc đã bị từ chối (REJECTED).");
+        }
 
         if (userOpt != null && Boolean.FALSE.equals(userOpt.getIsActive())) {
             throw new IllegalArgumentException("Tài khoản chưa được kích hoạt qua mã xác thực OTP. Vui lòng kiểm tra email và nhập mã OTP để kích hoạt tài khoản!");
@@ -83,6 +97,10 @@ public class AuthServiceImpl implements AuthService {
                     .map(GrantedAuthority::getAuthority)
                     .collect(Collectors.toSet());
 
+            String approvalStatus = userOpt != null && userOpt.getApprovalStatus() != null
+                    ? userOpt.getApprovalStatus()
+                    : "APPROVED";
+
             return AuthResponse.builder()
                     .accessToken(jwt)
                     .refreshToken(issueRefreshToken(userDetails.getId()))
@@ -96,6 +114,7 @@ public class AuthServiceImpl implements AuthService {
                     .managedProvinceName(userDetails.getManagedProvinceName())
                     .assignedPostOfficeId(userDetails.getAssignedPostOfficeId())
                     .postOfficeName(userDetails.getPostOfficeName())
+                    .approvalStatus(approvalStatus)
                     .roles(roles)
                     .build();
         } catch (DisabledException ex) {
@@ -121,8 +140,16 @@ public class AuthServiceImpl implements AuthService {
         Set<Role> roles = new HashSet<>();
         if (request.getRoles() != null && !request.getRoles().isEmpty()) {
             for (String roleName : request.getRoles()) {
-                roleRepository.findByRoleName(roleName).ifPresent(roles::add);
+                if (roleName == null || !"ROLE_MERCHANT".equalsIgnoreCase(roleName.trim())) {
+                    throw new IllegalArgumentException("Cổng đăng ký công khai chỉ hỗ trợ tài khoản Chủ Shop (ROLE_MERCHANT). Tài xế hỏa tốc vui lòng đăng ký tại mục dành riêng cho tài xế.");
+                }
             }
+            Role merchantRole = roleRepository.findByRoleName("ROLE_MERCHANT")
+                    .orElseGet(() -> roleRepository.save(Role.builder()
+                            .roleName("ROLE_MERCHANT")
+                            .description("Khách hàng / Chủ Shop tạo đơn")
+                            .build()));
+            roles.add(merchantRole);
         }
 
         // Mặc định gán ROLE_MERCHANT nếu chưa có role nào
@@ -146,6 +173,7 @@ public class AuthServiceImpl implements AuthService {
                 .phoneNumber(request.getPhoneNumber())
                 .email(request.getEmail())
                 .isActive(false)
+                .approvalStatus("APPROVED")
                 .otp(otpCode)
                 .roles(roles)
                 .build();
@@ -171,7 +199,105 @@ public class AuthServiceImpl implements AuthService {
                 .fullName(user.getFullName())
                 .phoneNumber(user.getPhoneNumber())
                 .email(user.getEmail())
+                .approvalStatus(user.getApprovalStatus())
                 .roles(roleNames)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public AuthResponse registerInstantDriver(RegisterInstantDriverRequest request) {
+        String phone = request.getPhoneNumber().trim();
+        String resolvedUsername = (request.getUsername() != null && !request.getUsername().trim().isEmpty())
+                ? request.getUsername().trim()
+                : phone;
+        if (userRepository.existsByUsername(resolvedUsername)) {
+            throw new IllegalArgumentException("Số điện thoại / Username đã được sử dụng!");
+        }
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new IllegalArgumentException("Email đã được sử dụng!");
+        }
+        if (userRepository.existsByPhoneNumber(phone)) {
+            throw new IllegalArgumentException("Số điện thoại đã được sử dụng!");
+        }
+
+        Role driverRole = roleRepository.findByRoleName("ROLE_INSTANT_DRIVER")
+                .orElseGet(() -> roleRepository.save(Role.builder()
+                        .roleName("ROLE_INSTANT_DRIVER")
+                        .description("Tài xế giao hàng Hỏa tốc (Instant Delivery)")
+                        .build()));
+
+        User user = User.builder()
+                .username(resolvedUsername)
+                .password(passwordEncoder.encode(request.getPassword()))
+                .fullName(request.getFullName().trim())
+                .phoneNumber(phone)
+                .email(request.getEmail().trim())
+                .isActive(false)
+                .approvalStatus("PENDING_APPROVAL")
+                .roles(new HashSet<>(Set.of(driverRole)))
+                .build();
+        user = userRepository.save(user);
+
+        if (employeeProfileRepository != null) {
+            EmployeeProfile profile = EmployeeProfile.builder()
+                    .userId(user.getId())
+                    .citizenId(request.getCitizenId() != null ? request.getCitizenId().trim() : null)
+                    .dateOfBirth(request.getDateOfBirth())
+                    .permanentAddress(request.getPermanentAddress())
+                    .emergencyContactName(request.getEmergencyContactName())
+                    .emergencyContactPhone(request.getEmergencyContactPhone())
+                    .driverLicenseNumber(request.getDriverLicenseNumber())
+                    .driverLicenseClass(request.getDriverLicenseClass())
+                    .vehiclePlate(request.getVehiclePlate())
+                    .vehicleBrand(request.getVehicleBrand())
+                    .idCardFrontUrl(request.getIdCardFrontUrl())
+                    .idCardBackUrl(request.getIdCardBackUrl())
+                    .driverLicenseUrl(request.getDriverLicenseUrl())
+                    .criminalRecordUrl(request.getCriminalRecordUrl())
+                    .build();
+            employeeProfileRepository.save(profile);
+        }
+
+        return AuthResponse.builder()
+                .accessToken(null)
+                .tokenType("Bearer")
+                .userId(user.getId())
+                .username(user.getUsername())
+                .fullName(user.getFullName())
+                .phoneNumber(user.getPhoneNumber())
+                .email(user.getEmail())
+                .approvalStatus("PENDING_APPROVAL")
+                .roles(Set.of("ROLE_INSTANT_DRIVER"))
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InstantDriverStatusResponse getInstantDriverStatus(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            throw new IllegalArgumentException("Vui lòng nhập username, email hoặc số điện thoại!");
+        }
+        String key = identifier.trim();
+        User user = userRepository.findByUsername(key)
+                .or(() -> userRepository.findByEmail(key))
+                .or(() -> userRepository.findByPhoneNumber(key))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ tài xế: " + identifier));
+
+        String rejectionReason = null;
+        if (employeeProfileRepository != null) {
+            rejectionReason = employeeProfileRepository.findByUserId(user.getId())
+                    .map(EmployeeProfile::getRejectionReason)
+                    .orElse(null);
+        }
+
+        return InstantDriverStatusResponse.builder()
+                .userId(user.getId())
+                .username(user.getUsername())
+                .fullName(user.getFullName())
+                .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
+                .rejectionReason(rejectionReason)
+                .isActive(user.getIsActive())
                 .build();
     }
 
@@ -439,6 +565,8 @@ public class AuthServiceImpl implements AuthService {
                 .managedProvinceName(user.getManagedProvinceName())
                 .assignedPostOfficeId(user.getAssignedPostOfficeId())
                 .postOfficeName(user.getPostOfficeName())
+                .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
+                .avatarUrl(user.getAvatarUrl())
                 .roles(roles)
                 .build();
     }
@@ -461,6 +589,8 @@ public class AuthServiceImpl implements AuthService {
                 .managedProvinceName(user.getManagedProvinceName())
                 .assignedPostOfficeId(user.getAssignedPostOfficeId())
                 .postOfficeName(user.getPostOfficeName())
+                .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
+                .avatarUrl(user.getAvatarUrl())
                 .roles(roles)
                 .build();
     }

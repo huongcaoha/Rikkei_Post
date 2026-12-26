@@ -1,5 +1,15 @@
 import apiClient from './client';
-import { PriceEstimate, PricingMatrixItem, PricingMatrixRequest, PricingPolicy } from '../types';
+import {
+  PriceEstimate,
+  PricingMatrixItem,
+  PricingMatrixRequest,
+  PricingPolicy,
+  InstantPricingConfig,
+  PricingSurgeRule,
+  PricingSurgeRuleRequest,
+  InstantQuoteRequest,
+  InstantQuoteResponse,
+} from '../types';
 
 export const pricingApi = {
   calculatePrice: async (data: {
@@ -55,6 +65,48 @@ export const pricingApi = {
 
   updatePricingPolicy: async (data: PricingPolicy): Promise<PricingPolicy> => {
     const res = await apiClient.put('/pricing/policy', data);
+    return res.data.data;
+  },
+
+  // === GIÁ HỎA TỐC (INSTANT) & PHỤ THU ĐỘNG (SURGE RULES) ===
+  getInstantConfig: async (): Promise<InstantPricingConfig> => {
+    const res = await apiClient.get('/pricing/instant/config');
+    return res.data.data;
+  },
+
+  updateInstantConfig: async (data: InstantPricingConfig): Promise<InstantPricingConfig> => {
+    const res = await apiClient.put('/pricing/instant/config', data);
+    return res.data.data;
+  },
+
+  getSurgeRules: async (activeOnly?: boolean): Promise<PricingSurgeRule[]> => {
+    const params: any = {};
+    if (typeof activeOnly === 'boolean') params.activeOnly = activeOnly;
+    const res = await apiClient.get('/pricing/instant/surge-rules', { params });
+    return res.data.data;
+  },
+
+  createSurgeRule: async (data: PricingSurgeRuleRequest): Promise<PricingSurgeRule> => {
+    const res = await apiClient.post('/pricing/instant/surge-rules', data);
+    return res.data.data;
+  },
+
+  updateSurgeRule: async (id: number, data: PricingSurgeRuleRequest): Promise<PricingSurgeRule> => {
+    const res = await apiClient.put(`/pricing/instant/surge-rules/${id}`, data);
+    return res.data.data;
+  },
+
+  toggleSurgeRule: async (id: number): Promise<PricingSurgeRule> => {
+    const res = await apiClient.patch(`/pricing/instant/surge-rules/${id}/toggle`);
+    return res.data.data;
+  },
+
+  deleteSurgeRule: async (id: number): Promise<void> => {
+    await apiClient.delete(`/pricing/instant/surge-rules/${id}`);
+  },
+
+  quoteInstant: async (data: InstantQuoteRequest): Promise<InstantQuoteResponse> => {
+    const res = await apiClient.post('/pricing/instant/quote', data);
     return res.data.data;
   },
 };

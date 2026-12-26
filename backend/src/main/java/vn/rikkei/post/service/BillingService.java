@@ -25,6 +25,8 @@ public interface BillingService {
 
     WalletTransactionResponse requestWithdrawal(WithdrawalRequest request, Long merchantId);
 
+    WalletTransactionResponse depositForDriver(DepositRequest request, Long driverId);
+
     Page<WalletTransactionResponse> getWalletTransactions(Long merchantId, Pageable pageable);
 
     String exportReconciliationCsv(Long sheetId);
@@ -55,4 +57,14 @@ public interface BillingService {
     );
 
     AccountantWithdrawalItemResponse updateWithdrawalStatus(Long transactionId, String status, String auditNote, String reviewerName);
+
+    PayOsTopupResponse createPayOsTopup(PayOsTopupRequest request, Long driverId, String baseUrl);
+
+    PayOsTopupResponse getPayOsTopupStatus(String topupCode, Long callerId, boolean isAdmin);
+
+    java.util.Map<String, Object> handlePayOsTopupWebhook(vn.payos.model.webhooks.Webhook webhook);
+
+    boolean completePayOsTopupByOrderCode(Long payosOrderCode, String source);
+
+    DriverEarningsStatsResponse getDriverEarningsStats(Long driverId, String period, LocalDate anchorDate);
 }

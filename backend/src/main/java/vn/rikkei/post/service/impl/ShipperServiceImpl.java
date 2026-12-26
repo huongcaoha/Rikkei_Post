@@ -135,6 +135,16 @@ public class ShipperServiceImpl implements ShipperService {
     private final vn.rikkei.post.repository.WalletTransactionRepository transactionRepository;
     private final Map<Long, String> warehouseNameCache = new java.util.concurrent.ConcurrentHashMap<>();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vn.rikkei.post.service.BillingService billingService;
+
+    private void rejectInstantOrder(Order order) {
+        if (order != null && "INSTANT".equalsIgnoreCase(order.getServiceType())) {
+            throw new IllegalStateException(
+                    "Đơn Hỏa tốc (INSTANT) được điều phối trực tiếp cho Tài xế Hỏa tốc, không qua bưu cục hay bưu tá!");
+        }
+    }
+
     private String getWarehouseName(Long warehouseId) {
         if (warehouseId == null)
             return null;
@@ -399,27 +409,28 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private List<Order> getOrdersByScopeAndShipper(User currentUser, Long filterShipperId) {
+        List<Order> raw;
         if (filterShipperId != null) {
-            return mergeShipperOrders(filterShipperId);
-        }
-        if (currentUser == null || hasRole(currentUser, ROLE_ADMIN)) {
-            return orderRepository.findAll();
-        }
-        if (hasRole(currentUser, ROLE_BRANCH_MANAGER) && currentUser.getManagedProvinceId() != null) {
+            raw = mergeShipperOrders(filterShipperId);
+        } else if (currentUser == null || hasRole(currentUser, ROLE_ADMIN)) {
+            raw = orderRepository.findAll();
+        } else if (hasRole(currentUser, ROLE_BRANCH_MANAGER) && currentUser.getManagedProvinceId() != null) {
             Integer provinceId = currentUser.getManagedProvinceId();
-            return orderRepository.findAll().stream()
+            raw = orderRepository.findAll().stream()
                     .filter(o -> provinceId.equals(o.getSenderProvinceId())
                             || provinceId.equals(o.getReceiverProvinceId()))
                     .toList();
-        }
-        if ((hasRole(currentUser, ROLE_POST_OFFICE_MANAGER) || hasRole(currentUser, ROLE_WAREHOUSE_STAFF))
+        } else if ((hasRole(currentUser, ROLE_POST_OFFICE_MANAGER) || hasRole(currentUser, ROLE_WAREHOUSE_STAFF))
                 && currentUser.getAssignedPostOfficeId() != null) {
-            return orderRepository.findByPostOfficeScopeList(currentUser.getAssignedPostOfficeId());
+            raw = orderRepository.findByPostOfficeScopeList(currentUser.getAssignedPostOfficeId());
+        } else if (hasRole(currentUser, ROLE_SHIPPER)) {
+            raw = collectShipperAvailableOrders(currentUser);
+        } else {
+            raw = orderRepository.findAll();
         }
-        if (hasRole(currentUser, ROLE_SHIPPER)) {
-            return collectShipperAvailableOrders(currentUser);
-        }
-        return orderRepository.findAll();
+        return raw.stream()
+                .filter(o -> !"INSTANT".equalsIgnoreCase(o.getServiceType()))
+                .toList();
     }
 
     private List<Order> collectShipperAvailableOrders(User currentUser) {
@@ -434,7 +445,7 @@ public class ShipperServiceImpl implements ShipperService {
             String st = wo.getCurrentStatus() != null ? wo.getCurrentStatus().toUpperCase() : "";
             boolean unassignedOrMine = wo.getAssignedShipperId() == null
                     || wo.getAssignedShipperId().equals(currentUser.getId());
-            if (!orderIds.contains(wo.getId()) && poolStatuses.contains(st) && unassignedOrMine) {
+            if (!"INSTANT".equalsIgnoreCase(wo.getServiceType()) && !orderIds.contains(wo.getId()) && poolStatuses.contains(st) && unassignedOrMine) {
                 result.add(wo);
                 orderIds.add(wo.getId());
             }
@@ -479,6 +490,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User actor = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ACTOR_NOT_FOUND));
@@ -708,6 +720,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
@@ -791,6 +804,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User actor = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ACTOR_NOT_FOUND));
@@ -904,6 +918,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User actor = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ACTOR_NOT_FOUND));
@@ -1208,6 +1223,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
@@ -1350,6 +1366,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User actor = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ACTOR_NOT_FOUND));
@@ -1473,6 +1490,7 @@ public class ShipperServiceImpl implements ShipperService {
                 ? orderRepository.findByAssignedPostOfficeId(targetPoId)
                 : orderRepository.findAll();
         List<Order> unassignedOrders = sourceOrders.stream()
+                .filter(o -> !"INSTANT".equalsIgnoreCase(o.getServiceType()))
                 .filter(o -> o.getAssignedShipperId() == null && (STATUS_CREATED.equalsIgnoreCase(o.getCurrentStatus())
                         || STATUS_AT_SORTING_HUB.equalsIgnoreCase(o.getCurrentStatus())))
                 .toList();
@@ -1504,6 +1522,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         String otpCode = RandomCodeUtil.nextSixDigitPin();
         order.setDeliveryOtp(otpCode);
@@ -1542,6 +1561,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(request.getTrackingCode());
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
@@ -1668,6 +1688,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(request.getTrackingCode());
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
@@ -1743,6 +1764,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_TRACKING_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
@@ -1869,6 +1891,7 @@ public class ShipperServiceImpl implements ShipperService {
         final String cleanCode = TrackingCodeUtil.normalize(request.getTrackingCode());
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ORDER_NOT_FOUND + cleanCode));
+        rejectInstantOrder(order);
 
         User shipper = userRepository.findById(shipperId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_SHIPPER_NOT_FOUND));
@@ -2282,6 +2305,9 @@ public class ShipperServiceImpl implements ShipperService {
                 Long orderCode = data.getOrderCode();
                 cashSubmissionRepository.findByPayosOrderCode(orderCode)
                         .ifPresent(sub -> markSubmissionCompleted(sub, null, "PayOS Webhook"));
+                if (billingService != null) {
+                    billingService.completePayOsTopupByOrderCode(orderCode, "PayOS Webhook");
+                }
             }
             Map<String, Object> res = new HashMap<>();
             res.put("success", true);

@@ -46,6 +46,17 @@ public class OrderResponse {
     private String serviceType;
     private String pickupType;
     private BigDecimal pickupFee;
+    private Double distanceKm;
+    private BigDecimal surgeAmount;
+    private String surgeRuleSummary;
+    private BigDecimal driverCommissionAmount;
+    private Long instantDriverId;
+    private String instantDispatchStatus;
+    private String instantDriverName;
+    private String instantDriverPhone;
+    private String instantDriverAvatarUrl;
+    private String instantDriverVehiclePlate;
+    private String instantDriverVehicleBrand;
 
     private String routingCode;
     private String currentStatus;

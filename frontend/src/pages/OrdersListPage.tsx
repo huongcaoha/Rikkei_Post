@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker } from 'antd';
-import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar } from 'lucide-react';
+import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm } from 'antd';
+import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
@@ -28,6 +28,7 @@ export const OrdersListPage: React.FC = () => {
   const [statusModalOpen, setStatusModalOpen] = useState<boolean>(false);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState<boolean>(false);
+  const [cancellingCode, setCancellingCode] = useState<string | null>(null);
   const [statusForm] = Form.useForm();
 
   const navigate = useNavigate();
@@ -160,6 +161,24 @@ export const OrdersListPage: React.FC = () => {
     await executeStatusUpdate(values);
   };
 
+  const handleCancelOrder = async (order: Order) => {
+    setCancellingCode(order.trackingCode);
+    try {
+      await orderApi.cancelOrder(order.trackingCode);
+      message.success(`Đã hủy đơn hàng [${order.trackingCode}] thành công!`);
+      await fetchOrders();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Không thể hủy đơn hàng!');
+    } finally {
+      setCancellingCode(null);
+    }
+  };
+
+  const canCancelOrderRecord = (order: Order) => {
+    const isOwnerOrAdmin = isAdmin || canCreateOrder || (user?.id != null && order.merchantId === user.id);
+    return isOwnerOrAdmin && order.currentStatus === 'CREATED';
+  };
+
   const getStatusTag = (status: string) => {
     const map: Record<string, { color: string; label: string }> = {
       CREATED: { color: 'blue', label: 'Mới tạo' },
@@ -172,6 +191,7 @@ export const OrdersListPage: React.FC = () => {
       DELIVERY_FAILED: { color: 'red', label: 'Giao thất bại' },
       RETURNING: { color: 'volcano', label: 'Đang chuyển hoàn về Shop' },
       RETURNED: { color: 'magenta', label: 'Đã hoàn về Shop (Kết thúc)' },
+      CANCELLED: { color: 'default', label: 'Đã hủy' },
     };
     const s = map[status] || { color: 'default', label: status };
     return <Tag color={s.color}>{s.label}</Tag>;
@@ -299,7 +319,27 @@ export const OrdersListPage: React.FC = () => {
       title: 'Thao tác',
       key: 'action',
       render: (_: any, record: Order) => (
-        <Space size="small">
+        <Space size="small" wrap>
+          {canCancelOrderRecord(record) && (
+            <Popconfirm
+              title="Xác nhận hủy đơn hàng?"
+              description={`Bạn có chắc muốn hủy đơn hàng [${record.trackingCode}]?`}
+              onConfirm={() => handleCancelOrder(record)}
+              okText="Hủy đơn"
+              cancelText="Không"
+              okButtonProps={{ danger: true }}
+            >
+              <Button
+                size="small"
+                danger
+                icon={<XCircle size={13} />}
+                loading={cancellingCode === record.trackingCode}
+                className="flex items-center text-xs font-semibold"
+              >
+                Hủy đơn
+              </Button>
+            </Popconfirm>
+          )}
           {canUpdateStatus && (
             <Button
               size="small"
@@ -422,6 +462,7 @@ export const OrdersListPage: React.FC = () => {
               { value: 'DELIVERY_FAILED', label: 'Giao thất bại' },
               { value: 'RETURNING', label: 'Đang chuyển hoàn về Shop' },
               { value: 'RETURNED', label: 'Đã hoàn về Shop' },
+              { value: 'CANCELLED', label: 'Đã hủy' },
             ]}
           />
 
@@ -562,6 +603,25 @@ export const OrdersListPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-100">
+                  {canCancelOrderRecord(order) && (
+                    <Popconfirm
+                      title="Xác nhận hủy đơn hàng?"
+                      description={`Bạn có chắc muốn hủy đơn hàng [${order.trackingCode}]?`}
+                      onConfirm={() => handleCancelOrder(order)}
+                      okText="Hủy đơn"
+                      cancelText="Không"
+                      okButtonProps={{ danger: true }}
+                    >
+                      <Button
+                        size="small"
+                        danger
+                        loading={cancellingCode === order.trackingCode}
+                        className="text-xs font-semibold"
+                      >
+                        Hủy đơn
+                      </Button>
+                    </Popconfirm>
+                  )}
                   {canUpdateStatus && (
                     <Button
                       size="small"

@@ -3,6 +3,7 @@ package vn.rikkei.post.config;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -70,20 +71,24 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/auth/**",
                                 "/api/v1/posts/public/**",
-                                "/api/v1/pricing/**",
                                 "/api/v1/locations/**",
                                 "/api/v1/orders/track/**",
                                 "/api/v1/ai/chat",
                                 "/api/v1/ai/predict-eta",
                                 "/api/v1/shipper/payos-webhook",
                                 "/api/v1/shipper/payment/callback/**",
+                                "/api/v1/billing/wallet/payos/callback",
+                                "/api/v1/billing/wallet/payos/webhook",
                                 "/api/v1/ecommerce/open/**",
                                 "/api/v1/ecommerce/webhook/**",
+                                "/api/v1/internal/**",
                                 "/ws-logistics/**",
                                 "/actuator/health",
                                 "/actuator/info",
                                 "/error"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/pricing/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/pricing/calculate", "/api/v1/pricing/instant/quote", "/api/v1/media/upload-driver-doc", "/api/v1/media/upload-driver-doc-async").permitAll()
                         // Protected endpoints
                         .anyRequest().authenticated()
                 )

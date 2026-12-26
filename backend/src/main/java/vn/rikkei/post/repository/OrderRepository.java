@@ -1,17 +1,30 @@
 package vn.rikkei.post.repository;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.rikkei.post.entity.Order;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface OrderRepository extends JpaRepository<Order, Long> {
+public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecificationExecutor<Order> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id")
+    Optional<Order> findByIdForUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.trackingCode = :trackingCode")
+    Optional<Order> findByTrackingCodeForUpdate(@Param("trackingCode") String trackingCode);
+
     Optional<Order> findByTrackingCode(String trackingCode);
     Page<Order> findByMerchantId(Long merchantId, Pageable pageable);
     Page<Order> findByMerchantIdAndCurrentStatus(Long merchantId, String currentStatus, Pageable pageable);
@@ -41,6 +54,11 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     java.util.List<Order> findByMerchantIdAndCurrentStatusAndIsReconciledFalse(Long merchantId, String currentStatus);
     java.util.List<Order> findByCurrentStatusAndIsReconciledFalse(String currentStatus);
     java.util.List<Order> findByTrackingCodeIn(java.util.List<String> trackingCodes);
+    java.util.List<Order> findByServiceTypeAndInstantDispatchStatusOrderByCreatedAtAsc(String serviceType, String instantDispatchStatus);
+    List<Order> findByServiceTypeAndInstantDispatchStatusInOrderByCreatedAtAsc(String serviceType, Collection<String> statuses);
+    boolean existsByInstantDriverIdAndInstantDispatchStatusIn(Long instantDriverId, Collection<String> statuses);
+    boolean existsByInstantDriverIdOrAssignedShipperIdOrMerchantId(Long instantDriverId, Long assignedShipperId, Long merchantId);
+    List<Order> findByInstantDriverIdAndServiceTypeAndCurrentStatusIn(Long instantDriverId, String serviceType, Collection<String> statuses);
     boolean existsByTrackingCode(String trackingCode);
     long countByMerchantId(Long merchantId);
     long countByAssignedShipperIdAndCurrentStatus(Long shipperId, String status);
@@ -67,7 +85,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     java.math.BigDecimal sumProvinceRevenueInPeriod(@Param("provinceId") Integer provinceId, @Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
     // 1. Doanh thu cước thực tế của các đơn giao thành công hoặc hoàn hàng thành công trong kỳ
-    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE (o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED') AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
+    @Query("SELECT COALESCE(SUM(CASE WHEN o.serviceType = 'INSTANT' THEN COALESCE(o.driverCommissionAmount, 0) ELSE o.totalFee END), 0) FROM Order o WHERE (o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED') AND ((o.deliveredAt >= :startDate AND o.deliveredAt <= :endDate) OR (o.updatedAt >= :startDate AND o.updatedAt <= :endDate))")
     java.math.BigDecimal sumCompletedOrdersRevenueInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
     // 2. Tiền COD thực tế thu được trong kỳ từ các đơn giao thành công
@@ -87,12 +105,12 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     long countReturnedInPeriod(@Param("startDate") java.time.LocalDateTime startDate, @Param("endDate") java.time.LocalDateTime endDate);
 
     // --- ALL TIME (TỪ TRƯỚC ĐẾN NAY) ---
-    // Tổng COD đã thu từ trước đến nay
-    @Query("SELECT COALESCE(SUM(o.codAmount), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED'")
+    // Tổng COD đã thu từ trước đến nay (loại trừ đơn Hỏa tốc INSTANT vì không qua đối soát COD chuẩn)
+    @Query("SELECT COALESCE(SUM(o.codAmount), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED' AND (o.serviceType IS NULL OR o.serviceType <> 'INSTANT')")
     java.math.BigDecimal sumAllTimeDeliveredCod();
 
     // Tổng doanh thu cước từ trước đến nay (các đơn đã hoàn tất)
-    @Query("SELECT COALESCE(SUM(o.totalFee), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED'")
+    @Query("SELECT COALESCE(SUM(CASE WHEN o.serviceType = 'INSTANT' THEN COALESCE(o.driverCommissionAmount, 0) ELSE o.totalFee END), 0) FROM Order o WHERE o.currentStatus = 'DELIVERED' OR o.currentStatus = 'RETURNED'")
     java.math.BigDecimal sumAllTimeCompletedRevenue();
 
     // Tổng đơn giao thành công từ trước đến nay

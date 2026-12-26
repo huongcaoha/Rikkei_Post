@@ -88,10 +88,15 @@ public class CreateOrderRequest {
     private String paymentParty = "RECEIVER"; // "SENDER", "RECEIVER"
 
     @Builder.Default
-    private String serviceType = "STANDARD"; // "STANDARD", "EXPRESS", "ROAD_FREIGHT"
+    private String serviceType = "STANDARD"; // "STANDARD", "EXPRESS", "ROAD_FREIGHT", "INSTANT"
 
     @Builder.Default
     private String pickupType = "DROP_OFF"; // "DROP_OFF" hoặc "DOOR_PICKUP"
+
+    private Double distanceKm;
+
+    @Builder.Default
+    private String paymentMethod = "CASH"; // "CASH", "ONLINE", "WALLET"
 
     private String notes;
 }

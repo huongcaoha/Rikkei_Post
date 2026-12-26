@@ -199,28 +199,9 @@ public class EcommerceIntegrationServiceImpl implements EcommerceIntegrationServ
     @Override
     @Transactional
     public boolean cancelOrderForPlatform(String apiKey, String trackingCode, String reason) {
-        validateApiKey(apiKey);
-
-        Order order = orderRepository.findByTrackingCode(trackingCode)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mã vận đơn: " + trackingCode));
-
-        if (!"CREATED".equals(order.getCurrentStatus()) && !"PENDING_PICKUP".equals(order.getCurrentStatus())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể hủy đơn hàng do đơn đã được lấy hoặc đang trung chuyển!");
-        }
-
-        order.setCurrentStatus("CANCELLED");
-        orderRepository.save(order);
-
-        OrderTrackingLog log = OrderTrackingLog.builder()
-                .trackingCode(order.getTrackingCode())
-                .status("CANCELLED")
-                .locationName("Cổng tích hợp sàn TMĐT")
-                .description("Sàn TMĐT yêu cầu hủy vận đơn. Lý do: " + (reason != null ? reason : "Khách hủy đơn"))
-                .actorName("ECOMMERCE_PARTNER_API")
-                .createdAt(LocalDateTime.now())
-                .build();
-        trackingLogRepository.save(log);
-
+        EcommerceChannel channel = validateApiKey(apiKey);
+        String reasonText = "[Sàn " + channel.getPlatform() + "] " + (reason != null && !reason.isBlank() ? reason : "Khách hủy đơn");
+        orderService.cancelOrderForMerchant(trackingCode, reasonText, channel.getUserId(), false);
         return true;
     }
 

@@ -9,6 +9,10 @@ const sharedAllowedHosts = [
 ]
 
 const sharedProxy = {
+  '/api/v1/dispatch': {
+    target: 'http://localhost:8085',
+    changeOrigin: true,
+  },
   '/api': {
     target: 'http://localhost:8080',
     changeOrigin: true,

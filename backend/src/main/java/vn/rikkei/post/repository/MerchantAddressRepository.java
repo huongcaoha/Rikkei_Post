@@ -11,4 +11,5 @@ import java.util.Optional;
 public interface MerchantAddressRepository extends JpaRepository<MerchantAddress, Long> {
     Optional<MerchantAddress> findFirstByMerchantIdAndIsDefaultTrue(Long merchantId);
     List<MerchantAddress> findByMerchantId(Long merchantId);
+    void deleteByMerchantId(Long merchantId);
 }

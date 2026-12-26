@@ -76,6 +76,9 @@ spring:
 
 # JWT Security Configuration
 app:
+  internal-secret: ${INTERNAL_API_SECRET:rkp-internal-dispatch-secret-2026}
+  go-dispatch:
+    url: ${GO_DISPATCH_URL:http://go-dispatch:8085}
   seed:
     demo-password: ${APP_SEED_DEMO_PASSWORD:Password@123}
   jwt:

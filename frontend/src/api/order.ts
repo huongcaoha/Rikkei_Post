@@ -64,4 +64,11 @@ export const orderApi = {
     const res = await apiClient.get(`/orders/track/${trackingCode}`);
     return res.data.data;
   },
+
+  cancelOrder: async (trackingCode: string, reason?: string): Promise<Order> => {
+    const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/cancel`, {
+      reason: reason?.trim() || undefined,
+    });
+    return res.data.data;
+  },
 };

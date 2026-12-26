@@ -151,7 +151,28 @@ public class Order {
     private String paymentParty; // "SENDER", "RECEIVER"
 
     @Column(name = "service_type", nullable = false, length = 30)
-    private String serviceType; // "STANDARD", "EXPRESS", "ROAD_FREIGHT"
+    private String serviceType; // "STANDARD", "EXPRESS", "ROAD_FREIGHT", "INSTANT"
+
+    // --- Giao hàng Hỏa tốc (INSTANT) ---
+    @Column(name = "distance_km")
+    private Double distanceKm;
+
+    @Column(name = "surge_amount", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal surgeAmount = BigDecimal.ZERO;
+
+    @Column(name = "surge_rule_summary", length = 500)
+    private String surgeRuleSummary;
+
+    @Column(name = "driver_commission_amount", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal driverCommissionAmount = BigDecimal.ZERO;
+
+    @Column(name = "instant_driver_id")
+    private Long instantDriverId;
+
+    @Column(name = "instant_dispatch_status", length = 30)
+    private String instantDispatchStatus; // "SEARCHING", "ASSIGNED", "PICKED_UP", "DELIVERED", "NO_DRIVER", "CANCELLED"
 
     // --- Phương thức lấy hàng: DROP_OFF (Shop gửi tại bưu cục) hoặc DOOR_PICKUP (Bưu tá đến lấy) ---
     @Column(name = "pickup_type", length = 30)

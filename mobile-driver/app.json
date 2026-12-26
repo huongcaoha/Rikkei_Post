@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "Rikkei Post Driver",
+    "slug": "rikkei-post-driver",
+    "scheme": "rikkeipostdriver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "vn.rikkei.post.driver",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Ứng dụng cần quyền Camera để chụp ảnh giao hàng POD và hồ sơ tài xế.",
+        "NSLocationWhenInUseUsageDescription": "Ứng dụng cần quyền Vị trí GPS để phát radar nhận đơn Hỏa tốc và dẫn đường giao hàng.",
+        "NSPhotoLibraryUsageDescription": "Ứng dụng cần quyền Thư viện ảnh để tải lên ảnh giấy tờ CCCD/GPLX."
+      }
+    },
+    "android": {
+      "package": "vn.rikkei.post.driver",
+      "adaptiveIcon": {
+        "backgroundColor": "#DC2626"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Cho phép Rikkei Post Driver sử dụng camera để chụp ảnh giao hàng POD."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Cho phép Rikkei Post Driver lấy tọa độ GPS để nhận đơn và dẫn đường Hỏa tốc."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép Rikkei Post Driver chọn ảnh giấy tờ hoặc ảnh POD."
+        }
+      ],
+      "@react-native-community/datetimepicker"
+    ]
+  }
+}

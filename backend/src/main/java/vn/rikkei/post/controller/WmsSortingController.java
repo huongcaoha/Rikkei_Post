@@ -36,6 +36,10 @@ public class WmsSortingController {
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng với mã vận đơn: " + cleanCode));
 
+        if ("INSTANT".equalsIgnoreCase(order.getServiceType())) {
+            throw new IllegalStateException("Đơn hàng Hỏa tốc (INSTANT) được giao trực tiếp bởi Tài xế Hỏa tốc, không qua phân loại bưu cục!");
+        }
+
         String provName = resolveProvinceName(order.getReceiverProvinceId(), "Hà Nội");
         String senderProvName = resolveProvinceName(order.getSenderProvinceId(), null);
 

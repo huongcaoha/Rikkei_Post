@@ -368,6 +368,12 @@ public class MasterBagServiceImpl implements MasterBagService {
                         validateActorCanOperateOriginWarehouse(actor, originWarehouse);
                 }
 
+                if ("INSTANT".equalsIgnoreCase(order.getServiceType())) {
+                        throw new IllegalStateException(String.format(
+                                        "Đơn hàng Hỏa tốc [%s] (INSTANT) được giao trực tiếp bởi Tài xế Hỏa tốc, không được phép đóng bao qua bưu cục!",
+                                        order.getTrackingCode()));
+                }
+
                 if (order.getAssignedPostOfficeId() == null) {
                         throw new IllegalStateException(String.format(
                                         "Đơn hàng [%s] chưa xác định được bưu cục/kho hiện tại (assignedPostOfficeId trống), không thể đóng vào bao!",

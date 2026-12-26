@@ -23,6 +23,10 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
 
     boolean existsByReferenceCodeAndTransactionType(String referenceCode, String transactionType);
 
+    boolean existsByMerchantId(Long merchantId);
+
+    List<WalletTransaction> findByMerchantIdOrderByCreatedAtDesc(Long merchantId);
+
     List<WalletTransaction> findByTransactionTypeOrderByCreatedAtDesc(String transactionType);
 
     @Query("SELECT COALESCE(SUM(w.amount), 0) FROM WalletTransaction w WHERE w.transactionType = 'WITHDRAWAL' AND w.status <> 'REJECTED' AND w.status <> 'FAILED' AND w.createdAt >= :startDate AND w.createdAt <= :endDate")

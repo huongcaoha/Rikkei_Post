@@ -28,8 +28,14 @@ public class WebSocketNotificationServiceImpl implements WebSocketNotificationSe
 
     @Override
     public void notifyOrderStatusUpdated(OrderResponse order, String previousStatus, String actorName, String note) {
+        String effectiveStatus = ("INSTANT".equalsIgnoreCase(order.getServiceType())
+                && "CREATED".equalsIgnoreCase(order.getCurrentStatus())
+                && order.getInstantDispatchStatus() != null
+                && !order.getInstantDispatchStatus().isBlank())
+                ? order.getInstantDispatchStatus()
+                : order.getCurrentStatus();
         String msg = String.format("Đơn hàng #%s đã chuyển trạng thái sang [%s]%s",
-                order.getTrackingCode(), order.getCurrentStatus(),
+                order.getTrackingCode(), effectiveStatus,
                 note != null && !note.isBlank() ? " (" + note + ")" : "");
         Map<String, Object> payload = createPayload("ORDER_STATUS_UPDATED", order, msg);
         payload.put("previousStatus", previousStatus);
@@ -112,6 +118,9 @@ public class WebSocketNotificationServiceImpl implements WebSocketNotificationSe
         map.put("type", type);
         map.put("trackingCode", order.getTrackingCode());
         map.put("status", order.getCurrentStatus());
+        map.put("instantDispatchStatus", order.getInstantDispatchStatus());
+        map.put("instantDriverId", order.getInstantDriverId());
+        map.put("instantDriverName", order.getInstantDriverName());
         map.put("assignedPostOfficeId", order.getAssignedPostOfficeId());
         map.put("assignedShipperId", order.getAssignedShipperId());
         map.put("assignedShipperName", order.getAssignedShipperName());

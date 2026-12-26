@@ -64,6 +64,10 @@ public class User {
     @Builder.Default
     private Boolean isActive = true;
 
+    @Column(name = "approval_status", length = 30)
+    @Builder.Default
+    private String approvalStatus = "APPROVED"; // "PENDING_APPROVAL", "APPROVED", "REJECTED"
+
     @Column(name = "otp", length = 10)
     private String otp;
 

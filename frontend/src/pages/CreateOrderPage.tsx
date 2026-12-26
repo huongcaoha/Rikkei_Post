@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space } from 'antd';
-import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink } from 'lucide-react';
+import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space, Alert } from 'antd';
+import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink, Zap, Wallet } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import apiClient from '../api/client';
 import { pricingApi } from '../api/pricing';
 import { orderApi } from '../api/order';
 import { locationApi } from '../api/location';
 import { useAuth } from '../context/AuthContext';
-import { PriceEstimate, CreateOrderRequest, Ward } from '../types';
+import { PriceEstimate, CreateOrderRequest, Ward, InstantQuoteResponse } from '../types';
 import { LocationPickerModal, reverseGeocodeAddress } from '../components/LocationPickerModal';
 
 const STORAGE_SENDER_KEY = 'rkp_saved_sender_info';
@@ -28,7 +29,15 @@ export const CreateOrderPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [calculating, setCalculating] = useState(false);
   const [priceEstimate, setPriceEstimate] = useState<PriceEstimate | null>(null);
+  const [instantQuote, setInstantQuote] = useState<InstantQuoteResponse | null>(null);
+  const [instantRouteMeta, setInstantRouteMeta] = useState<{
+    distanceKm: number;
+    durationMinutes?: number;
+    fallbackUsed?: boolean;
+  } | null>(null);
   const [merchantTotalOrders, setMerchantTotalOrders] = useState<number>(0);
+  const watchedServiceType = Form.useWatch('serviceType', form);
+  const watchedPaymentMethod = Form.useWatch('paymentMethod', form);
 
   // Tọa độ GPS & Modal bản đồ vị trí
   const [senderLocation, setSenderLocation] = useState<{ lat?: number; lng?: number } | null>(null);
@@ -58,7 +67,11 @@ export const CreateOrderPage: React.FC = () => {
         } else {
           message.success(`Đã lấy vị trí GPS của Shop (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
         }
-        triggerPriceCalculation(form.getFieldsValue());
+        triggerPriceCalculation({
+          ...form.getFieldsValue(),
+          senderLat: lat,
+          senderLng: lng,
+        });
       },
       () => {
         hide();
@@ -91,7 +104,11 @@ export const CreateOrderPage: React.FC = () => {
         } else {
           message.success(`Đã lấy vị trí GPS của Người nhận (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
         }
-        triggerPriceCalculation(form.getFieldsValue());
+        triggerPriceCalculation({
+          ...form.getFieldsValue(),
+          receiverLat: lat,
+          receiverLng: lng,
+        });
       },
       () => {
         hide();
@@ -228,10 +245,15 @@ export const CreateOrderPage: React.FC = () => {
         heightCm: 5,
         codAmount: 450000,
         paymentParty: 'RECEIVER',
-        serviceType: 'STANDARD',
+        serviceType: 'STANDARD' as 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT' | 'INSTANT',
         pickupType: 'DOOR_PICKUP',
+        paymentMethod: 'CASH',
+        distanceKm: undefined,
         notes: 'Cho xem hàng, không thử',
       };
+      if (initialValues.serviceType === 'INSTANT') {
+        initialValues.codAmount = 0;
+      }
 
       form.setFieldsValue(initialValues);
       triggerPriceCalculation(initialValues, shopOrderCount);
@@ -241,6 +263,78 @@ export const CreateOrderPage: React.FC = () => {
   }, []);
 
   const triggerPriceCalculation = async (values: any, totalOrdersParam?: number) => {
+    if (values.serviceType === 'INSTANT') {
+      const sLat = values.senderLat ?? senderLocation?.lat;
+      const sLng = values.senderLng ?? senderLocation?.lng;
+      const rLat = values.receiverLat ?? receiverLocation?.lat;
+      const rLng = values.receiverLng ?? receiverLocation?.lng;
+
+      const hasCoords =
+        typeof sLat === 'number' &&
+        typeof sLng === 'number' &&
+        typeof rLat === 'number' &&
+        typeof rLng === 'number';
+
+      if (!hasCoords) {
+        setInstantQuote(null);
+        setInstantRouteMeta(null);
+        return;
+      }
+
+      setCalculating(true);
+      try {
+        let routeDistanceKm: number | undefined;
+        let durationMinutes: number | undefined;
+        let fallbackUsed = false;
+
+        try {
+          const routeRes = await apiClient.get<{
+            distanceKm?: number;
+            durationMinutes?: number;
+            fallbackUsed?: boolean;
+          }>('/dispatch/route', {
+            params: {
+              originLat: sLat,
+              originLng: sLng,
+              destLat: rLat,
+              destLng: rLng,
+            },
+          });
+          if (typeof routeRes.data?.distanceKm === 'number' && routeRes.data.distanceKm > 0) {
+            routeDistanceKm = Number(routeRes.data.distanceKm.toFixed(2));
+            durationMinutes = routeRes.data.durationMinutes;
+            fallbackUsed = Boolean(routeRes.data.fallbackUsed);
+          }
+        } catch (routeErr) {
+          console.warn('OSRM dispatch/route tạm thời không phản hồi, chuyển sang tính tự động từ tọa độ GPS:', routeErr);
+        }
+
+        const senderProvinceName = provinces.find((p) => p.id === values.senderProvinceId)?.name;
+        const quote = await pricingApi.quoteInstant({
+          senderLat: sLat,
+          senderLng: sLng,
+          receiverLat: rLat,
+          receiverLng: rLng,
+          distanceKm: routeDistanceKm,
+          provinceName: senderProvinceName,
+          codAmount: values.codAmount || 0,
+          itemValue: values.itemValue || 0,
+        });
+        setInstantQuote(quote);
+        setInstantRouteMeta({
+          distanceKm: quote.distanceKm,
+          durationMinutes,
+          fallbackUsed: routeDistanceKm ? fallbackUsed : true,
+        });
+        form.setFieldValue('distanceKm', quote.distanceKm);
+      } catch (e) {
+        console.error('Lỗi tính cước Hỏa tốc (Instant):', e);
+      } finally {
+        setCalculating(false);
+      }
+      return;
+    }
+
     if (!values.senderProvinceId || !values.receiverProvinceId) {
       return;
     }
@@ -268,6 +362,14 @@ export const CreateOrderPage: React.FC = () => {
   };
 
   const handleValuesChange = async (changedValues: any, allValues: any) => {
+    let nextValues = allValues;
+
+    // Khi chuyển gói dịch vụ sang Hỏa tốc (INSTANT) -> mặc định đặt lại COD về 0đ (vẫn cho phép người dùng nhập lại nếu cần)
+    if (changedValues.serviceType === 'INSTANT') {
+      form.setFieldValue('codAmount', 0);
+      nextValues = { ...allValues, codAmount: 0 };
+    }
+
     // Khi thay đổi Tỉnh người gửi -> tự động tải danh sách Xã/Phường người gửi
     if (changedValues.senderProvinceId) {
       const wardList = await loadWardsForProvince(changedValues.senderProvinceId, true);
@@ -288,7 +390,7 @@ export const CreateOrderPage: React.FC = () => {
       }
     }
 
-    triggerPriceCalculation(allValues);
+    triggerPriceCalculation(nextValues);
   };
 
   const handleReloadSavedSender = () => {
@@ -315,6 +417,23 @@ export const CreateOrderPage: React.FC = () => {
   };
 
   const handleFinish = async (values: any) => {
+    const sLat = senderLocation?.lat || values.senderLat;
+    const sLng = senderLocation?.lng || values.senderLng;
+    const rLat = receiverLocation?.lat || values.receiverLat;
+    const rLng = receiverLocation?.lng || values.receiverLng;
+
+    if (values.serviceType === 'INSTANT') {
+      const hasCoords =
+        typeof sLat === 'number' &&
+        typeof sLng === 'number' &&
+        typeof rLat === 'number' &&
+        typeof rLng === 'number';
+      if (!hasCoords) {
+        message.warning('Đơn Giao hàng Hỏa tốc (Instant) yêu cầu chọn vị trí Người gửi & Người nhận trên bản đồ (hoặc Vị trí hiện tại) để hệ thống tự động tính khoảng cách.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       // 1. Lưu thông tin người gửi vào LocalStorage & Backend nếu chọn ghi nhớ
@@ -332,15 +451,17 @@ export const CreateOrderPage: React.FC = () => {
       // 2. Gửi dữ liệu tạo đơn chuẩn hóa: loại bỏ hoàn toàn mã quận/huyện
       const payload: CreateOrderRequest = {
         ...values,
-        senderLat: senderLocation?.lat || values.senderLat,
-        senderLng: senderLocation?.lng || values.senderLng,
-        receiverLat: receiverLocation?.lat || values.receiverLat,
-        receiverLng: receiverLocation?.lng || values.receiverLng,
+        senderLat: sLat,
+        senderLng: sLng,
+        receiverLat: rLat,
+        receiverLng: rLng,
         senderDistrictId: 0,
         senderWardId: 0,
         receiverDistrictId: 0,
         receiverWardId: 0,
         pickupType: values.pickupType || 'DROP_OFF',
+        distanceKm: values.serviceType === 'INSTANT' ? (instantQuote?.distanceKm ?? values.distanceKm) : undefined,
+        paymentMethod: values.serviceType === 'INSTANT' ? (values.paymentMethod || 'CASH') : undefined,
         saveAsDefaultSender: values.saveAsDefaultSender,
       };
 
@@ -390,6 +511,10 @@ export const CreateOrderPage: React.FC = () => {
         onValuesChange={handleValuesChange}
         className="grid grid-cols-1 lg:grid-cols-3 gap-6"
       >
+        <Form.Item name="senderLat" hidden><InputNumber /></Form.Item>
+        <Form.Item name="senderLng" hidden><InputNumber /></Form.Item>
+        <Form.Item name="receiverLat" hidden><InputNumber /></Form.Item>
+        <Form.Item name="receiverLng" hidden><InputNumber /></Form.Item>
         {/* Left Column (Inputs) - 2 spans */}
         <div className="lg:col-span-2 space-y-6">
           {/* 1. Thông tin Người gửi (Kho hàng / Shop) */}
@@ -722,9 +847,15 @@ export const CreateOrderPage: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Form.Item name="serviceType" label="Gói dịch vụ vận chuyển">
-                <Radio.Group buttonStyle="solid" className="w-full grid grid-cols-2 text-center">
-                  <Radio.Button value="STANDARD">Tiết kiệm (Standard)</Radio.Button>
-                  <Radio.Button value="EXPRESS">Hỏa tốc (Express)</Radio.Button>
+                <Radio.Group buttonStyle="solid" className="w-full grid grid-cols-3 text-center">
+                  <Radio.Button value="STANDARD">Tiết kiệm</Radio.Button>
+                  <Radio.Button value="EXPRESS">Chuyển phát nhanh</Radio.Button>
+                  <Radio.Button value="INSTANT" className="font-semibold">
+                    <span className="inline-flex items-center gap-1">
+                      <Zap size={13} />
+                      Hỏa tốc (Instant)
+                    </span>
+                  </Radio.Button>
                 </Radio.Group>
               </Form.Item>
 
@@ -735,6 +866,74 @@ export const CreateOrderPage: React.FC = () => {
                 </Radio.Group>
               </Form.Item>
             </div>
+
+            {watchedServiceType === 'INSTANT' && (
+              <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 mb-4 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="font-bold text-amber-900 flex items-center gap-2 text-sm">
+                    <Zap size={16} className="text-amber-600" />
+                    Giao hàng Hỏa tốc (Instant) — Tài xế nhận đơn &amp; giao ngay trong 1–2 giờ
+                  </span>
+                  <Tag color="orange">Tự động điều phối tài xế gần nhất (3–10km)</Tag>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <Form.Item
+                    name="paymentMethod"
+                    label={
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Wallet size={14} className="text-amber-700" />
+                        Phương thức thanh toán (Instant)
+                      </span>
+                    }
+                    className="mb-0"
+                  >
+                    <Select>
+                      <Select.Option value="CASH">CASH — Tiền mặt (Tài xế thu trực tiếp)</Select.Option>
+                      <Select.Option value="ONLINE">ONLINE — Chuyển khoản / Thanh toán Online</Select.Option>
+                      <Select.Option value="WALLET">WALLET — Ví điện tử Rikkei Post</Select.Option>
+                    </Select>
+                  </Form.Item>
+
+                  <div className="mb-0">
+                    <div className="text-xs font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
+                      <Navigation size={13} className="text-amber-700" />
+                      Khoảng cách giao hàng (Tự động theo bản đồ)
+                    </div>
+                    <Form.Item name="distanceKm" hidden><InputNumber /></Form.Item>
+                    <div className="min-h-[32px] px-3 py-1.5 rounded-lg border border-amber-300 bg-white flex items-center justify-between text-xs">
+                      {calculating ? (
+                        <span className="text-amber-700 font-medium">Đang tính quãng đường từ bản đồ GPS...</span>
+                      ) : senderLocation?.lat && receiverLocation?.lat && instantQuote?.distanceKm ? (
+                        <>
+                          <span className="font-bold text-gray-900 text-sm">
+                            {instantQuote.distanceKm} km
+                          </span>
+                          <span className="text-[11px] text-emerald-700 font-medium">
+                            {instantRouteMeta?.durationMinutes
+                              ? `~${instantRouteMeta.durationMinutes} phút • Tự động theo bản đồ`
+                              : 'Tự động tính từ bản đồ GPS'}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-amber-800">
+                          Chọn vị trí GPS 2 đầu trên bản đồ để tự động tính km
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {!senderLocation?.lat || !receiverLocation?.lat ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="Vui lòng nhấn 'Chọn trên bản đồ' hoặc 'Vị trí hiện tại' ở mục Người gửi & Người nhận để hệ thống tự động đo khoảng cách và báo giá Hỏa tốc."
+                    className="text-xs"
+                  />
+                ) : null}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Form.Item name="codAmount" label="Tiền thu hộ COD (VNĐ)">
@@ -768,6 +967,103 @@ export const CreateOrderPage: React.FC = () => {
               <div className="py-8 text-center">
                 <Spin tip="Đang tính cước phí..." />
               </div>
+            ) : watchedServiceType === 'INSTANT' ? (
+              instantQuote ? (
+                <div className="space-y-4">
+                  <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 space-y-2 text-xs">
+                    <div className="flex justify-between items-center">
+                      <span className="text-amber-900 font-semibold flex items-center gap-1">
+                        <Zap size={14} className="text-amber-600" />
+                        Dịch vụ:
+                      </span>
+                      <Tag color="volcano" className="font-bold m-0">Giao hàng Hỏa tốc (INSTANT)</Tag>
+                    </div>
+                    <div className="flex justify-between text-gray-700">
+                      <span>Khoảng cách ước tính:</span>
+                      <span className="font-bold text-gray-900">{instantQuote.distanceKm} km</span>
+                    </div>
+                    <div className="flex justify-between text-gray-700">
+                      <span>Phương thức thanh toán:</span>
+                      <Tag color="blue" className="m-0 font-semibold">{watchedPaymentMethod || 'CASH'}</Tag>
+                    </div>
+                    <div className="flex justify-between text-gray-700">
+                      <span>Thời gian giao dự kiến:</span>
+                      <span className="font-bold text-green-700">Trong 1 – 2 giờ</span>
+                    </div>
+                  </div>
+
+                  <Divider className="my-2" />
+
+                  <div className="space-y-2 text-sm">
+                    <div className="flex justify-between text-gray-600">
+                      <span>Cước cơ bản ({instantQuote.distanceKm} km):</span>
+                      <span className="font-semibold">{Number(instantQuote.baseAmount).toLocaleString('vi-VN')} đ</span>
+                    </div>
+                    <div className="flex justify-between text-gray-600">
+                      <span>Phụ thu động (Surge):</span>
+                      <span className={instantQuote.surgeAmount > 0 ? 'font-bold text-orange-600' : 'text-gray-500'}>
+                        {instantQuote.surgeAmount > 0
+                          ? `+${Number(instantQuote.surgeAmount).toLocaleString('vi-VN')} đ`
+                          : '0 đ'}
+                      </span>
+                    </div>
+                    {instantQuote.surgeRuleSummary && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 p-2 rounded-lg">
+                        Áp dụng phụ thu: <b>{instantQuote.surgeRuleSummary}</b>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-gray-700 font-medium">
+                      <span>Cước vận chuyển Instant:</span>
+                      <span>{Number(instantQuote.shippingFee).toLocaleString('vi-VN')} đ</span>
+                    </div>
+                    {instantQuote.codFee > 0 && (
+                      <div className="flex justify-between text-gray-600">
+                        <span>Phí thu hộ COD:</span>
+                        <span className="font-bold text-orange-600">
+                          +{Number(instantQuote.codFee).toLocaleString('vi-VN')} đ
+                        </span>
+                      </div>
+                    )}
+                    {instantQuote.insuranceFee > 0 && (
+                      <div className="flex justify-between text-gray-600">
+                        <span>Phí bảo hiểm khai giá:</span>
+                        <span>+{Number(instantQuote.insuranceFee).toLocaleString('vi-VN')} đ</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-base font-extrabold text-red-600 border-t border-gray-200 pt-2">
+                      <span>TỔNG CƯỚC TẠM TÍNH:</span>
+                      <span>{Number(instantQuote.totalFee).toLocaleString('vi-VN')} đ</span>
+                    </div>
+                  </div>
+
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    size="large"
+                    loading={loading}
+                    icon={<CheckCircle size={18} />}
+                    className="w-full bg-red-600 hover:bg-red-700 h-12 text-base font-bold rounded-xl shadow-lg mt-4 flex items-center justify-center"
+                  >
+                    Xác nhận Tạo đơn Hỏa tốc
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="text-center text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs">
+                    Chọn tọa độ GPS Người gửi &amp; Người nhận trên bản đồ để hệ thống tự động tính khoảng cách và báo giá Hỏa tốc.
+                  </div>
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    size="large"
+                    loading={loading}
+                    icon={<CheckCircle size={18} />}
+                    className="w-full bg-red-600 hover:bg-red-700 h-12 text-base font-bold rounded-xl shadow-lg flex items-center justify-center"
+                  >
+                    Xác nhận Tạo đơn Hỏa tốc
+                  </Button>
+                </div>
+              )
             ) : priceEstimate ? (
               <div className="space-y-4">
                 <div className="bg-gray-50 p-4 rounded-xl space-y-2 text-xs">
@@ -881,6 +1177,7 @@ export const CreateOrderPage: React.FC = () => {
         initialLat={mapModalTarget === 'sender' ? senderLocation?.lat : receiverLocation?.lat}
         initialLng={mapModalTarget === 'sender' ? senderLocation?.lng : receiverLocation?.lng}
         onSelectLocation={(lat, lng, addressText) => {
+          const currentValues = form.getFieldsValue();
           if (mapModalTarget === 'sender') {
             setSenderLocation({ lat, lng });
             form.setFieldValue('senderLat', lat);
@@ -888,6 +1185,11 @@ export const CreateOrderPage: React.FC = () => {
             if (addressText) {
               form.setFieldValue('senderAddress', addressText);
             }
+            triggerPriceCalculation({
+              ...currentValues,
+              senderLat: lat,
+              senderLng: lng,
+            });
           } else {
             setReceiverLocation({ lat, lng });
             form.setFieldValue('receiverLat', lat);
@@ -895,8 +1197,12 @@ export const CreateOrderPage: React.FC = () => {
             if (addressText) {
               form.setFieldValue('receiverAddress', addressText);
             }
+            triggerPriceCalculation({
+              ...currentValues,
+              receiverLat: lat,
+              receiverLng: lng,
+            });
           }
-          triggerPriceCalculation(form.getFieldsValue());
         }}
       />
     </div>

@@ -22,6 +22,14 @@ public class AttendanceController {
 
     private final AttendanceService attendanceService;
 
+    @GetMapping("/liveness/challenge")
+    public ResponseEntity<ApiResponse<LivenessChallengeResponse>> issueLivenessChallenge(
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        LivenessChallengeResponse challenge = attendanceService.issueLivenessChallenge(currentUser.getId());
+        return ResponseEntity.ok(ApiResponse.success(challenge, "Khởi tạo phiên xác thực eKYC khuôn mặt thành công"));
+    }
+
     @PostMapping("/check-in")
     public ResponseEntity<ApiResponse<AttendanceResponse>> checkIn(
             @Valid @RequestBody CheckInRequest request,
@@ -29,6 +37,25 @@ public class AttendanceController {
     ) {
         AttendanceResponse response = attendanceService.checkIn(request, currentUser.getId());
         return ResponseEntity.ok(ApiResponse.success(response, "Chấm công Check-in thành công!"));
+    }
+
+    @PostMapping("/instant-driver/check-in")
+    @PreAuthorize("hasRole('INSTANT_DRIVER')")
+    public ResponseEntity<ApiResponse<AttendanceResponse>> instantDriverCheckIn(
+            @Valid @RequestBody CheckInRequest request,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        AttendanceResponse response = attendanceService.instantDriverCheckIn(request, currentUser.getId());
+        return ResponseEntity.ok(ApiResponse.success(response, "Xác thực khuôn mặt thành công! Bạn có thể bật Radar nhận đơn."));
+    }
+
+    @GetMapping("/instant-driver/today")
+    @PreAuthorize("hasRole('INSTANT_DRIVER')")
+    public ResponseEntity<ApiResponse<AttendanceResponse>> getInstantDriverTodayAttendance(
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        AttendanceResponse response = attendanceService.getTodayAttendance(currentUser.getId());
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @PostMapping("/check-out")

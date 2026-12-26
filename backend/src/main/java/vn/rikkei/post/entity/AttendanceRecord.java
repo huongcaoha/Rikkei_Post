@@ -33,7 +33,7 @@ public class AttendanceRecord {
     @Column(name = "role_name", length = 50)
     private String roleName;
 
-    @Column(name = "warehouse_id", nullable = false)
+    @Column(name = "warehouse_id")
     private Long warehouseId;
 
     @Column(name = "warehouse_name", length = 150)

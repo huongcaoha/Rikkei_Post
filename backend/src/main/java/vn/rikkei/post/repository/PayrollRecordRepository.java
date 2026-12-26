@@ -21,6 +21,7 @@ public interface PayrollRecordRepository extends JpaRepository<PayrollRecord, Lo
     List<PayrollRecord> findByUserIdOrderByYearDescMonthDesc(Long userId);
     List<PayrollRecord> findByUserIdAndStatusOrderByYearDescMonthDesc(Long userId, String status);
     long countByStatus(String status);
+    boolean existsByUserId(Long userId);
 
     @Query("SELECT COALESCE(SUM(p.netSalary), 0) FROM PayrollRecord p WHERE p.status = 'PAID' AND p.month = :month AND p.year = :year")
     BigDecimal sumPaidSalaries(@Param("month") Integer month, @Param("year") Integer year);

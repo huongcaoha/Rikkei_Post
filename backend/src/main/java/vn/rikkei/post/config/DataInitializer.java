@@ -6,6 +6,7 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import vn.rikkei.post.entity.DeliveryRoute;
+import vn.rikkei.post.entity.InstantPricingConfig;
 import vn.rikkei.post.entity.PricingMatrix;
 import vn.rikkei.post.entity.Province;
 import vn.rikkei.post.entity.Role;
@@ -14,6 +15,7 @@ import vn.rikkei.post.entity.Ward;
 import vn.rikkei.post.entity.Warehouse;
 import vn.rikkei.post.entity.Post;
 import vn.rikkei.post.repository.DeliveryRouteRepository;
+import vn.rikkei.post.repository.InstantPricingConfigRepository;
 import vn.rikkei.post.repository.PricingMatrixRepository;
 import vn.rikkei.post.repository.PricingPolicyRepository;
 import vn.rikkei.post.repository.ProvinceRepository;
@@ -84,6 +86,9 @@ public class DataInitializer implements CommandLineRunner {
     private final vn.rikkei.post.repository.EquipmentRecallTicketRepository recallTicketRepository;
     private final PostRepository postRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InstantPricingConfigRepository instantPricingConfigRepository;
+
     @Override
     @Transactional
     public void run(String... args) {
@@ -91,6 +96,7 @@ public class DataInitializer implements CommandLineRunner {
 
         try {
             jdbcTemplate.execute("ALTER TABLE IF EXISTS master_bags ALTER COLUMN seal_number DROP NOT NULL;");
+            jdbcTemplate.execute("ALTER TABLE IF EXISTS attendance_records ALTER COLUMN warehouse_id DROP NOT NULL;");
             jdbcTemplate.execute("ALTER TABLE IF EXISTS orders ADD COLUMN IF NOT EXISTS settled_cash_amount NUMERIC(12, 2) DEFAULT 0.00;");
             jdbcTemplate.execute("ALTER TABLE IF EXISTS master_bags ADD COLUMN IF NOT EXISTS assigned_driver_id BIGINT;");
             jdbcTemplate.execute("ALTER TABLE IF EXISTS master_bags ADD COLUMN IF NOT EXISTS assigned_driver_name VARCHAR(100);");
@@ -99,6 +105,8 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE IF EXISTS master_bags ADD COLUMN IF NOT EXISTS assigned_truck_plate VARCHAR(30);");
             jdbcTemplate.execute("ALTER TABLE IF EXISTS master_bags ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMP;");
             jdbcTemplate.execute("ALTER TABLE IF EXISTS master_bags ADD COLUMN IF NOT EXISTS arrived_at_hub_at TIMESTAMP;");
+            jdbcTemplate.execute("ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS approval_status VARCHAR(30) DEFAULT 'APPROVED';");
+            jdbcTemplate.execute("UPDATE users SET approval_status = 'APPROVED' WHERE approval_status IS NULL;");
         } catch (Exception e) {
             log.warn("Migration warning: {}", e.getMessage());
         }
@@ -106,6 +114,7 @@ public class DataInitializer implements CommandLineRunner {
         // 1. Khởi tạo danh mục Roles chuẩn
         Role roleMerchant = initRole("ROLE_MERCHANT", "Khách hàng / Chủ Shop tạo đơn bưu chính");
         Role roleShipper = initRole("ROLE_SHIPPER", "Bưu tá giao nhận hàng chặng cuối");
+        initRole("ROLE_INSTANT_DRIVER", "Tài xế giao hàng Hỏa tốc (Instant Delivery)");
         Role roleWarehouse = initRole("ROLE_WAREHOUSE_STAFF", "Nhân viên kho và trung tâm khai thác chia chọn");
         initRole("ROLE_DISPATCHER", "Điều phối viên vận tải đường trục");
         Role roleAccountant = initRole("ROLE_ACCOUNTANT", "Kế toán đối soát công nợ & tiền COD");
@@ -378,6 +387,18 @@ public class DataInitializer implements CommandLineRunner {
                     pricingPolicyRepository.save(policy);
                 }
             });
+        }
+
+        if (instantPricingConfigRepository != null && instantPricingConfigRepository.count() == 0) {
+            instantPricingConfigRepository.save(InstantPricingConfig.builder()
+                    .baseFare(BigDecimal.valueOf(10000))
+                    .baseDistanceKm(2.0)
+                    .pricePerKm(BigDecimal.valueOf(5000))
+                    .minFare(BigDecimal.valueOf(10000))
+                    .driverCommissionRate(new BigDecimal("0.2000"))
+                    .isActive(true)
+                    .build());
+            log.info("Đã khởi tạo cấu hình giá Giao hàng Hỏa tốc mặc định (5,000 VNĐ/km, chiết khấu 20%)");
         }
     }
 

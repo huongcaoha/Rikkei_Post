@@ -23,5 +23,8 @@ public class AuthResponse {
     private String managedProvinceName;
     private Long assignedPostOfficeId;
     private String postOfficeName;
+    private String approvalStatus;
+    private String rejectionReason;
+    private String avatarUrl;
     private Set<String> roles;
 }

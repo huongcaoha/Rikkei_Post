@@ -10,4 +10,5 @@ import java.util.Optional;
 public interface EmployeeFaceProfileRepository extends JpaRepository<EmployeeFaceProfile, Long> {
     Optional<EmployeeFaceProfile> findByUserId(Long userId);
     boolean existsByUserId(Long userId);
+    void deleteByUserId(Long userId);
 }

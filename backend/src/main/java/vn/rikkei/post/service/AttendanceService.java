@@ -7,7 +7,9 @@ import java.time.LocalDate;
 import java.util.List;
 
 public interface AttendanceService {
+    LivenessChallengeResponse issueLivenessChallenge(Long userId);
     AttendanceResponse checkIn(CheckInRequest request, Long userId);
+    AttendanceResponse instantDriverCheckIn(CheckInRequest request, Long userId);
     AttendanceResponse checkOut(CheckOutRequest request, Long userId);
     AttendanceResponse getTodayAttendance(Long userId);
     List<AttendanceResponse> getMyAttendanceHistory(Long userId, Integer month, Integer year);

@@ -4,12 +4,18 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import org.springframework.web.util.UriComponentsBuilder;
+import vn.payos.model.webhooks.Webhook;
 import vn.rikkei.post.dto.billing.*;
 import vn.rikkei.post.dto.common.ApiResponse;
 import vn.rikkei.post.security.CustomUserDetails;
@@ -18,7 +24,6 @@ import vn.rikkei.post.service.BillingService;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Map;
-import org.springframework.format.annotation.DateTimeFormat;
 
 @RestController
 @RequestMapping("/api/v1/billing")
@@ -116,6 +121,83 @@ public class BillingController {
         Long targetId = userDetails != null ? userDetails.getId() : 1L;
         WalletTransactionResponse res = billingService.requestWithdrawal(request, targetId);
         return ResponseEntity.ok(ApiResponse.ok("Yêu cầu rút tiền thành công", res));
+    }
+
+    @PostMapping("/wallet/deposit")
+    public ResponseEntity<ApiResponse<WalletTransactionResponse>> deposit(
+            @RequestBody @Valid DepositRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        throw new ResponseStatusException(
+                HttpStatus.GONE,
+                "Phương thức nạp tiền giả lập đã bị gỡ bỏ. Vui lòng nạp tiền qua cổng PayOS (/api/v1/billing/wallet/payos/create)."
+        );
+    }
+
+    @PostMapping("/wallet/payos/create")
+    @PreAuthorize("hasRole('INSTANT_DRIVER')")
+    public ResponseEntity<ApiResponse<PayOsTopupResponse>> createPayOsTopup(
+            @RequestBody @Valid PayOsTopupRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long driverId = userDetails != null ? userDetails.getId() : 1L;
+        String baseUrl = resolveCurrentBaseUrl();
+        PayOsTopupResponse res = billingService.createPayOsTopup(request, driverId, baseUrl);
+        return ResponseEntity.ok(ApiResponse.ok("Đã tạo mã thanh toán PayOS VietQR thành công", res));
+    }
+
+    @GetMapping("/wallet/payos/status/{topupCode}")
+    public ResponseEntity<ApiResponse<PayOsTopupResponse>> getPayOsTopupStatus(
+            @PathVariable String topupCode,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long callerId = userDetails != null ? userDetails.getId() : null;
+        boolean isAdmin = hasRole(userDetails, "ROLE_ADMIN");
+        PayOsTopupResponse res = billingService.getPayOsTopupStatus(topupCode, callerId, isAdmin);
+        return ResponseEntity.ok(ApiResponse.ok("Kiểm tra trạng thái giao dịch PayOS thành công", res));
+    }
+
+    @GetMapping("/wallet/payos/callback")
+    public ResponseEntity<Void> handlePayOsCallback(
+            @RequestParam(required = false) String topupCode,
+            @RequestParam(required = false, defaultValue = "success") String status
+    ) {
+        UriComponentsBuilder uriBuilder = UriComponentsBuilder.fromUriString("rikkeipostdriver://wallet")
+                .queryParam("status", status != null ? status : "success");
+        if (topupCode != null && !topupCode.isBlank()) {
+            uriBuilder.queryParam("topupCode", topupCode.trim());
+        }
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header(HttpHeaders.LOCATION, uriBuilder.encode().build().toUriString())
+                .build();
+    }
+
+    @PostMapping("/wallet/payos/webhook")
+    public ResponseEntity<Map<String, Object>> handlePayOsWebhook(@RequestBody Webhook webhook) {
+        try {
+            Map<String, Object> result = billingService.handlePayOsTopupWebhook(webhook);
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", e.getMessage() != null ? e.getMessage() : "Webhook verification failed"
+            ));
+        }
+    }
+
+    @GetMapping("/wallet/driver-earnings-stats")
+    @PreAuthorize("hasAnyRole('INSTANT_DRIVER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<DriverEarningsStatsResponse>> getDriverEarningsStats(
+            @RequestParam(required = false, defaultValue = "MONTH") String period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) Long driverId,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        Long targetDriverId = (hasRole(userDetails, "ROLE_ADMIN") && driverId != null)
+                ? driverId
+                : (userDetails != null ? userDetails.getId() : 1L);
+        DriverEarningsStatsResponse res = billingService.getDriverEarningsStats(targetDriverId, period, date);
+        return ResponseEntity.ok(ApiResponse.ok("Lấy thống kê thu nhập tài xế thành công", res));
     }
 
     @GetMapping("/wallet/transactions")
@@ -217,5 +299,18 @@ public class BillingController {
                 "ROLE_WAREHOUSE_STAFF".equalsIgnoreCase(a.getAuthority()) ||
                 "ROLE_ACCOUNTANT".equalsIgnoreCase(a.getAuthority())
         );
+    }
+
+    private boolean hasRole(CustomUserDetails userDetails, String roleName) {
+        return userDetails != null && userDetails.getAuthorities() != null
+                && userDetails.getAuthorities().stream().anyMatch(a -> roleName.equalsIgnoreCase(a.getAuthority()));
+    }
+
+    private String resolveCurrentBaseUrl() {
+        try {
+            return ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

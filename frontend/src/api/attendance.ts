@@ -4,6 +4,8 @@ export interface CheckInRequest {
   lat: number;
   lng: number;
   photoBase64?: string;
+  livenessChallengeId?: string;
+  livenessFrames?: string[];
   notes?: string;
 }
 
@@ -11,7 +13,22 @@ export interface CheckOutRequest {
   lat: number;
   lng: number;
   photoBase64?: string;
+  livenessChallengeId?: string;
+  livenessFrames?: string[];
   notes?: string;
+}
+
+export interface LivenessStepDTO {
+  stepIndex: number;
+  code: string;
+  instruction: string;
+  durationMs: number;
+}
+
+export interface LivenessChallengeDTO {
+  challengeId: string;
+  expiresInSeconds: number;
+  steps: LivenessStepDTO[];
 }
 
 export interface RegisterFaceRequest {
@@ -56,6 +73,11 @@ export interface FaceProfileDTO {
 }
 
 export const attendanceApi = {
+  getLivenessChallenge: async (): Promise<LivenessChallengeDTO> => {
+    const res = await apiClient.get('/attendance/liveness/challenge');
+    return res.data?.data !== undefined ? res.data.data : res.data;
+  },
+
   checkIn: async (data: CheckInRequest): Promise<AttendanceRecordDTO> => {
     const res = await apiClient.post('/attendance/check-in', data);
     return res.data?.data !== undefined ? res.data.data : res.data;

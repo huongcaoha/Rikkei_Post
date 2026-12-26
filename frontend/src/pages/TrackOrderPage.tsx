@@ -93,11 +93,19 @@ export const TrackOrderPage: React.FC = () => {
   const [waypoints, setWaypoints] = useState<RouteWaypoint[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [showAllWaypoints, setShowAllWaypoints] = useState<boolean>(false);
+  const [instantLive, setInstantLive] = useState<{
+    online: boolean;
+    driverLat: number | null;
+    driverLng: number | null;
+    distanceKm?: number;
+    durationMinutes?: number;
+  } | null>(null);
   const navigate = useNavigate();
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
+  const driverMarkerRef = useRef<L.Marker | null>(null);
 
   useEffect(() => {
     if (paramCode) {
@@ -162,65 +170,93 @@ export const TrackOrderPage: React.FC = () => {
 
     try {
       // 1. Tạo danh sách các mốc trạm định vị (Waypoints)
-      let currentWaypoints: RouteWaypoint[] = waypoints && waypoints.length > 0 ? [...waypoints] : [];
+      let currentWaypoints: RouteWaypoint[] =
+        order.serviceType === 'INSTANT' ? [] : (waypoints && waypoints.length > 0 ? [...waypoints] : []);
 
       if (currentWaypoints.length === 0) {
-        // Fallback tự sinh nếu backend chưa trả danh sách mốc
+        // Fallback tự sinh nếu backend chưa trả danh sách mốc (hoặc đơn Hỏa tốc điểm-đến-điểm)
         const sLat = order.senderLat || 20.9720;
         const sLng = order.senderLng || 105.7574;
         const rLat = order.receiverLat || 10.7728;
         const rLng = order.receiverLng || 106.7001;
 
-        currentWaypoints = [
-          {
-            id: 'WP_SENDER',
-            index: 1,
-            name: `Điểm gửi: ${order.senderName || 'Shop'}`,
-            address: order.senderAddress,
-            lat: sLat,
-            lng: sLng,
-            type: 'SHOP',
-            status: 'PICKED_UP',
-            statusLabel: 'Shop gửi hàng',
-            isCompleted: true,
-          },
-          {
-            id: 'WP_HUB_1',
-            index: 2,
-            name: 'Trung tâm Khai thác Hub Bắc Hà Nội',
-            address: 'KCN Quang Minh, Mê Linh, Hà Nội',
-            lat: 21.1833,
-            lng: 105.7500,
-            type: 'HUB',
-            status: 'IN_TRANSIT',
-            statusLabel: 'Hub trung chuyển Bắc',
-            isCompleted: true,
-          },
-          {
-            id: 'WP_HUB_2',
-            index: 3,
-            name: 'Tổng kho Trung chuyển Liên miền Miền Nam (Mega Hub)',
-            address: 'Dĩ An, Bình Dương / TP.HCM',
-            lat: 10.8900,
-            lng: 106.7500,
-            type: 'REGIONAL_HUB',
-            status: 'AT_SORTING_HUB',
-            statusLabel: 'Mega Hub Miền Nam',
-            isCompleted: true,
-          },
-          {
-            id: 'WP_RECEIVER',
-            index: 4,
-            name: `Điểm giao: ${order.receiverName || 'Khách hàng'}`,
-            address: order.receiverAddress,
-            lat: rLat,
-            lng: rLng,
-            type: 'RECEIVER',
-            status: order.currentStatus,
-            statusLabel: 'Điểm giao chặng cuối',
-            isCompleted: order.currentStatus === 'DELIVERED',
-          },
-        ];
+        currentWaypoints = order.serviceType === 'INSTANT'
+          ? [
+            {
+              id: 'WP_SENDER',
+              index: 1,
+              name: `Điểm lấy hàng: ${order.senderName || 'Shop'}`,
+              address: order.senderAddress,
+              lat: sLat,
+              lng: sLng,
+              type: 'SHOP',
+              status: 'PICKED_UP',
+              statusLabel: 'Điểm lấy Hỏa tốc',
+              isCompleted: true,
+            },
+            {
+              id: 'WP_RECEIVER',
+              index: 2,
+              name: `Điểm giao hàng: ${order.receiverName || 'Khách hàng'}`,
+              address: order.receiverAddress,
+              lat: rLat,
+              lng: rLng,
+              type: 'RECEIVER',
+              status: order.currentStatus,
+              statusLabel: 'Điểm giao Hỏa tốc',
+              isCompleted: order.currentStatus === 'DELIVERED',
+            },
+          ]
+          : [
+            {
+              id: 'WP_SENDER',
+              index: 1,
+              name: `Điểm gửi: ${order.senderName || 'Shop'}`,
+              address: order.senderAddress,
+              lat: sLat,
+              lng: sLng,
+              type: 'SHOP',
+              status: 'PICKED_UP',
+              statusLabel: 'Shop gửi hàng',
+              isCompleted: true,
+            },
+            {
+              id: 'WP_HUB_1',
+              index: 2,
+              name: 'Trung tâm Khai thác Hub Bắc Hà Nội',
+              address: 'KCN Quang Minh, Mê Linh, Hà Nội',
+              lat: 21.1833,
+              lng: 105.7500,
+              type: 'HUB',
+              status: 'IN_TRANSIT',
+              statusLabel: 'Hub trung chuyển Bắc',
+              isCompleted: true,
+            },
+            {
+              id: 'WP_HUB_2',
+              index: 3,
+              name: 'Tổng kho Trung chuyển Liên miền Miền Nam (Mega Hub)',
+              address: 'Dĩ An, Bình Dương / TP.HCM',
+              lat: 10.8900,
+              lng: 106.7500,
+              type: 'REGIONAL_HUB',
+              status: 'AT_SORTING_HUB',
+              statusLabel: 'Mega Hub Miền Nam',
+              isCompleted: true,
+            },
+            {
+              id: 'WP_RECEIVER',
+              index: 4,
+              name: `Điểm giao: ${order.receiverName || 'Khách hàng'}`,
+              address: order.receiverAddress,
+              lat: rLat,
+              lng: rLng,
+              type: 'RECEIVER',
+              status: order.currentStatus,
+              statusLabel: 'Điểm giao chặng cuối',
+              isCompleted: order.currentStatus === 'DELIVERED',
+            },
+          ];
       }
 
       // Khởi tạo bản đồ Leaflet
@@ -398,12 +434,91 @@ export const TrackOrderPage: React.FC = () => {
     }
 
     return () => {
+      driverMarkerRef.current = null;
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
     };
   }, [order, waypoints]);
+
+  // Theo dõi vị trí Shipper Hỏa tốc trực tuyến (3 giây/lần từ Go Dispatch + Redis GEO + OSRM)
+  useEffect(() => {
+    if (!order || order.serviceType !== 'INSTANT') {
+      setInstantLive(null);
+      return;
+    }
+    const oLat = order.senderLat;
+    const oLng = order.senderLng;
+    const dLat = order.receiverLat;
+    const dLng = order.receiverLng;
+    if (!oLat || !oLng || !dLat || !dLng) return;
+
+    let cancelled = false;
+    const fetchLive = async () => {
+      try {
+        const params = new URLSearchParams({
+          originLat: String(oLat),
+          originLng: String(oLng),
+          destLat: String(dLat),
+          destLng: String(dLng),
+          status: order.instantDispatchStatus || order.currentStatus || '',
+        });
+        if (order.instantDriverId) {
+          params.set('driverId', String(order.instantDriverId));
+        }
+        const resp = await fetch(`/api/v1/dispatch/live?${params.toString()}`);
+        if (!resp.ok || cancelled) return;
+        const data = await resp.json();
+        if (cancelled) return;
+
+        setInstantLive({
+          online: Boolean(data.online),
+          driverLat: data.driverLat ?? null,
+          driverLng: data.driverLng ?? null,
+          distanceKm: data.route?.distanceKm,
+          durationMinutes: data.route?.durationMinutes,
+        });
+
+        const map = mapInstanceRef.current;
+        if (!map) return;
+
+        if (Array.isArray(data.route?.polyline) && data.route.polyline.length > 1 && polylineRef.current) {
+          const latLngs = data.route.polyline.map((pt: [number, number]) => [pt[1], pt[0]] as [number, number]);
+          polylineRef.current.setLatLngs(latLngs);
+        }
+
+        if (data.online && typeof data.driverLat === 'number' && typeof data.driverLng === 'number') {
+          const pos: [number, number] = [data.driverLat, data.driverLng];
+          if (driverMarkerRef.current) {
+            driverMarkerRef.current.setLatLng(pos);
+          } else {
+            const shipperIcon = L.divIcon({
+              className: 'rkp-shipper-live-pin',
+              html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:40px;height:40px;">
+                <div style="position:absolute;width:40px;height:40px;border-radius:50%;background:#10B981;opacity:0.3;"></div>
+                <div style="background:#059669;color:#fff;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(5,150,105,0.55);font-size:16px;">🛵</div>
+              </div>`,
+              iconSize: [40, 40],
+              iconAnchor: [20, 20],
+            });
+            driverMarkerRef.current = L.marker(pos, { icon: shipperIcon, zIndexOffset: 1000 })
+              .addTo(map)
+              .bindPopup('<b>Shipper Hỏa tốc đang di chuyển</b>');
+          }
+        }
+      } catch {
+        // Bỏ qua lỗi mạng tạm thời giữa các chu kỳ polling
+      }
+    };
+
+    fetchLive();
+    const timer = window.setInterval(fetchLive, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [order?.id, order?.serviceType, order?.instantDriverId, order?.instantDispatchStatus, order?.currentStatus]);
 
   const getStatusColor = (status: string) => {
     const map: Record<string, string> = {
@@ -532,8 +647,14 @@ export const TrackOrderPage: React.FC = () => {
 
               <div className="bg-gray-50 p-3 rounded-2xl space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-gray-500">Bưu cục phụ trách:</span>
-                  <span className="font-semibold text-gray-800">{order.postOfficeName || 'Bưu Cục Chợ Bến Thành'}</span>
+                  <span className="text-gray-500">
+                    {order.serviceType === 'INSTANT' ? 'Hình thức vận chuyển:' : 'Bưu cục phụ trách:'}
+                  </span>
+                  <span className="font-semibold text-gray-800">
+                    {order.serviceType === 'INSTANT'
+                      ? 'Giao hàng Hỏa tốc (Trực tiếp)'
+                      : order.postOfficeName || 'Bưu Cục Chợ Bến Thành'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-500">Nội dung hàng:</span>
@@ -550,17 +671,54 @@ export const TrackOrderPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Thông tin Tài xế Hỏa tốc (Ảnh đại diện + SĐT + Biển số xe) */}
+            {order.serviceType === 'INSTANT' && order.instantDriverId && (
+              <div className="mt-4 pt-4 border-t border-gray-100">
+                <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    {order.instantDriverAvatarUrl ? (
+                      <img
+                        src={order.instantDriverAvatarUrl}
+                        alt={order.instantDriverName || 'Tài xế Hỏa tốc'}
+                        className="w-14 h-14 rounded-full object-cover border-2 border-white shadow"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-lg shadow">
+                        {(order.instantDriverName || 'TX').slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-xs font-bold uppercase text-blue-700">Tài xế Hỏa tốc phụ trách</div>
+                      <div className="text-base font-bold text-gray-900">
+                        {order.instantDriverName || `Tài xế #${order.instantDriverId}`}
+                      </div>
+                      <div className="text-xs text-gray-600">
+                        SĐT: <b>{order.instantDriverPhone || 'Đang cập nhật'}</b>
+                        {order.instantDriverVehiclePlate && (
+                          <span> • Biển số: <b>{order.instantDriverVehiclePlate}</b></span>
+                        )}
+                        {order.instantDriverVehicleBrand && (
+                          <span> ({order.instantDriverVehicleBrand})</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <Tag color="blue" className="w-fit font-semibold">
+                    {order.instantDispatchStatus || order.currentStatus}
+                  </Tag>
+                </div>
+              </div>
+            )}
+
             {/* Bằng Chứng Giao Hàng POD hoặc Bằng Chứng Hoàn Hàng */}
             {(order.podPhotoUrl || order.podSignatureUrl) && (
               <div className="mt-4 pt-4 border-t border-gray-100">
-                <div className={`border rounded-2xl p-4 ${
-                  order.currentStatus === 'RETURNED'
+                <div className={`border rounded-2xl p-4 ${order.currentStatus === 'RETURNED'
                     ? 'bg-purple-50/70 border-purple-200'
                     : 'bg-emerald-50/70 border-emerald-200'
-                }`}>
-                  <div className={`flex items-center space-x-2 font-bold text-sm mb-3 ${
-                    order.currentStatus === 'RETURNED' ? 'text-purple-800' : 'text-emerald-800'
                   }`}>
+                  <div className={`flex items-center space-x-2 font-bold text-sm mb-3 ${order.currentStatus === 'RETURNED' ? 'text-purple-800' : 'text-emerald-800'
+                    }`}>
                     {order.currentStatus === 'RETURNED' ? (
                       <RotateCcw size={18} className="text-purple-600" />
                     ) : (
@@ -612,7 +770,18 @@ export const TrackOrderPage: React.FC = () => {
               <div className="flex items-center justify-between py-1">
                 <div className="flex items-center space-x-2 text-gray-900 font-bold text-base">
                   <Compass size={18} className="text-red-600" />
-                  <span>Sơ Đồ Tuyến Đường Luân Chuyển Hub-and-Spoke (Bản Đồ Google Maps)</span>
+                  <span>
+                    {order.serviceType === 'INSTANT'
+                      ? 'Lộ Trình Giao Hàng Hỏa Tốc Trực Tuyến'
+                      : 'Sơ Đồ Tuyến Đường Luân Chuyển Hub-and-Spoke'}
+                  </span>
+                  {order.serviceType === 'INSTANT' && instantLive && (
+                    <Tag color={instantLive.online ? 'green' : 'default'}>
+                      {instantLive.online
+                        ? `Shipper đang di chuyển • ${instantLive.distanceKm ?? '--'} km (~${instantLive.durationMinutes ?? '--'} phút)`
+                        : 'Đang chờ tín hiệu GPS shipper'}
+                    </Tag>
+                  )}
                 </div>
                 <div className="text-xs font-normal text-gray-500 hidden sm:block">
                   Cắm mốc chi tiết từng kho & nối lộ trình uốn lượn hình chữ S
@@ -695,15 +864,14 @@ export const TrackOrderPage: React.FC = () => {
                 {/* Đường nối ngang */}
                 <div className="absolute top-1/2 left-8 right-8 h-1 bg-gray-200 -translate-y-1/2 z-0">
                   <div
-                    className={`h-full transition-all duration-500 ${
-                      order.currentStatus === 'RETURNING' || order.currentStatus === 'RETURNED'
+                    className={`h-full transition-all duration-500 ${order.currentStatus === 'RETURNING' || order.currentStatus === 'RETURNED'
                         ? 'bg-amber-500 w-full'
                         : order.currentStatus === 'DELIVERED'
-                        ? 'bg-emerald-500 w-full'
-                        : order.currentStatus === 'DELIVERING'
-                        ? 'bg-emerald-500 w-2/3'
-                        : 'bg-emerald-500 w-1/3'
-                    }`}
+                          ? 'bg-emerald-500 w-full'
+                          : order.currentStatus === 'DELIVERING'
+                            ? 'bg-emerald-500 w-2/3'
+                            : 'bg-emerald-500 w-1/3'
+                      }`}
                   />
                 </div>
 
@@ -726,15 +894,14 @@ export const TrackOrderPage: React.FC = () => {
                 {/* Bước 3: Đang giao hàng */}
                 <div className="relative z-10 flex flex-col items-center">
                   <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shadow-md border-2 border-white ${
-                      order.currentStatus === 'RETURNING' || order.currentStatus === 'RETURNED'
+                    className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shadow-md border-2 border-white ${order.currentStatus === 'RETURNING' || order.currentStatus === 'RETURNED'
                         ? 'bg-amber-500 text-white'
                         : order.currentStatus === 'DELIVERED'
-                        ? 'bg-emerald-500 text-white'
-                        : order.currentStatus === 'DELIVERING'
-                        ? 'bg-emerald-500 text-white animate-pulse'
-                        : 'bg-gray-300 text-gray-600'
-                    }`}
+                          ? 'bg-emerald-500 text-white'
+                          : order.currentStatus === 'DELIVERING'
+                            ? 'bg-emerald-500 text-white animate-pulse'
+                            : 'bg-gray-300 text-gray-600'
+                      }`}
                   >
                     {order.currentStatus === 'DELIVERED' || order.currentStatus === 'RETURNING' || order.currentStatus === 'RETURNED' ? '✓' : '3'}
                   </div>
@@ -755,11 +922,10 @@ export const TrackOrderPage: React.FC = () => {
                   ) : (
                     <>
                       <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shadow-md border-2 border-white ${
-                          order.currentStatus === 'DELIVERED'
+                        className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shadow-md border-2 border-white ${order.currentStatus === 'DELIVERED'
                             ? 'bg-emerald-600 text-white'
                             : 'bg-gray-300 text-gray-600'
-                        }`}
+                          }`}
                       >
                         {order.currentStatus === 'DELIVERED' ? '✓' : '4'}
                       </div>
@@ -850,11 +1016,10 @@ export const TrackOrderPage: React.FC = () => {
                           {item.locationName}
                         </Tag>
                       </div>
-                      <div className={`text-xs mt-2 p-3 rounded-xl border leading-relaxed font-normal ${
-                        item.status === 'RETURNING' || item.status === 'RETURNED'
+                      <div className={`text-xs mt-2 p-3 rounded-xl border leading-relaxed font-normal ${item.status === 'RETURNING' || item.status === 'RETURNED'
                           ? 'bg-amber-50/70 border-amber-200 text-amber-900'
                           : 'bg-red-50/40 border-red-100/60 text-gray-800'
-                      }`}>
+                        }`}>
                         {item.description}
                       </div>
                       <div className="text-[11px] text-gray-400 mt-1 flex items-center space-x-1.5">

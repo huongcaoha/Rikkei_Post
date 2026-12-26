@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import dayjs from 'dayjs';
 import {
   Card,
   Table,
   Button,
   Modal,
   Form,
+  Input,
   InputNumber,
   Select,
   Switch,
@@ -20,6 +22,7 @@ import {
   Row,
   Col,
   Statistic,
+  DatePicker,
 } from 'antd';
 import {
   DollarSign,
@@ -35,10 +38,20 @@ import {
   Clock,
   Layers,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 import { pricingApi } from '../api/pricing';
 import { locationApi } from '../api/location';
-import { PricingMatrixItem, PricingMatrixRequest, PricingPolicy, Province, PriceEstimate } from '../types';
+import {
+  PricingMatrixItem,
+  PricingMatrixRequest,
+  PricingPolicy,
+  Province,
+  PriceEstimate,
+  InstantPricingConfig,
+  PricingSurgeRule,
+  PricingSurgeRuleRequest,
+} from '../types';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -85,6 +98,17 @@ export const PricingManagementPage: React.FC = () => {
   const [simResult, setSimResult] = useState<PriceEstimate | null>(null);
   const [calculating, setCalculating] = useState<boolean>(false);
 
+  // Giá Hỏa tốc (Instant) & Phụ thu Động (Surge Rules)
+  const [instantConfig, setInstantConfig] = useState<InstantPricingConfig | null>(null);
+  const [instantConfigForm] = Form.useForm();
+  const [savingInstantConfig, setSavingInstantConfig] = useState<boolean>(false);
+  const [surgeRules, setSurgeRules] = useState<PricingSurgeRule[]>([]);
+  const [surgeModalVisible, setSurgeModalVisible] = useState<boolean>(false);
+  const [editingSurgeRule, setEditingSurgeRule] = useState<PricingSurgeRule | null>(null);
+  const [surgeForm] = Form.useForm();
+  const [savingSurgeRule, setSavingSurgeRule] = useState<boolean>(false);
+  const surgeAdjustmentMode = Form.useWatch('adjustmentMode', surgeForm);
+
   // Tải dữ liệu ban đầu
   useEffect(() => {
     fetchInitialData();
@@ -93,14 +117,38 @@ export const PricingManagementPage: React.FC = () => {
   const fetchInitialData = async () => {
     setLoading(true);
     try {
-      const [matrixData, policyData, provsData] = await Promise.all([
+      const [matrixData, policyData, provsData, instantCfgData, surgeRulesData] = await Promise.all([
         pricingApi.getAllPricingMatrices(),
         pricingApi.getPricingPolicy(),
         locationApi.getProvinces().catch(() => []),
+        pricingApi.getInstantConfig().catch(() => null),
+        pricingApi.getSurgeRules().catch(() => []),
       ]);
       setMatrices(matrixData || []);
       setPolicy(policyData);
       setProvinces(provsData || []);
+      setInstantConfig(instantCfgData);
+      setSurgeRules(surgeRulesData || []);
+
+      if (instantCfgData) {
+        instantConfigForm.setFieldsValue({
+          baseFare: instantCfgData.baseFare ?? 10000,
+          baseDistanceKm: instantCfgData.baseDistanceKm ?? 2.0,
+          pricePerKm: instantCfgData.pricePerKm ?? 5000,
+          minFare: instantCfgData.minFare ?? 10000,
+          driverCommissionRate: Number(instantCfgData.driverCommissionRate ?? 0.2) * 100,
+          isActive: instantCfgData.isActive ?? true,
+        });
+      } else {
+        instantConfigForm.setFieldsValue({
+          baseFare: 10000,
+          baseDistanceKm: 2.0,
+          pricePerKm: 5000,
+          minFare: 10000,
+          driverCommissionRate: 20,
+          isActive: true,
+        });
+      }
 
       if (policyData) {
         policyForm.setFieldsValue({
@@ -251,6 +299,108 @@ export const PricingManagementPage: React.FC = () => {
       message.error('Không thể lưu phụ phí: ' + (err.response?.data?.message || err.message));
     } finally {
       setSavingPolicy(false);
+    }
+  };
+
+  const handleSaveInstantConfig = async () => {
+    try {
+      const values = await instantConfigForm.validateFields();
+      setSavingInstantConfig(true);
+      const payload: InstantPricingConfig = {
+        id: instantConfig?.id,
+        baseFare: values.baseFare,
+        baseDistanceKm: values.baseDistanceKm,
+        pricePerKm: values.pricePerKm,
+        minFare: values.minFare,
+        driverCommissionRate: Number(values.driverCommissionRate ?? 20) / 100,
+        isActive: values.isActive ?? true,
+      };
+      const updated = await pricingApi.updateInstantConfig(payload);
+      setInstantConfig(updated);
+      message.success('Lưu cấu hình giá Hỏa tốc (Instant) thành công!');
+    } catch (err: any) {
+      message.error('Không thể lưu cấu hình Hỏa tốc: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setSavingInstantConfig(false);
+    }
+  };
+
+  const handleOpenAddSurge = () => {
+    setEditingSurgeRule(null);
+    surgeForm.resetFields();
+    surgeForm.setFieldsValue({
+      ruleType: 'PEAK_HOUR',
+      adjustmentMode: 'MULTIPLIER',
+      value: 1.2,
+      provinceName: undefined,
+      isActive: true,
+    });
+    setSurgeModalVisible(true);
+  };
+
+  const handleOpenEditSurge = (rule: PricingSurgeRule) => {
+    setEditingSurgeRule(rule);
+    surgeForm.setFieldsValue({
+      name: rule.name,
+      ruleType: rule.ruleType,
+      adjustmentMode: rule.adjustmentMode,
+      value: rule.value,
+      provinceName: rule.provinceName || undefined,
+      startAt: rule.startAt ? dayjs(rule.startAt) : undefined,
+      endAt: rule.endAt ? dayjs(rule.endAt) : undefined,
+      isActive: rule.isActive,
+    });
+    setSurgeModalVisible(true);
+  };
+
+  const handleSaveSurgeRule = async () => {
+    try {
+      const values = await surgeForm.validateFields();
+      setSavingSurgeRule(true);
+      const payload: PricingSurgeRuleRequest = {
+        name: values.name,
+        ruleType: values.ruleType,
+        adjustmentMode: values.adjustmentMode,
+        value: values.value,
+        provinceName: values.provinceName ? values.provinceName.trim() : null,
+        startAt: values.startAt ? dayjs(values.startAt).format('YYYY-MM-DDTHH:mm:ss') : null,
+        endAt: values.endAt ? dayjs(values.endAt).format('YYYY-MM-DDTHH:mm:ss') : null,
+        isActive: values.isActive ?? true,
+      };
+      if (editingSurgeRule) {
+        await pricingApi.updateSurgeRule(editingSurgeRule.id, payload);
+        message.success('Cập nhật quy tắc phụ thu động thành công!');
+      } else {
+        await pricingApi.createSurgeRule(payload);
+        message.success('Thêm quy tắc phụ thu động mới thành công!');
+      }
+      setSurgeModalVisible(false);
+      const updated = await pricingApi.getSurgeRules();
+      setSurgeRules(updated || []);
+    } catch (err: any) {
+      message.error('Không thể lưu quy tắc phụ thu: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setSavingSurgeRule(false);
+    }
+  };
+
+  const handleToggleSurgeRule = async (id: number) => {
+    try {
+      const updated = await pricingApi.toggleSurgeRule(id);
+      setSurgeRules(surgeRules.map((r) => (r.id === id ? updated : r)));
+      message.success(`Đã ${updated.isActive ? 'bật' : 'tắt'} quy tắc "${updated.name}"`);
+    } catch (err: any) {
+      message.error('Không thể đổi trạng thái quy tắc: ' + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleDeleteSurgeRule = async (id: number) => {
+    try {
+      await pricingApi.deleteSurgeRule(id);
+      setSurgeRules(surgeRules.filter((r) => r.id !== id));
+      message.success('Đã xóa quy tắc phụ thu');
+    } catch (err: any) {
+      message.error('Không thể xóa quy tắc phụ thu: ' + (err.response?.data?.message || err.message));
     }
   };
 
@@ -1030,6 +1180,272 @@ export const PricingManagementPage: React.FC = () => {
                 </div>
               ),
             },
+            {
+              key: 'instant',
+              label: (
+                <span className="flex items-center gap-2 font-medium text-amber-700">
+                  <Zap size={18} className="text-amber-500" />
+                  Giá Hỏa tốc & Phụ thu Động
+                </span>
+              ),
+              children: (
+                <div className="pt-2 space-y-6">
+                  <Alert
+                    message="Hệ thống Giao hàng Hỏa tốc (INSTANT) theo km & Phụ thu Động (Surge Pricing)"
+                    description="Cấu hình giá cước khởi điểm, đơn giá theo km (mặc định 5,000đ/km), tỷ lệ chiết khấu tài xế (mặc định 20%) và các quy tắc tăng giá theo thời tiết, ngày lễ, giờ cao điểm."
+                    type="warning"
+                    showIcon
+                  />
+
+                  <Card
+                    title={
+                      <span className="flex items-center gap-2 font-bold text-gray-800">
+                        <Zap size={18} className="text-amber-500" />
+                        Cấu hình Giá Cơ bản Giao Hỏa tốc (InstantPricingConfig)
+                      </span>
+                    }
+                    className="rounded-2xl border border-gray-200 bg-gray-50/50"
+                  >
+                    <Form
+                      form={instantConfigForm}
+                      layout="vertical"
+                      onFinish={handleSaveInstantConfig}
+                    >
+                      <Row gutter={16}>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="baseFare"
+                            label="Giá mở cửa cơ bản (VNĐ)"
+                            rules={[{ required: true, message: 'Nhập giá mở cửa' }]}
+                          >
+                            <InputNumber
+                              style={{ width: '100%' }}
+                              formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                              parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                              addonAfter="đ"
+                              min={0}
+                              step={1000}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="baseDistanceKm"
+                            label="Quãng đường mở cửa (km)"
+                            rules={[{ required: true, message: 'Nhập số km mở cửa' }]}
+                          >
+                            <InputNumber
+                              style={{ width: '100%' }}
+                              addonAfter="km"
+                              min={0}
+                              step={0.5}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="pricePerKm"
+                            label="Đơn giá mỗi km tiếp theo (VNĐ/km)"
+                            rules={[{ required: true, message: 'Nhập đơn giá / km' }]}
+                            tooltip="Mặc định 5,000 VNĐ/km"
+                          >
+                            <InputNumber
+                              style={{ width: '100%' }}
+                              formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                              parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                              addonAfter="đ/km"
+                              min={0}
+                              step={500}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="minFare"
+                            label="Cước tối thiểu một chuyến (VNĐ)"
+                            rules={[{ required: true, message: 'Nhập cước tối thiểu' }]}
+                          >
+                            <InputNumber
+                              style={{ width: '100%' }}
+                              formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                              parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
+                              addonAfter="đ"
+                              min={0}
+                              step={1000}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="driverCommissionRate"
+                            label="Tỷ lệ chiết khấu Công ty (%)"
+                            rules={[{ required: true, message: 'Nhập tỷ lệ chiết khấu' }]}
+                            tooltip="Mặc định 20% (Tài xế hưởng 80%, công ty thu 20% hoa hồng)"
+                          >
+                            <InputNumber
+                              style={{ width: '100%' }}
+                              addonAfter="%"
+                              min={0}
+                              max={100}
+                              step={1}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="isActive"
+                            label="Trạng thái dịch vụ Hỏa tốc"
+                            valuePropName="checked"
+                          >
+                            <Switch checkedChildren="Đang bật" unCheckedChildren="Tạm tắt" />
+                          </Form.Item>
+                        </Col>
+                      </Row>
+
+                      <div className="flex justify-end">
+                        <Button
+                          type="primary"
+                          htmlType="submit"
+                          loading={savingInstantConfig}
+                          icon={<Sparkles size={16} />}
+                          className="bg-red-600 hover:bg-red-700 font-semibold px-6"
+                        >
+                          Lưu Cấu hình Giá Hỏa tốc
+                        </Button>
+                      </div>
+                    </Form>
+                  </Card>
+
+                  <Card
+                    title={
+                      <span className="flex items-center gap-2 font-bold text-gray-800">
+                        <Sliders size={18} className="text-red-600" />
+                        Quy tắc Phụ thu Động (Surge Rules) ({surgeRules.length})
+                      </span>
+                    }
+                    extra={
+                      <Button
+                        type="primary"
+                        icon={<Plus size={15} />}
+                        onClick={handleOpenAddSurge}
+                        className="bg-red-600 hover:bg-red-700 font-medium"
+                      >
+                        Thêm Quy tắc Phụ thu
+                      </Button>
+                    }
+                    className="rounded-2xl border border-gray-200"
+                  >
+                    <Table
+                      dataSource={surgeRules}
+                      rowKey="id"
+                      pagination={{ pageSize: 8 }}
+                      className="overflow-x-auto"
+                      columns={[
+                        {
+                          title: 'Tên quy tắc',
+                          dataIndex: 'name',
+                          key: 'name',
+                          render: (name: string) => <span className="font-semibold text-gray-800">{name}</span>,
+                        },
+                        {
+                          title: 'Loại phụ thu',
+                          dataIndex: 'ruleType',
+                          key: 'ruleType',
+                          render: (ruleType: string) => {
+                            const map: Record<string, { label: string; color: string }> = {
+                              WEATHER: { label: 'Thời tiết / Mưa bão', color: 'blue' },
+                              HOLIDAY: { label: 'Ngày lễ / Tết', color: 'red' },
+                              PEAK_HOUR: { label: 'Giờ cao điểm', color: 'orange' },
+                              CUSTOM: { label: 'Tùy chỉnh', color: 'purple' },
+                            };
+                            const info = map[ruleType] || { label: ruleType, color: 'default' };
+                            return <Tag color={info.color}>{info.label}</Tag>;
+                          },
+                        },
+                        {
+                          title: 'Mức điều chỉnh',
+                          key: 'value',
+                          render: (_: any, record: PricingSurgeRule) =>
+                            record.adjustmentMode === 'MULTIPLIER' ? (
+                              <Tag color="volcano" className="font-bold">
+                                × {record.value} lần
+                              </Tag>
+                            ) : (
+                              <Tag color="magenta" className="font-bold">
+                                +{Number(record.value).toLocaleString('vi-VN')} đ
+                              </Tag>
+                            ),
+                        },
+                        {
+                          title: 'Khu vực áp dụng',
+                          dataIndex: 'provinceName',
+                          key: 'provinceName',
+                          render: (prov?: string | null) =>
+                            prov ? <Tag color="cyan">{prov}</Tag> : <Tag color="green">Toàn quốc</Tag>,
+                        },
+                        {
+                          title: 'Khung thời gian',
+                          key: 'timeWindow',
+                          render: (_: any, record: PricingSurgeRule) => {
+                            if (!record.startAt && !record.endAt) {
+                              return <span className="text-xs text-gray-400">Không giới hạn</span>;
+                            }
+                            return (
+                              <div className="text-xs text-gray-600">
+                                <div>Từ: {record.startAt ? dayjs(record.startAt).format('DD/MM/YYYY HH:mm') : '—'}</div>
+                                <div>Đến: {record.endAt ? dayjs(record.endAt).format('DD/MM/YYYY HH:mm') : '—'}</div>
+                              </div>
+                            );
+                          },
+                        },
+                        {
+                          title: 'Trạng thái',
+                          dataIndex: 'isActive',
+                          key: 'isActive',
+                          render: (isActive: boolean, record: PricingSurgeRule) => (
+                            <Switch
+                              checked={isActive}
+                              checkedChildren="Bật"
+                              unCheckedChildren="Tắt"
+                              onChange={() => handleToggleSurgeRule(record.id)}
+                            />
+                          ),
+                        },
+                        {
+                          title: 'Thao tác',
+                          key: 'actions',
+                          render: (_: any, record: PricingSurgeRule) => (
+                            <Space size="small">
+                              <Button
+                                type="link"
+                                icon={<Edit2 size={15} />}
+                                onClick={() => handleOpenEditSurge(record)}
+                                className="p-0 text-blue-600"
+                              >
+                                Sửa
+                              </Button>
+                              <Divider type="vertical" />
+                              <Popconfirm
+                                title="Xóa quy tắc phụ thu?"
+                                description={`Bạn chắc chắn muốn xóa quy tắc "${record.name}"?`}
+                                onConfirm={() => handleDeleteSurgeRule(record.id)}
+                                okText="Xóa"
+                                cancelText="Hủy"
+                                okButtonProps={{ danger: true }}
+                              >
+                                <Button type="link" danger icon={<Trash2 size={15} />} className="p-0">
+                                  Xóa
+                                </Button>
+                              </Popconfirm>
+                            </Space>
+                          ),
+                        },
+                      ]}
+                    />
+                  </Card>
+                </div>
+              ),
+            },
           ]}
         />
       </Card>
@@ -1214,6 +1630,116 @@ export const PricingManagementPage: React.FC = () => {
               </Form.Item>
             </Col>
           </Row>
+        </Form>
+      </Modal>
+
+      {/* Modal Thêm / Sửa Quy tắc Phụ thu Động (Surge Rule) */}
+      <Modal
+        title={
+          <div className="flex items-center gap-2 text-lg font-bold">
+            <Zap size={20} className="text-amber-500" />
+            {editingSurgeRule ? 'Chỉnh Sửa Quy Tắc Phụ Thu Động' : 'Thêm Quy Tắc Phụ Thu Động'}
+          </div>
+        }
+        open={surgeModalVisible}
+        onCancel={() => setSurgeModalVisible(false)}
+        onOk={handleSaveSurgeRule}
+        confirmLoading={savingSurgeRule}
+        okText={editingSurgeRule ? 'Lưu thay đổi' : 'Tạo quy tắc'}
+        cancelText="Hủy"
+        width={620}
+        destroyOnClose
+      >
+        <Form form={surgeForm} layout="vertical" className="mt-4">
+          <Form.Item
+            name="name"
+            label="Tên quy tắc phụ thu"
+            rules={[{ required: true, message: 'Vui lòng nhập tên quy tắc' }]}
+          >
+            <Input placeholder="Ví dụ: Phụ thu giờ cao điểm 17h-19h hoặc Mưa bão" />
+          </Form.Item>
+
+          <Row gutter={16}>
+            <Col xs={12}>
+              <Form.Item
+                name="ruleType"
+                label="Loại quy tắc"
+                rules={[{ required: true, message: 'Chọn loại quy tắc' }]}
+              >
+                <Select>
+                  <Option value="PEAK_HOUR">PEAK_HOUR - Giờ cao điểm</Option>
+                  <Option value="WEATHER">WEATHER - Thời tiết xấu</Option>
+                  <Option value="HOLIDAY">HOLIDAY - Ngày lễ / Tết</Option>
+                  <Option value="CUSTOM">CUSTOM - Tùy chỉnh</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col xs={12}>
+              <Form.Item
+                name="adjustmentMode"
+                label="Phương thức tính phụ thu"
+                rules={[{ required: true, message: 'Chọn phương thức tính' }]}
+              >
+                <Select>
+                  <Option value="MULTIPLIER">MULTIPLIER - Nhân hệ số (×)</Option>
+                  <Option value="FIXED_ADD">FIXED_ADD - Cộng tiền cố định (VNĐ)</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={16}>
+            <Col xs={12}>
+              <Form.Item
+                name="value"
+                label={surgeAdjustmentMode === 'FIXED_ADD' ? 'Số tiền cộng thêm (VNĐ)' : 'Hệ số nhân (VD: 1.3)'}
+                rules={[{ required: true, message: 'Vui lòng nhập giá trị' }]}
+              >
+                <InputNumber
+                  style={{ width: '100%' }}
+                  min={0}
+                  step={surgeAdjustmentMode === 'FIXED_ADD' ? 1000 : 0.1}
+                  addonAfter={surgeAdjustmentMode === 'FIXED_ADD' ? 'đ' : 'lần'}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={12}>
+              <Form.Item
+                name="provinceName"
+                label="Tỉnh/TP áp dụng (Để trống = Toàn quốc)"
+              >
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder="Toàn quốc"
+                  optionFilterProp="children"
+                >
+                  {provinces.map((p) => (
+                    <Option key={p.id} value={p.name}>
+                      {p.name}
+                    </Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={16}>
+            <Col xs={12}>
+              <Form.Item name="startAt" label="Thời gian bắt đầu (tùy chọn)">
+                <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} placeholder="Chọn ngày giờ bắt đầu" />
+              </Form.Item>
+            </Col>
+            <Col xs={12}>
+              <Form.Item name="endAt" label="Thời gian kết thúc (tùy chọn)">
+                <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} placeholder="Chọn ngày giờ kết thúc" />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Form.Item name="isActive" label="Kích hoạt ngay" valuePropName="checked">
+            <Switch checkedChildren="Đang bật" unCheckedChildren="Tạm tắt" />
+          </Form.Item>
         </Form>
       </Modal>
     </div>

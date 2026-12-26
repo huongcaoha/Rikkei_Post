@@ -15,4 +15,5 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     List<AttendanceRecord> findByWarehouseIdAndWorkDateOrderByCheckInTimeDesc(Long warehouseId, LocalDate workDate);
     List<AttendanceRecord> findByWarehouseIdAndWorkDateBetweenOrderByWorkDateAsc(Long warehouseId, LocalDate startDate, LocalDate endDate);
     long countByUserIdAndWorkDateBetweenAndStatusIn(Long userId, LocalDate startDate, LocalDate endDate, List<String> statuses);
+    boolean existsByUserId(Long userId);
 }

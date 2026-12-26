@@ -31,6 +31,23 @@ public class AuthController {
                 .body(ApiResponse.success(response, "Đăng ký thành công! Mã OTP đã được gửi về email của bạn. Vui lòng nhập mã để kích hoạt tài khoản."));
     }
 
+    @PostMapping("/register-instant-driver")
+    public ResponseEntity<ApiResponse<AuthResponse>> registerInstantDriver(@Valid @RequestBody RegisterInstantDriverRequest request) {
+        AuthResponse response = authService.registerInstantDriver(request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(response, "Đăng ký tài xế Hỏa tốc thành công! Hồ sơ của bạn đang chờ văn phòng xét duyệt."));
+    }
+
+    @GetMapping("/instant-driver/status")
+    public ResponseEntity<ApiResponse<InstantDriverStatusResponse>> getInstantDriverStatus(@RequestParam String identifier) {
+        InstantDriverStatusResponse response = authService.getInstantDriverStatus(identifier);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+                .header("Pragma", "no-cache")
+                .header(org.springframework.http.HttpHeaders.EXPIRES, "0")
+                .body(ApiResponse.success(response));
+    }
+
     @PostMapping("/verify-otp")
     public ResponseEntity<ApiResponse<AuthResponse>> verifyOtp(@Valid @RequestBody VerifyOtpRequest request) {
         AuthResponse response = authService.verifyOtp(request);
@@ -67,6 +84,10 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error("Chưa xác thực"));
         }
         AuthResponse response = authService.getCurrentUser(userDetails.getUsername());
-        return ResponseEntity.ok(ApiResponse.success(response));
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+                .header("Pragma", "no-cache")
+                .header(org.springframework.http.HttpHeaders.EXPIRES, "0")
+                .body(ApiResponse.success(response));
     }
 }

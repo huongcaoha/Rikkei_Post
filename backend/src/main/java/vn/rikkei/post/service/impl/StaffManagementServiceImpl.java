@@ -2,23 +2,24 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.dto.staff.CreateStaffRequest;
+import vn.rikkei.post.dto.staff.EmployeeProfileDto;
 import vn.rikkei.post.dto.staff.StaffUserResponse;
 import vn.rikkei.post.dto.staff.UpdateStaffRequest;
+import vn.rikkei.post.entity.EmployeeProfile;
 import vn.rikkei.post.entity.Province;
 import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
 import vn.rikkei.post.entity.Warehouse;
-import vn.rikkei.post.repository.ProvinceRepository;
-import vn.rikkei.post.repository.RoleRepository;
-import vn.rikkei.post.repository.UserRepository;
-import vn.rikkei.post.repository.WarehouseRepository;
+import vn.rikkei.post.repository.*;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.StaffManagementService;
 
+import java.math.BigDecimal;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -42,6 +43,29 @@ public class StaffManagementServiceImpl implements StaffManagementService {
     private final WarehouseRepository warehouseRepository;
     private final PasswordEncoder passwordEncoder;
     private final vn.rikkei.post.repository.EmployeeFaceProfileRepository faceProfileRepository;
+
+    @Autowired(required = false)
+    private EmployeeProfileRepository employeeProfileRepository;
+    @Autowired(required = false)
+    private RefreshTokenRepository refreshTokenRepository;
+    @Autowired(required = false)
+    private UserDeviceTokenRepository userDeviceTokenRepository;
+    @Autowired(required = false)
+    private NotificationRepository notificationRepository;
+    @Autowired(required = false)
+    private MerchantAddressRepository merchantAddressRepository;
+    @Autowired(required = false)
+    private MerchantWalletRepository merchantWalletRepository;
+    @Autowired(required = false)
+    private OrderRepository orderRepository;
+    @Autowired(required = false)
+    private WalletTransactionRepository walletTransactionRepository;
+    @Autowired(required = false)
+    private DriverWalletTopupRepository driverWalletTopupRepository;
+    @Autowired(required = false)
+    private AttendanceRecordRepository attendanceRecordRepository;
+    @Autowired(required = false)
+    private PayrollRecordRepository payrollRecordRepository;
 
     @Override
     public List<String> getAssignableRoles(CustomUserDetails currentUser) {
@@ -69,6 +93,7 @@ public class StaffManagementServiceImpl implements StaffManagementService {
         List<User> users = userRepository.findAll();
 
         List<User> staffUsers = users.stream()
+                .filter(u -> !"DELETED".equalsIgnoreCase(u.getApprovalStatus()))
                 .filter(u -> u.getRoles().stream().anyMatch(r ->
                         !r.getRoleName().equals(ROLE_MERCHANT) || u.getRoles().size() > 1 || r.getRoleName().equals(ROLE_ADMIN)
                 ))
@@ -358,6 +383,13 @@ public class StaffManagementServiceImpl implements StaffManagementService {
                 .orElseThrow(() -> new IllegalArgumentException(ERR_STAFF_NOT_FOUND + id));
         checkAccessPermission(user, currentUser);
 
+        boolean targetIsAdmin = user.getRoles() != null && user.getRoles().stream()
+                .anyMatch(r -> ROLE_ADMIN.equalsIgnoreCase(r.getRoleName()));
+        if (targetIsAdmin) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Không thể khóa hoặc thay đổi trạng thái kích hoạt của tài khoản Quản trị viên (ROLE_ADMIN)!");
+        }
+
         user.setIsActive(!Boolean.TRUE.equals(user.getIsActive()));
         User saved = userRepository.save(user);
         return mapToResponse(saved);
@@ -370,11 +402,55 @@ public class StaffManagementServiceImpl implements StaffManagementService {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Từ chối quyền hạn: Quản lý chi nhánh và Quản lý bưu cục chỉ có quyền tạo tài khoản nhân viên mới, không có quyền xóa tài khoản!");
         }
+        if (currentUser != null && Objects.equals(id, currentUser.getId())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Không thể tự xóa tài khoản của chính mình!");
+        }
 
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_STAFF_NOT_FOUND + id));
         checkAccessPermission(user, currentUser);
-        userRepository.delete(user);
+
+        if (orderRepository != null && orderRepository.existsByInstantDriverIdAndInstantDispatchStatusIn(
+                id, List.of("ASSIGNED", "PICKED_UP", "RETURNING"))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Không thể xóa nhân sự đang có đơn hàng chưa hoàn tất!");
+        }
+
+        if (employeeProfileRepository != null) employeeProfileRepository.deleteByUserId(id);
+        if (faceProfileRepository != null) faceProfileRepository.deleteByUserId(id);
+        if (refreshTokenRepository != null) refreshTokenRepository.deleteByUserId(id);
+        if (userDeviceTokenRepository != null) userDeviceTokenRepository.deleteByUserId(id);
+        if (notificationRepository != null) notificationRepository.deleteByUserId(id);
+        if (merchantAddressRepository != null) merchantAddressRepository.deleteByMerchantId(id);
+
+        boolean hasHistoricalOrders = orderRepository != null
+                && orderRepository.existsByInstantDriverIdOrAssignedShipperIdOrMerchantId(id, id, id);
+        boolean hasWalletTx = walletTransactionRepository != null && walletTransactionRepository.existsByMerchantId(id);
+        boolean hasTopups = driverWalletTopupRepository != null && driverWalletTopupRepository.existsByDriverId(id);
+        boolean hasAttendance = attendanceRecordRepository != null && attendanceRecordRepository.existsByUserId(id);
+        boolean hasPayroll = payrollRecordRepository != null && payrollRecordRepository.existsByUserId(id);
+
+        var walletOpt = merchantWalletRepository != null ? merchantWalletRepository.findByMerchantId(id) : Optional.<vn.rikkei.post.entity.MerchantWallet>empty();
+        boolean hasNonZeroWallet = walletOpt.isPresent() && (
+                (walletOpt.get().getAvailableBalance() != null && walletOpt.get().getAvailableBalance().compareTo(BigDecimal.ZERO) > 0)
+                        || (walletOpt.get().getHoldingCodBalance() != null && walletOpt.get().getHoldingCodBalance().compareTo(BigDecimal.ZERO) > 0));
+
+        if (!hasHistoricalOrders && !hasWalletTx && !hasTopups && !hasAttendance && !hasPayroll && !hasNonZeroWallet) {
+            walletOpt.ifPresent(w -> merchantWalletRepository.delete(w));
+            userRepository.delete(user);
+        } else {
+            long nowMs = System.currentTimeMillis();
+            String archivedPhone = "D" + id + "_" + (nowMs % 100000L);
+            if (archivedPhone.length() > 15) archivedPhone = archivedPhone.substring(0, 15);
+            user.setUsername("del_" + id + "_" + (nowMs % 1000000L));
+            user.setPhoneNumber(archivedPhone);
+            user.setEmail("deleted_" + id + "_" + nowMs + "@deleted.local");
+            user.setIsActive(false);
+            user.setApprovalStatus("DELETED");
+            user.setRoles(new HashSet<>());
+            userRepository.save(user);
+        }
     }
 
     private void checkAccessPermission(User target, CustomUserDetails currentUser) {
@@ -423,6 +499,39 @@ public class StaffManagementServiceImpl implements StaffManagementService {
         boolean isFaceEnrolled = faceOpt.isPresent() && faceOpt.get().getFacePhotoUrl() != null && !faceOpt.get().getFacePhotoUrl().isBlank();
         String facePhotoUrl = isFaceEnrolled ? faceOpt.get().getFacePhotoUrl() : null;
 
+        EmployeeProfileDto empProfileDto = null;
+        if (employeeProfileRepository != null) {
+            empProfileDto = employeeProfileRepository.findByUserId(user.getId())
+                    .map(p -> EmployeeProfileDto.builder()
+                            .id(p.getId())
+                            .userId(user.getId())
+                            .username(user.getUsername())
+                            .fullName(user.getFullName())
+                            .phoneNumber(user.getPhoneNumber())
+                            .email(user.getEmail())
+                            .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
+                            .citizenId(p.getCitizenId())
+                            .dateOfBirth(p.getDateOfBirth())
+                            .permanentAddress(p.getPermanentAddress())
+                            .emergencyContactName(p.getEmergencyContactName())
+                            .emergencyContactPhone(p.getEmergencyContactPhone())
+                            .driverLicenseNumber(p.getDriverLicenseNumber())
+                            .driverLicenseClass(p.getDriverLicenseClass())
+                            .vehiclePlate(p.getVehiclePlate())
+                            .vehicleBrand(p.getVehicleBrand())
+                            .idCardFrontUrl(p.getIdCardFrontUrl())
+                            .idCardBackUrl(p.getIdCardBackUrl())
+                            .driverLicenseUrl(p.getDriverLicenseUrl())
+                            .criminalRecordUrl(p.getCriminalRecordUrl())
+                            .approvedBy(p.getApprovedBy())
+                            .approvedAt(p.getApprovedAt())
+                            .rejectionReason(p.getRejectionReason())
+                            .createdAt(p.getCreatedAt())
+                            .updatedAt(p.getUpdatedAt())
+                            .build())
+                    .orElse(null);
+        }
+
         return StaffUserResponse.builder()
                 .id(user.getId())
                 .username(user.getUsername())
@@ -435,6 +544,8 @@ public class StaffManagementServiceImpl implements StaffManagementService {
                 .assignedPostOfficeId(user.getAssignedPostOfficeId())
                 .postOfficeName(user.getPostOfficeName())
                 .isActive(user.getIsActive())
+                .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
+                .employeeProfile(empProfileDto)
                 .isFaceEnrolled(isFaceEnrolled)
                 .facePhotoUrl(facePhotoUrl)
                 .createdAt(user.getCreatedAt())

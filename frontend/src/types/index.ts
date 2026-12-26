@@ -100,7 +100,28 @@ export interface Order {
   totalFee: number;
   codAmount: number;
   paymentParty: 'SENDER' | 'RECEIVER';
-  serviceType: 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT';
+  serviceType: 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT' | 'INSTANT';
+  distanceKm?: number;
+  surgeAmount?: number;
+  surgeRuleSummary?: string;
+  driverCommissionAmount?: number;
+  instantDriverId?: number;
+  instantDriverName?: string;
+  instantDriverPhone?: string;
+  instantDriverAvatarUrl?: string;
+  instantDriverVehiclePlate?: string;
+  instantDriverVehicleBrand?: string;
+  instantDispatchStatus?:
+    | 'SEARCHING'
+    | 'WAITING_DRIVER'
+    | 'ASSIGNED'
+    | 'PICKED_UP'
+    | 'DELIVERED'
+    | 'RETURNING'
+    | 'RETURNED'
+    | 'NO_DRIVER'
+    | 'CANCELLED'
+    | string;
   pickupType?: 'DROP_OFF' | 'DOOR_PICKUP' | string;
   pickupFee?: number;
   routingCode: string;
@@ -254,8 +275,10 @@ export interface CreateOrderRequest {
   heightCm: number;
   codAmount: number;
   paymentParty: 'SENDER' | 'RECEIVER';
-  serviceType: 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT';
+  serviceType: 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT' | 'INSTANT';
   pickupType?: 'DROP_OFF' | 'DOOR_PICKUP';
+  distanceKm?: number;
+  paymentMethod?: 'CASH' | 'ONLINE' | 'WALLET' | string;
   notes?: string;
 }
 
@@ -351,9 +374,11 @@ export interface StaffUser {
   assignedPostOfficeId?: number;
   postOfficeName?: string;
   isActive: boolean;
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
   roles: string[];
   isFaceEnrolled?: boolean;
   facePhotoUrl?: string;
+  employeeProfile?: EmployeeProfile;
   createdAt?: string;
 }
 
@@ -1425,6 +1450,132 @@ export interface WithdrawalStatsResponse {
   dailyBreakdownInMonth: PeriodWithdrawalBucket[];
   monthlyBreakdownInYear: PeriodWithdrawalBucket[];
   yearlyBreakdown: PeriodWithdrawalBucket[];
+}
+
+// ==================== GIAO HÀNG HỎA TỐC (INSTANT) & HỒ SƠ NHÂN VIÊN ====================
+
+export interface InstantPricingConfig {
+  id?: number;
+  baseFare: number;
+  baseDistanceKm: number;
+  pricePerKm: number;
+  minFare: number;
+  driverCommissionRate: number;
+  isActive: boolean;
+  updatedAt?: string;
+}
+
+export interface PricingSurgeRule {
+  id: number;
+  name: string;
+  ruleType: 'WEATHER' | 'HOLIDAY' | 'PEAK_HOUR' | 'CUSTOM' | string;
+  adjustmentMode: 'MULTIPLIER' | 'FIXED_ADD' | string;
+  value: number;
+  provinceName?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PricingSurgeRuleRequest {
+  name: string;
+  ruleType: 'WEATHER' | 'HOLIDAY' | 'PEAK_HOUR' | 'CUSTOM' | string;
+  adjustmentMode: 'MULTIPLIER' | 'FIXED_ADD' | string;
+  value: number;
+  provinceName?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+  isActive?: boolean;
+}
+
+export interface InstantQuoteRequest {
+  senderLat?: number;
+  senderLng?: number;
+  receiverLat?: number;
+  receiverLng?: number;
+  distanceKm?: number;
+  provinceName?: string;
+  codAmount?: number;
+  itemValue?: number;
+}
+
+export interface InstantQuoteResponse {
+  distanceKm: number;
+  baseAmount: number;
+  surgeAmount: number;
+  surgeRuleSummary?: string;
+  appliedRules?: PricingSurgeRule[];
+  shippingFee: number;
+  codFee: number;
+  insuranceFee: number;
+  totalFee: number;
+  driverCommissionRate: number;
+  driverCommissionAmount: number;
+  driverNetAmount: number;
+  requiredDriverWalletBalance: number;
+}
+
+export interface EmployeeProfile {
+  id?: number;
+  userId: number;
+  username?: string;
+  fullName?: string;
+  phoneNumber?: string;
+  email?: string;
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | string;
+  roles?: string[];
+  citizenId?: string;
+  dateOfBirth?: string;
+  permanentAddress?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  driverLicenseNumber?: string;
+  driverLicenseClass?: string;
+  vehiclePlate?: string;
+  vehicleBrand?: string;
+  idCardFrontUrl?: string;
+  idCardBackUrl?: string;
+  driverLicenseUrl?: string;
+  criminalRecordUrl?: string;
+  approvedBy?: number;
+  approvedAt?: string;
+  rejectionReason?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface StaffProfileSummary {
+  userId: number;
+  username: string;
+  fullName: string;
+  phoneNumber?: string;
+  email?: string;
+  isActive: boolean;
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | string;
+  roles: string[];
+  managedProvinceId?: number;
+  managedProvinceName?: string;
+  assignedPostOfficeId?: number;
+  postOfficeName?: string;
+  employeeProfile?: EmployeeProfile | null;
+  profile?: EmployeeProfile | null;
+  citizenId?: string;
+  dateOfBirth?: string;
+  permanentAddress?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  driverLicenseNumber?: string;
+  driverLicenseClass?: string;
+  vehiclePlate?: string;
+  vehicleBrand?: string;
+  idCardFrontUrl?: string;
+  idCardBackUrl?: string;
+  driverLicenseUrl?: string;
+  criminalRecordUrl?: string;
+  rejectionReason?: string;
+  approvedAt?: string;
 }
 
 

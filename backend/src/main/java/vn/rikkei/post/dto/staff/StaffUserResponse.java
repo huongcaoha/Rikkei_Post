@@ -22,6 +22,8 @@ public class StaffUserResponse {
     private Long assignedPostOfficeId;
     private String postOfficeName;
     private Boolean isActive;
+    private String approvalStatus;
+    private EmployeeProfileDto employeeProfile;
     private Boolean isFaceEnrolled;
     private String facePhotoUrl;
     private LocalDateTime createdAt;

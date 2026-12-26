@@ -60,7 +60,8 @@ public class PayrollServiceImpl implements PayrollService {
         List<User> targetUsers = userRepository.findAll().stream()
                 .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
                 .filter(u -> u.getRoles().stream().anyMatch(r ->
-                        !r.getRoleName().equals("ROLE_MERCHANT") || u.getRoles().size() > 1
+                        !"ROLE_MERCHANT".equalsIgnoreCase(r.getRoleName())
+                        && !"ROLE_INSTANT_DRIVER".equalsIgnoreCase(r.getRoleName())
                 ))
                 .filter(u -> request.getWarehouseId() == null || request.getWarehouseId().equals(u.getAssignedPostOfficeId()))
                 .toList();

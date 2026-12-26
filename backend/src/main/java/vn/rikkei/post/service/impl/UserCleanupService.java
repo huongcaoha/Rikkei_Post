@@ -34,9 +34,13 @@ public class UserCleanupService {
         log.info("[UserCleanupService] Bắt đầu quét kiểm tra danh sách tài khoản chưa kích hoạt...");
         LocalDateTime threshold = LocalDateTime.now().minusMinutes(60);
 
-        List<User> expiredUsers = userRepository.findByIsActiveFalseAndCreatedAtBefore(threshold);
+        List<User> rawExpiredUsers = userRepository.findByIsActiveFalseAndCreatedAtBefore(threshold);
+        List<User> expiredUsers = rawExpiredUsers == null ? List.of() : rawExpiredUsers.stream()
+                .filter(u -> !"PENDING_APPROVAL".equalsIgnoreCase(u.getApprovalStatus())
+                        && !"REJECTED".equalsIgnoreCase(u.getApprovalStatus()))
+                .toList();
 
-        if (expiredUsers != null && !expiredUsers.isEmpty()) {
+        if (!expiredUsers.isEmpty()) {
             log.warn("[UserCleanupService] Phát hiện {} tài khoản chưa kích hoạt OTP quá 60 phút. Tiến hành xóa dọn dẹp...", expiredUsers.size());
             for (User user : expiredUsers) {
                 log.info("[UserCleanupService] Đang xóa tài khoản rác: ID={}, Username={}, Email={}, Ngày tạo={}",
