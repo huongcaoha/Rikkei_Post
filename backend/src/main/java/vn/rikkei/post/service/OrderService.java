@@ -31,4 +31,6 @@ public interface OrderService {
     OrderResponse cancelOrder(String trackingCode, String reason, CustomUserDetails currentUser);
     OrderResponse cancelOrderForMerchant(String trackingCode, String reason, Long merchantId, boolean isAdmin);
     Page<OrderResponse> getInstantDriverOrderHistory(Long driverId, String status, LocalDate startDate, LocalDate endDate, Pageable pageable);
+
+    OrderResponse getActiveInstantDriverOrder(Long driverId);
 }

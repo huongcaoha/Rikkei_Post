@@ -131,4 +131,21 @@ public class OrderController {
                 targetDriverId, status, startDate, endDate, pageRequest);
         return ResponseEntity.ok(ApiResponse.success(history, "Lấy lịch sử đơn hàng Hỏa tốc thành công"));
     }
+
+    @GetMapping("/instant-driver/active")
+    @PreAuthorize("hasAnyRole('INSTANT_DRIVER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<OrderResponse>> getActiveInstantDriverOrder(
+            @RequestParam(required = false) Long driverId,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        boolean isAdmin = userDetails != null && userDetails.getAuthorities() != null
+                && userDetails.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equalsIgnoreCase(a.getAuthority()));
+        Long targetDriverId = (isAdmin && driverId != null)
+                ? driverId
+                : (userDetails != null ? userDetails.getId() : null);
+        OrderResponse active = orderService.getActiveInstantDriverOrder(targetDriverId);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+                .header("Pragma", "no-cache")
+                .body(ApiResponse.success(active, "Đồng bộ đơn hàng đang thực hiện thành công"));
+    }
 }

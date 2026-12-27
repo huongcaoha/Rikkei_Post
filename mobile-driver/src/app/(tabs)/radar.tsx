@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
+  FlatList,
   Modal,
   Platform,
   RefreshControl,
@@ -16,14 +18,16 @@ import { Camera, CameraView } from 'expo-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
-  Camera as CameraIcon,
   CheckCircle2,
   Clock,
   MapPin,
   Navigation,
+  Package,
   Power,
   Radio,
+  RefreshCw,
   ShieldCheck,
+  Sun,
   Wallet,
   XCircle,
 } from 'lucide-react-native';
@@ -37,6 +41,7 @@ import {
   getWalletSummary,
   submitInstantDriverFaceCheckIn,
 } from '../../services/api';
+import { isDriverCancelLockedNow } from '../../services/driverAppHelpers';
 import {
   calculateCommissionBreakdown,
   calculateInstantCashFlow,
@@ -45,12 +50,16 @@ import {
   LOW_WALLET_WARNING_THRESHOLD_VND,
 } from '../../services/instantOrderLogic';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
-import { InstantDriverAttendanceDto, LivenessChallengeResponse, WalletResponse } from '../../types';
+import { InstantDriverAttendanceDto, LivenessChallengeResponse, WaitingOrderSummary, WalletResponse } from '../../types';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
+
+const SCREEN_WIDTH = Dimensions.get('window').width;
+const WAITING_CARD_WIDTH = Math.max(250, SCREEN_WIDTH - 64);
+const WAITING_CARD_SNAP = WAITING_CARD_WIDTH + 10;
 
 export default function RadarScreen() {
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const {
     isOnline,
     isTogglingOnline,
@@ -59,28 +68,86 @@ export default function RadarScreen() {
     location,
     offerState,
     activeOrder,
+    waitingOrders,
+    loadingWaitingOrders,
+    claimingOrderId,
     toggleOnline,
     acceptCurrentOffer,
     rejectCurrentOffer,
     dismissOfferResult,
     refreshLocationOnce,
+    refreshWaitingOrders,
+    syncActiveOrder,
+    claimOrder,
   } = useDriverDispatch();
 
   const [wallet, setWallet] = useState<WalletResponse | null>(null);
   const [todayCheckIn, setTodayCheckIn] = useState<InstantDriverAttendanceDto | null>(null);
   const [faceModalOpen, setFaceModalOpen] = useState(false);
+  const [mountCameraView, setMountCameraView] = useState(false);
+  const [cameraSessionKey, setCameraSessionKey] = useState(0);
   const [verifyingFace, setVerifyingFace] = useState(false);
   const [ekycRunning, setEkycRunning] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
+  const [cameraMountErr, setCameraMountErr] = useState<string | null>(null);
+  const [gearReady, setGearReady] = useState(true);
+  const [fillLightOn, setFillLightOn] = useState(true);
+  const [selectedWaitingOrderId, setSelectedWaitingOrderId] = useState<number | null>(null);
   const [challenge, setChallenge] = useState<LivenessChallengeResponse | null>(null);
   const [activeStepIdx, setActiveStepIdx] = useState<number>(0);
   const [capturedCount, setCapturedCount] = useState<number>(0);
   const [faceError, setFaceError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [activeWaitingIdx, setActiveWaitingIdx] = useState(0);
+  const [confirmingOfferOrderId, setConfirmingOfferOrderId] = useState<number | null>(null);
 
   const cameraRef = useRef<CameraView | null>(null);
+  const waitingFlatListRef = useRef<FlatList<WaitingOrderSummary> | null>(null);
   const modalOpenRef = useRef(false);
   modalOpenRef.current = faceModalOpen;
+
+  const closeEkycModalCleanly = useCallback(() => {
+    setMountCameraView(false);
+    cameraRef.current = null;
+    setFaceModalOpen(false);
+    setEkycRunning(false);
+    setVerifyingFace(false);
+    setCameraReady(false);
+  }, []);
+
+  // Reset camera & check-in state across account logout / switch to prevent Camera2 session lockup
+  useEffect(() => {
+    closeEkycModalCleanly();
+    setChallenge(null);
+    setTodayCheckIn(null);
+    setSelectedWaitingOrderId(null);
+    setFaceError(null);
+    setCameraMountErr(null);
+  }, [user?.userId, closeEkycModalCleanly]);
+
+  // Mount CameraView slightly after RN Modal transition & release immediately when modal closes
+  useEffect(() => {
+    if (!faceModalOpen) {
+      setMountCameraView(false);
+      cameraRef.current = null;
+      return;
+    }
+    const timer = setTimeout(() => {
+      setMountCameraView(true);
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      setMountCameraView(false);
+      cameraRef.current = null;
+    };
+  }, [faceModalOpen, cameraSessionKey]);
+
+  // Fallback unlock in case some Android Expo Go devices omit onCameraReady callback
+  useEffect(() => {
+    if (!faceModalOpen || !mountCameraView || cameraReady) return;
+    const t = setTimeout(() => setCameraReady(true), 1400);
+    return () => clearTimeout(t);
+  }, [faceModalOpen, mountCameraView, cameraReady]);
 
   const loadWalletAndCheckIn = useCallback(async () => {
     try {
@@ -104,24 +171,46 @@ export default function RadarScreen() {
   useFocusEffect(
     useCallback(() => {
       loadWalletAndCheckIn();
-    }, [loadWalletAndCheckIn])
+      void syncActiveOrder();
+      void refreshUser();
+      void refreshWaitingOrders();
+      return () => {
+        closeEkycModalCleanly();
+      };
+    }, [loadWalletAndCheckIn, syncActiveOrder, refreshUser, refreshWaitingOrders, closeEkycModalCleanly])
   );
+
+  useEffect(() => {
+    if (waitingOrders.length === 0) {
+      setActiveWaitingIdx(0);
+    } else if (activeWaitingIdx >= waitingOrders.length) {
+      setActiveWaitingIdx(waitingOrders.length - 1);
+    }
+  }, [waitingOrders.length, activeWaitingIdx]);
 
   const toggleTransitionLoading =
     verifyingFace || ekycRunning || isTogglingOnline || (isOnline && wsStatus === 'CONNECTING');
 
   const prepareBankingEkycModal = async () => {
     setFaceError(null);
+    setCameraMountErr(null);
     setActiveStepIdx(0);
     setCapturedCount(0);
     setCameraReady(false);
+    setMountCameraView(false);
+    cameraRef.current = null;
 
-    const camPerm = await Camera.requestCameraPermissionsAsync();
+    const existingPerm = await Camera.getCameraPermissionsAsync();
+    const camPerm =
+      existingPerm.status === 'granted'
+        ? existingPerm
+        : await Camera.requestCameraPermissionsAsync();
     if (camPerm.status !== 'granted' && Platform.OS !== 'web') {
-      Alert.alert('Cần quyền Camera', 'Vui lòng cấp quyền Camera để thực hiện xác thực khuôn mặt eKYC.');
+      Alert.alert('Cần quyền Camera', 'Vui lòng cấp quyền Camera để thực hiện check-in vào ca.');
       return;
     }
 
+    setCameraSessionKey((prev) => prev + 1);
     setFaceModalOpen(true);
     void refreshLocationOnce();
     try {
@@ -129,9 +218,11 @@ export default function RadarScreen() {
       setChallenge(ch);
     } catch (err) {
       setChallenge(null);
-      setFaceError(extractApiErrorMessage(err, 'Không thể khởi tạo thử thách eKYC từ máy chủ.'));
+      setFaceError(extractApiErrorMessage(err, 'Không thể khởi tạo phiên check-in vào ca từ máy chủ.'));
     }
   };
+
+  const isCancelLocked = isDriverCancelLockedNow(user?.driverCancelLockedUntil);
 
   const handleToggleOnlineWithFaceGate = async () => {
     if (toggleTransitionLoading) return;
@@ -139,11 +230,22 @@ export default function RadarScreen() {
       await toggleOnline();
       return;
     }
+    if (isCancelLocked) {
+      Alert.alert(
+        'Tài khoản tạm khóa nhận đơn',
+        'Bạn đã hủy đơn lần thứ 6 trong ngày. Hệ thống khóa nhận đơn đến 00:00 ngày mai và sẽ tự động mở lại sang ngày mới.'
+      );
+      return;
+    }
     await prepareBankingEkycModal();
   };
 
   const handleStartEkycAndCheckIn = async () => {
     if (verifyingFace || ekycRunning) return;
+    if (!gearReady) {
+      setFaceError('Vui lòng xác nhận đã chuẩn bị đầy đủ đồng phục, túi giữ nhiệt & phương tiện trước ca.');
+      return;
+    }
     setFaceError(null);
 
     let activeChallenge = challenge;
@@ -152,13 +254,13 @@ export default function RadarScreen() {
         activeChallenge = await getAttendanceLivenessChallenge();
         setChallenge(activeChallenge);
       } catch (err) {
-        setFaceError(extractApiErrorMessage(err, 'Không thể tải phiên thử thách eKYC.'));
+        setFaceError(extractApiErrorMessage(err, 'Không thể tải thử thách xác thực vào ca.'));
         return;
       }
     }
 
     if (!cameraRef.current) {
-      setFaceError('Camera chưa sẵn sàng. Vui lòng đợi 1 giây rồi thử lại.');
+      setFaceError('Camera chưa khởi tạo xong. Vui lòng đợi 1 giây rồi thử lại.');
       return;
     }
 
@@ -171,17 +273,18 @@ export default function RadarScreen() {
         }
         const step = activeChallenge.steps[i];
         setActiveStepIdx(i);
-        await new Promise((resolve) => setTimeout(resolve, Math.max(950, step.durationMs)));
+        // Smooth Shopee-style pause before snapshot so driver completes head pose naturally
+        await new Promise((resolve) => setTimeout(resolve, Math.max(850, step.durationMs)));
         if (!modalOpenRef.current || !cameraRef.current) {
           return;
         }
         const snap = await cameraRef.current.takePictureAsync({
           base64: true,
-          quality: 0.42,
+          quality: 0.45,
           shutterSound: false,
         });
         if (!snap?.base64) {
-          throw new Error('Không thể thu khung hình từ camera trước. Vui lòng thử lại.');
+          throw new Error('Không thể chụp khung hình từ camera trước. Vui lòng thử lại.');
         }
         frames.push(`data:image/jpeg;base64,${snap.base64}`);
         setCapturedCount(i + 1);
@@ -195,13 +298,14 @@ export default function RadarScreen() {
         livenessFrames: frames,
         lat: freshLoc.lat,
         lng: freshLoc.lng,
+        notes: 'Check-in vào ca (Shopee Driver eKYC) | Đồng phục & túi giữ nhiệt sẵn sàng',
       });
 
       setTodayCheckIn(att);
-      setFaceModalOpen(false);
+      closeEkycModalCleanly();
       Alert.alert(
-        'Xác thực eKYC thành công',
-        `Thực thể sống hợp lệ • Độ khớp FaceID: ${att.faceMatchConfidence ?? '--'}%. Radar đã sẵn sàng nhận đơn.`
+        'Vào ca thành công!',
+        `Xác thực eKYC hợp lệ • Độ khớp FaceID: ${att.faceMatchConfidence ?? '--'}%. Radar đang mở nhận đơn.`
       );
       if (!isOnline) {
         await toggleOnline();
@@ -210,7 +314,7 @@ export default function RadarScreen() {
       setFaceError(
         extractApiErrorMessage(
           err,
-          'Xác thực eKYC thất bại. Vui lòng làm đúng theo hướng dẫn cử động và giữ khuôn mặt rõ nét.'
+          'Check-in vào ca thất bại. Vui lòng giữ mặt ở chính giữa khung oval, bật Trợ sáng nếu phòng hơi tối và cử động nhẹ ở bước 2.'
         )
       );
       setCapturedCount(0);
@@ -226,6 +330,81 @@ export default function RadarScreen() {
       setVerifyingFace(false);
     }
   };
+
+  const handleManualClaimWaitingOrder = async (
+    orderId: number,
+    trackingCode: string,
+    pickupDistanceKm: number,
+    itemName?: string,
+    actualWeightGram?: number,
+    driverNetAmount?: number
+  ) => {
+    if (!isOnline) {
+      Alert.alert(
+        'Vui lòng bật Radar trước',
+        'Hãy check-in vào ca và bật Radar trực tuyến trước khi nhận đơn Hỏa tốc.'
+      );
+      return;
+    }
+    if (activeOrder && activeOrder.status !== 'DELIVERED' && activeOrder.status !== 'RETURNED') {
+      Alert.alert(
+        'Bạn đang có đơn chưa hoàn tất',
+        `Vui lòng hoàn thành đơn #${activeOrder.trackingCode} trước khi nhận thêm đơn mới.`
+      );
+      return;
+    }
+
+    const performClaim = async () => {
+      const ok = await claimOrder(orderId);
+      if (ok) {
+        Alert.alert('Đã nhận đơn chờ!', `Đơn #${trackingCode} đã được gán cho bạn.`, [
+          { text: 'Mở đơn ngay', onPress: () => router.push('/(tabs)/active-order') },
+        ]);
+      }
+    };
+
+    const goodsInfo =
+      itemName || actualWeightGram
+        ? `\nHàng hóa: ${itemName || 'Bưu phẩm'}${actualWeightGram ? ` (${(actualWeightGram / 1000).toFixed(1)} kg)` : ''}`
+        : '';
+    const incomeInfo =
+      typeof driverNetAmount === 'number' && driverNetAmount > 0
+        ? `\nThu nhập dự kiến: ${formatVnd(driverNetAmount)}`
+        : '';
+    const distanceWarning =
+      pickupDistanceKm > 3.0
+        ? `Shop lấy hàng đang cách bạn ${pickupDistanceKm.toFixed(1)} km (ngoài bán kính 3km).`
+        : `Shop lấy hàng cách bạn ${pickupDistanceKm.toFixed(1)} km.`;
+
+    const msg = `${distanceWarning}${goodsInfo}${incomeInfo}\n\nBạn có chắc chắn muốn nhận đơn #${trackingCode} này không?`;
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(msg)) {
+        await performClaim();
+      }
+      return;
+    }
+
+    Alert.alert(
+      pickupDistanceKm > 3.0 ? 'Xác nhận nhận đơn hơi xa?' : 'Xác nhận nhận đơn Hỏa tốc?',
+      msg,
+      [
+        { text: 'Hủy / Để sau', style: 'cancel' },
+        {
+          text: 'Xác nhận nhận đơn',
+          onPress: () => {
+            void performClaim();
+          },
+        },
+      ]
+    );
+  };
+
+  useEffect(() => {
+    if (offerState.status !== 'OFFERING') {
+      setConfirmingOfferOrderId(null);
+    }
+  }, [offerState.status, offerState.offer?.orderId]);
 
   // Navigate to active order automatically when offer is confirmed
   useEffect(() => {
@@ -280,7 +459,9 @@ export default function RadarScreen() {
             onRefresh={() => {
               setRefreshing(true);
               loadWalletAndCheckIn();
-              refreshLocationOnce();
+              void syncActiveOrder();
+              void refreshUser();
+              void refreshLocationOnce().then((loc) => refreshWaitingOrders(loc));
             }}
           />
         }
@@ -339,6 +520,21 @@ export default function RadarScreen() {
           </View>
         </View>
 
+        {/* Daily Cancel Lock Banner */}
+        {isCancelLocked && (
+          <View style={styles.lockBanner}>
+            <AlertTriangle size={18} color="#991B1B" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.lockBannerTitle}>
+                Tài khoản tạm khóa nhận đơn đến hết hôm nay
+              </Text>
+              <Text style={styles.lockBannerDesc}>
+                Bạn đã hủy {user?.driverDailyCancelCount ?? 6}/5 đơn tối đa trong ngày. Tài khoản sẽ tự mở lại vào 00:00 ngày mai.
+              </Text>
+            </View>
+          </View>
+        )}
+
         {/* Low balance warning */}
         {isLowBalance && (
           <TouchableOpacity
@@ -387,11 +583,11 @@ export default function RadarScreen() {
             isOnline ? styles.faceBannerOk : styles.faceBannerNeed,
           ]}
           onPress={() => {
-            if (!isOnline && !toggleTransitionLoading) {
+            if (!isOnline && !toggleTransitionLoading && !isCancelLocked) {
               void prepareBankingEkycModal();
             }
           }}
-          disabled={isOnline || toggleTransitionLoading}
+          disabled={isOnline || toggleTransitionLoading || isCancelLocked}
         >
           <ShieldCheck
             size={18}
@@ -473,7 +669,7 @@ export default function RadarScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Interactive Street Map (Expanded Viewport) */}
+        {/* Interactive Street Map (Expanded Viewport + Waiting Order Pins) */}
         <View style={styles.mapSection}>
           <DriverMapView
             driverLocation={{
@@ -481,28 +677,244 @@ export default function RadarScreen() {
               lng: location.lng,
               label: hasRealGps ? 'Vị trí GPS của bạn' : 'Đang dò vị trí GPS...',
             }}
-            height={420}
+            waitingOrders={waitingOrders.map((w) => ({
+              orderId: w.orderId,
+              trackingCode: w.trackingCode,
+              lat: w.pickupLat,
+              lng: w.pickupLng,
+              pickupDistanceKm: w.pickupDistanceKm,
+              driverNetAmount: w.driverNetAmount,
+              pickupAddress: w.pickupAddress,
+            }))}
+            height={380}
             onRecenterPress={() => {
-              void refreshLocationOnce();
+              void refreshLocationOnce().then((loc) => refreshWaitingOrders(loc));
+            }}
+            onSelectWaitingOrder={(orderId) => {
+              setSelectedWaitingOrderId(orderId);
+              const idx = waitingOrders.findIndex((item) => item.orderId === orderId);
+              if (idx >= 0) {
+                setActiveWaitingIdx(idx);
+                waitingFlatListRef.current?.scrollToIndex({ index: idx, animated: true });
+              }
             }}
           />
         </View>
+
+        {/* Bottom Horizontal Swipeable Waiting Orders Strip */}
+        <View style={styles.waitingCard}>
+          <View style={styles.waitingHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <Package size={15} color={COLORS.amber} />
+              <Text style={styles.waitingTitle}>
+                Đơn chờ khu vực ({waitingOrders.length})
+              </Text>
+              {waitingOrders.length > 0 && (
+                <View style={styles.waitingPagePill}>
+                  <Text style={styles.waitingPageText}>
+                    {Math.min(activeWaitingIdx + 1, waitingOrders.length)}/{waitingOrders.length}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <TouchableOpacity
+              onPress={() => void refreshWaitingOrders()}
+              style={styles.waitingRefreshBtn}
+              disabled={loadingWaitingOrders}
+            >
+              {loadingWaitingOrders ? (
+                <ActivityIndicator size="small" color={COLORS.secondary} />
+              ) : (
+                <RefreshCw size={12} color={COLORS.secondary} />
+              )}
+              <Text style={styles.waitingRefreshText}>Làm mới</Text>
+            </TouchableOpacity>
+          </View>
+
+          {waitingOrders.length === 0 ? (
+            <Text style={styles.waitingEmpty}>
+              Chưa có đơn chờ. Khi có đơn mới hoặc chưa có xế gần shop, ghim cam 📦 sẽ hiển thị tại đây.
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.waitingSwipeHint}>
+                Vuốt trái / phải để lướt từng đơn và chạm Nhận đơn (Khóa bi quan chống trùng)
+              </Text>
+              <FlatList
+                ref={waitingFlatListRef}
+                data={waitingOrders}
+                keyExtractor={(item) => String(item.orderId)}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                snapToInterval={WAITING_CARD_SNAP}
+                decelerationRate="fast"
+                contentContainerStyle={{ gap: 10, paddingTop: 4 }}
+                getItemLayout={(_, index) => ({
+                  length: WAITING_CARD_SNAP,
+                  offset: WAITING_CARD_SNAP * index,
+                  index,
+                })}
+                onScrollToIndexFailed={() => {}}
+                onMomentumScrollEnd={(e) => {
+                  const nextIdx = Math.round(e.nativeEvent.contentOffset.x / WAITING_CARD_SNAP);
+                  if (nextIdx >= 0 && nextIdx < waitingOrders.length) {
+                    setActiveWaitingIdx(nextIdx);
+                    setSelectedWaitingOrderId(waitingOrders[nextIdx].orderId);
+                  }
+                }}
+                renderItem={({ item: wo }) => {
+                  const isSelected = selectedWaitingOrderId === wo.orderId;
+                  const isClaiming = claimingOrderId === wo.orderId;
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.92}
+                      onPress={() => setSelectedWaitingOrderId(wo.orderId)}
+                      style={[
+                        styles.waitingSwipeItem,
+                        { width: WAITING_CARD_WIDTH },
+                        isSelected && styles.waitingItemSelected,
+                      ]}
+                    >
+                      <View style={styles.waitingItemTop}>
+                        <Text style={styles.waitingCode}>#{wo.trackingCode}</Text>
+                        <View style={styles.waitingDistPill}>
+                          <Text style={styles.waitingDistText}>
+                            Cách {wo.pickupDistanceKm.toFixed(1)} km
+                          </Text>
+                        </View>
+                      </View>
+                      {(wo.itemName || wo.actualWeightGram) && (
+                        <Text style={styles.waitingGoodsText} numberOfLines={1}>
+                          📦 {wo.itemName || 'Bưu phẩm'}
+                          {wo.actualWeightGram ? ` (${(wo.actualWeightGram / 1000).toFixed(1)} kg)` : ''}
+                        </Text>
+                      )}
+                      <Text style={styles.waitingAddr} numberOfLines={1}>
+                        Lấy: {wo.pickupAddress}
+                      </Text>
+                      <Text style={styles.waitingAddr} numberOfLines={1}>
+                        Giao: {wo.dropoffAddress}
+                      </Text>
+                      <View style={styles.waitingFooter}>
+                        <View>
+                          <Text style={styles.waitingMeta}>
+                            Giao {wo.distanceKm.toFixed(1)} km • {wo.paymentMethod || 'CASH'}
+                          </Text>
+                          <Text style={styles.waitingIncome}>
+                            Thu nhập: {formatVnd(wo.driverNetAmount)}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.claimBtn,
+                            (isClaiming || claimingOrderId !== null || isCancelLocked) &&
+                              styles.btnDisabled,
+                          ]}
+                          onPress={() =>
+                            void handleManualClaimWaitingOrder(
+                              wo.orderId,
+                              wo.trackingCode,
+                              wo.pickupDistanceKm,
+                              wo.itemName,
+                              wo.actualWeightGram,
+                              wo.driverNetAmount
+                            )
+                          }
+                          disabled={isClaiming || claimingOrderId !== null || isCancelLocked}
+                        >
+                          {isClaiming ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Text style={styles.claimBtnText}>Nhận đơn</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </>
+          )}
+        </View>
       </ScrollView>
 
-      {/* Banking-Style eKYC Live Camera Check-in Modal */}
-      <Modal visible={faceModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={{ alignItems: 'center', gap: 6 }}>
-              <View style={styles.ekycBadge}>
-                <ShieldCheck size={14} color={COLORS.emerald} />
-                <Text style={styles.ekycBadgeText}>eKYC Chuẩn Ngân Hàng • Chống giả mạo ảnh</Text>
+      {/* Shopee Driver-Style Shift Check-in Modal */}
+      <Modal
+        visible={faceModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={closeEkycModalCleanly}
+      >
+        <View
+          style={[
+            styles.modalBackdrop,
+            fillLightOn && { backgroundColor: 'rgba(255, 255, 255, 0.94)' },
+          ]}
+        >
+          <View
+            style={[
+              styles.modalCard,
+              fillLightOn && { borderWidth: 2, borderColor: '#FDE68A' },
+            ]}
+          >
+            <View style={{ alignItems: 'center', gap: 5 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={styles.ekycBadge}>
+                  <ShieldCheck size={14} color={COLORS.emerald} />
+                  <Text style={styles.ekycBadgeText}>Check-in vào ca • eKYC Chống ảnh giả</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setFillLightOn((v) => !v)}
+                  style={[
+                    styles.fillLightBtn,
+                    fillLightOn && styles.fillLightBtnOn,
+                  ]}
+                >
+                  <Sun size={12} color={fillLightOn ? '#92400E' : COLORS.textMuted} />
+                  <Text
+                    style={[
+                      styles.fillLightText,
+                      fillLightOn && { color: '#92400E' },
+                    ]}
+                  >
+                    {fillLightOn ? 'Trợ sáng: BẬT' : 'Trợ sáng'}
+                  </Text>
+                </TouchableOpacity>
               </View>
-              <Text style={styles.resultTitle}>Xác thực thực thể sống trước ca</Text>
+              <Text style={styles.resultTitle}>Xác thực vào ca Tài xế Hỏa tốc</Text>
               <Text style={styles.resultSub}>
                 {challenge?.steps?.[activeStepIdx]?.instruction ||
-                  'Đưa khuôn mặt vào khung oval và thực hiện theo hướng dẫn 3 bước.'}
+                  'Đưa khuôn mặt vào khung oval, giữ nơi đủ sáng.'}
               </Text>
+            </View>
+
+            {/* Shopee Pre-Shift Readiness Checklist */}
+            <View style={styles.shiftChecklistCard}>
+              <View style={styles.shiftCheckRow}>
+                <MapPin size={14} color={hasRealGps ? COLORS.emerald : COLORS.amber} />
+                <Text style={styles.shiftCheckText} numberOfLines={1}>
+                  {hasRealGps
+                    ? `GPS thực tế: ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`
+                    : 'Đang lấy tọa độ GPS thực tế...'}
+                </Text>
+                <TouchableOpacity onPress={() => void refreshLocationOnce()} hitSlop={8}>
+                  <Text style={styles.shiftRefreshGps}>Làm mới</Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={styles.shiftCheckRow}
+                onPress={() => setGearReady((prev) => !prev)}
+                disabled={ekycRunning || verifyingFace}
+              >
+                <CheckCircle2 size={14} color={gearReady ? COLORS.emerald : COLORS.textLight} />
+                <Text style={styles.shiftCheckText}>
+                  Đã chuẩn bị đồng phục, túi giữ nhiệt &amp; xe sẵn sàng
+                </Text>
+                <Text style={[styles.shiftStatusTag, { color: gearReady ? COLORS.emerald : COLORS.amber }]}>
+                  {gearReady ? 'Sẵn sàng' : 'Chưa xác nhận'}
+                </Text>
+              </TouchableOpacity>
             </View>
 
             {/* Live Oval Front Camera Viewfinder */}
@@ -519,28 +931,43 @@ export default function RadarScreen() {
                   },
                 ]}
               >
-                {faceModalOpen && (
+                {faceModalOpen && mountCameraView && (
                   <CameraView
+                    key={cameraSessionKey}
                     ref={cameraRef}
                     style={styles.ekycCamera}
                     facing="front"
+                    mirror
+                    animateShutter={false}
                     onCameraReady={() => setCameraReady(true)}
+                    onMountError={(e) => {
+                      setCameraMountErr(e?.message || 'Không thể khởi chạy Camera trước');
+                    }}
                   />
+                )}
+                {(!mountCameraView || cameraMountErr) && (
+                  <View style={styles.ekycErrorOverlay}>
+                    {cameraMountErr ? (
+                      <Text style={styles.ekycOverlayText}>{cameraMountErr}</Text>
+                    ) : (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    )}
+                  </View>
                 )}
                 {(verifyingFace || ekycRunning) && (
                   <View style={styles.ekycOverlayBar}>
                     <ActivityIndicator size="small" color="#FFFFFF" />
                     <Text style={styles.ekycOverlayText}>
                       {verifyingFace
-                        ? 'Đang đối chiếu eKYC...'
-                        : `Bước ${activeStepIdx + 1}/${challenge?.steps?.length ?? 3} • Giữ mặt trong khung`}
+                        ? 'Đang đối chiếu khuôn mặt...'
+                        : `Bước ${activeStepIdx + 1}/${challenge?.steps?.length ?? 2} • Giữ mặt trong khung`}
                     </Text>
                   </View>
                 )}
               </View>
             </View>
 
-            {/* 3-Step Progress Pills */}
+            {/* Fast 2-Step Shopee Progress Pills */}
             {challenge?.steps && (
               <View style={styles.ekycStepsRow}>
                 {challenge.steps.map((s, idx) => {
@@ -561,7 +988,16 @@ export default function RadarScreen() {
                           (done || active) && { color: '#FFFFFF' },
                         ]}
                       >
-                        B{s.stepIndex}: {s.code === 'STRAIGHT' ? 'Thẳng' : s.code === 'TURN_LEFT' ? 'Trái' : s.code === 'TURN_RIGHT' ? 'Phải' : s.code === 'LOOK_CLOSE' ? 'Gần' : 'Cười'}
+                        B{s.stepIndex}:{' '}
+                        {s.code === 'STRAIGHT'
+                          ? 'Nhìn thẳng'
+                          : s.code === 'TURN_LEFT'
+                            ? 'Quay trái'
+                            : s.code === 'TURN_RIGHT'
+                              ? 'Quay phải'
+                              : s.code === 'LOOK_CLOSE'
+                                ? 'Đưa lại gần'
+                                : 'Cười / gật đầu'}
                       </Text>
                     </View>
                   );
@@ -578,7 +1014,7 @@ export default function RadarScreen() {
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
               <TouchableOpacity
                 style={styles.rejectBtn}
-                onPress={() => setFaceModalOpen(false)}
+                onPress={closeEkycModalCleanly}
                 disabled={verifyingFace}
               >
                 <Text style={styles.rejectText}>Để sau</Text>
@@ -597,7 +1033,7 @@ export default function RadarScreen() {
                 ) : (
                   <Text style={styles.acceptText}>
                     {cameraReady || Platform.OS === 'web'
-                      ? 'Bắt đầu quét eKYC'
+                      ? 'Check-in vào ca'
                       : 'Đang mở Camera...'}
                   </Text>
                 )}
@@ -655,6 +1091,14 @@ export default function RadarScreen() {
                     <Text style={styles.offerTracking}>
                       #{currentOffer.trackingCode} • {currentOffer.distanceKm.toFixed(2)} km
                     </Text>
+                    {(currentOffer.itemName || currentOffer.actualWeightGram) && (
+                      <Text style={styles.offerGoodsMeta}>
+                        📦 {currentOffer.itemName || 'Bưu phẩm'}
+                        {currentOffer.actualWeightGram
+                          ? ` • Nặng ${(currentOffer.actualWeightGram / 1000).toFixed(1)} kg (${currentOffer.actualWeightGram}g)`
+                          : ''}
+                      </Text>
+                    )}
                   </View>
 
                   <View style={styles.routeBox}>
@@ -726,31 +1170,60 @@ export default function RadarScreen() {
                     </Text>
                   )}
 
-                  <View style={styles.offerActions}>
-                    <TouchableOpacity
-                      style={styles.rejectBtn}
-                      onPress={rejectCurrentOffer}
-                      disabled={offerState.status === 'ACCEPTING'}
-                    >
-                      <Text style={styles.rejectText}>Từ chối</Text>
-                    </TouchableOpacity>
+                  {confirmingOfferOrderId === currentOffer.orderId && offerState.status === 'OFFERING' ? (
+                    <View style={styles.confirmAcceptBox}>
+                      <Text style={styles.confirmAcceptText}>
+                        Xác nhận chắc chắn nhận đơn #{currentOffer.trackingCode}? (Còn {offerState.remainingSeconds}s)
+                      </Text>
+                      <View style={styles.offerActions}>
+                        <TouchableOpacity
+                          style={styles.rejectBtn}
+                          onPress={() => setConfirmingOfferOrderId(null)}
+                        >
+                          <Text style={styles.rejectText}>Quay lại</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.acceptBtn}
+                          onPress={() => {
+                            setConfirmingOfferOrderId(null);
+                            acceptCurrentOffer();
+                          }}
+                        >
+                          <Text style={styles.acceptText}>Chắc chắn nhận</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.offerActions}>
+                      <TouchableOpacity
+                        style={styles.rejectBtn}
+                        onPress={rejectCurrentOffer}
+                        disabled={offerState.status === 'ACCEPTING'}
+                      >
+                        <Text style={styles.rejectText}>Từ chối</Text>
+                      </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={[
-                        styles.acceptBtn,
-                        (offerState.status === 'ACCEPTING' || !canAffordOffer) &&
-                          styles.btnDisabled,
-                      ]}
-                      onPress={acceptCurrentOffer}
-                      disabled={offerState.status === 'ACCEPTING' || !canAffordOffer}
-                    >
-                      {offerState.status === 'ACCEPTING' ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.acceptText}>Nhận đơn ngay</Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
+                      <TouchableOpacity
+                        style={[
+                          styles.acceptBtn,
+                          (offerState.status === 'ACCEPTING' || !canAffordOffer) &&
+                            styles.btnDisabled,
+                        ]}
+                        onPress={() => {
+                          if (offerState.status === 'OFFERING') {
+                            setConfirmingOfferOrderId(currentOffer.orderId);
+                          }
+                        }}
+                        disabled={offerState.status === 'ACCEPTING' || !canAffordOffer}
+                      >
+                        {offerState.status === 'ACCEPTING' ? (
+                          <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.acceptText}>Nhận đơn ngay</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </>
               )}
           </View>
@@ -1238,5 +1711,234 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     color: COLORS.textMuted,
+  },
+  shiftChecklistCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  shiftCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  shiftCheckText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  shiftRefreshGps: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.secondary,
+  },
+  shiftStatusTag: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  ekycErrorOverlay: {
+    position: 'absolute',
+    inset: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 12,
+  },
+  fillLightBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  fillLightBtnOn: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#FCD34D',
+  },
+  fillLightText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: COLORS.textMuted,
+  },
+  waitingCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+  },
+  waitingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  waitingTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  waitingRefreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: '#EFF6FF',
+  },
+  waitingRefreshText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.secondary,
+  },
+  waitingEmpty: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    lineHeight: 17,
+    marginTop: 4,
+  },
+  waitingItem: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: 10,
+    backgroundColor: '#F8FAFC',
+    gap: 4,
+  },
+  waitingItemSelected: {
+    borderColor: COLORS.amber,
+    backgroundColor: '#FFFBEB',
+  },
+  waitingItemTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  waitingCode: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  waitingDistPill: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  waitingDistText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  waitingAddr: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+  },
+  waitingFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  waitingMeta: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  waitingIncome: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.emerald,
+  },
+  claimBtn: {
+    backgroundColor: COLORS.amber,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: RADIUS.sm,
+    minWidth: 88,
+    alignItems: 'center',
+  },
+  claimBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  waitingSwipeItem: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: 10,
+    backgroundColor: '#F8FAFC',
+    gap: 3,
+  },
+  waitingSwipeHint: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginBottom: 2,
+  },
+  waitingPagePill: {
+    backgroundColor: '#E2E8F0',
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+  },
+  waitingPageText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  waitingGoodsText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  offerGoodsMeta: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#B45309',
+    marginTop: 4,
+  },
+  lockBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    borderRadius: RADIUS.md,
+    padding: 12,
+  },
+  lockBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#991B1B',
+  },
+  lockBannerDesc: {
+    fontSize: 11.5,
+    color: '#7F1D1D',
+    marginTop: 2,
+  },
+  confirmAcceptBox: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: RADIUS.md,
+    padding: 10,
+    gap: 8,
+  },
+  confirmAcceptText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#92400E',
+    textAlign: 'center',
   },
 });

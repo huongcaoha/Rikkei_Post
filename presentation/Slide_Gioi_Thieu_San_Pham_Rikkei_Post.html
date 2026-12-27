@@ -1,0 +1,2264 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rikkei Post v4.0 — Giới Thiệu Giải Pháp Bưu Chính Liên Tỉnh & Giao Hàng Hỏa Tốc</title>
+  <style>
+    :root {
+      --brand-red: #dc2626;
+      --brand-red-dark: #b91c1c;
+      --brand-red-soft: rgba(220, 38, 38, 0.1);
+      --brand-navy: #1e3a8a;
+      --brand-navy-light: #2563eb;
+      --brand-navy-soft: rgba(30, 58, 138, 0.08);
+      --emerald: #059669;
+      --emerald-soft: rgba(5, 150, 105, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --bg-app: #f1f5f9;
+      --bg-slide: #ffffff;
+      --bg-surface: #f8fafc;
+      --bg-card: #ffffff;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.08);
+      --shadow-lg: 0 20px 45px rgba(15, 23, 42, 0.14);
+      --code-bg: #0f172a;
+      --code-fg: #f8fafc;
+    }
+
+    html[data-theme="dark"] {
+      --brand-red: #ef4444;
+      --brand-red-dark: #dc2626;
+      --brand-red-soft: rgba(239, 68, 68, 0.16);
+      --brand-navy: #60a5fa;
+      --brand-navy-light: #93c5fd;
+      --brand-navy-soft: rgba(96, 165, 250, 0.14);
+      --emerald: #34d399;
+      --emerald-soft: rgba(52, 211, 153, 0.15);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.15);
+      --bg-app: #090d16;
+      --bg-slide: #0f172a;
+      --bg-surface: #1e293b;
+      --bg-card: #162033;
+      --text-main: #f8fafc;
+      --text-muted: #cbd5e1;
+      --text-subtle: #94a3b8;
+      --border: #263449;
+      --border-strong: #334155;
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+      --shadow-lg: 0 24px 54px rgba(0, 0, 0, 0.6);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background: var(--bg-app);
+      color: var(--text-main);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+
+    /* Top Control Bar */
+    .topbar {
+      height: 56px;
+      background: var(--bg-slide);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 30;
+      flex-shrink: 0;
+    }
+
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: -0.3px;
+      color: var(--text-main);
+    }
+
+    .logo-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #dc2626, #991b1b);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 15px;
+      box-shadow: 0 4px 10px rgba(220, 38, 38, 0.3);
+    }
+
+    .chapter-pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--brand-navy-soft);
+      color: var(--brand-navy);
+      border: 1px solid var(--border);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tool-btn {
+      background: var(--bg-surface);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.16s ease;
+    }
+
+    .tool-btn:hover {
+      border-color: var(--brand-red);
+      color: var(--brand-red);
+      transform: translateY(-1px);
+    }
+
+    .tool-btn.primary {
+      background: var(--brand-red);
+      color: #fff;
+      border-color: var(--brand-red);
+    }
+
+    .tool-btn.primary:hover {
+      background: var(--brand-red-dark);
+      color: #fff;
+    }
+
+    .slide-counter {
+      font-weight: 800;
+      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--brand-red-soft);
+      color: var(--brand-red);
+      min-width: 72px;
+      text-align: center;
+    }
+
+    /* Progress Bar */
+    .progress-track {
+      height: 4px;
+      background: var(--border);
+      width: 100%;
+      flex-shrink: 0;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #dc2626, #2563eb);
+      width: 5%;
+      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Main Stage */
+    .stage {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px 28px;
+      overflow: hidden;
+    }
+
+    .deck {
+      width: 100%;
+      max-width: 1440px;
+      height: 100%;
+      max-height: 820px;
+      background: var(--bg-slide);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: var(--shadow-lg);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 32px 42px 28px;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-y: auto;
+      animation: slideFade 0.28s ease-out;
+    }
+
+    .slide.active {
+      display: flex;
+    }
+
+    @keyframes slideFade {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Slide Header */
+    .slide-head {
+      margin-bottom: 16px;
+      flex-shrink: 0;
+    }
+
+    .eyebrow-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+
+    .badge-red { background: var(--brand-red-soft); color: var(--brand-red); }
+    .badge-navy { background: var(--brand-navy-soft); color: var(--brand-navy); }
+    .badge-green { background: var(--emerald-soft); color: var(--emerald); }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+
+    .slide-title {
+      font-size: clamp(22px, 2.2vw, 31px);
+      font-weight: 800;
+      line-height: 1.22;
+      letter-spacing: -0.4px;
+      color: var(--text-main);
+    }
+
+    .slide-title .accent {
+      color: var(--brand-red);
+    }
+
+    .slide-subtitle {
+      margin-top: 5px;
+      font-size: 14.5px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    /* Grid Layouts */
+    .slide-body {
+      flex: 1;
+      display: grid;
+      gap: 22px;
+      align-items: stretch;
+      min-height: 0;
+    }
+
+    .cols-2 { grid-template-columns: 1.02fr 1.15fr; }
+    .cols-2-equal { grid-template-columns: 1fr 1fr; }
+    .cols-mobile { grid-template-columns: 1.25fr 0.85fr; }
+    .cols-3 { grid-template-columns: repeat(3, 1fr); }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: center;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px 17px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-highlight {
+      border-left: 4px solid var(--brand-red);
+      background: var(--bg-surface);
+    }
+
+    .card-navy {
+      border-left: 4px solid var(--brand-navy-light);
+      background: var(--bg-surface);
+    }
+
+    .card h3 {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-main);
+    }
+
+    .card p, .card li {
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+
+    .feature-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .feature-list li {
+      position: relative;
+      padding-left: 20px;
+      font-size: 13.5px;
+      line-height: 1.48;
+      color: var(--text-muted);
+    }
+
+    .feature-list li::before {
+      content: "✓";
+      position: absolute;
+      left: 0;
+      top: 0;
+      color: var(--brand-red);
+      font-weight: 900;
+    }
+
+    .feature-list strong {
+      color: var(--text-main);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+
+    .kpi-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      text-align: center;
+    }
+
+    .kpi-val {
+      font-size: 23px;
+      font-weight: 900;
+      color: var(--brand-red);
+      line-height: 1.15;
+    }
+
+    .kpi-lbl {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    code.inline {
+      font-family: 'Consolas', 'JetBrains Mono', monospace;
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--brand-red-soft);
+      color: var(--brand-red);
+      font-weight: 700;
+    }
+
+    /* Browser & Smartphone Mockup Frames */
+    .mockup-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      height: 100%;
+    }
+
+    .browser-frame {
+      width: 100%;
+      height: 100%;
+      max-height: 510px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .browser-bar {
+      height: 32px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .dot-r { background: #ef4444; }
+    .dot-y { background: #f59e0b; }
+    .dot-g { background: #10b981; }
+
+    .browser-url {
+      margin-left: 8px;
+      font-size: 11px;
+      font-family: Consolas, monospace;
+      color: var(--text-subtle);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 10px;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .phone-frame {
+      width: 285px;
+      max-width: 100%;
+      height: 100%;
+      max-height: 525px;
+      background: #0f172a;
+      border: 5px solid #334155;
+      border-radius: 32px;
+      padding: 8px;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      margin: 0 auto;
+    }
+
+    .phone-notch {
+      width: 88px;
+      height: 14px;
+      background: #0f172a;
+      border-radius: 0 0 10px 10px;
+      margin: 0 auto 4px;
+      flex-shrink: 0;
+    }
+
+    .phone-screen, .browser-screen {
+      flex: 1;
+      position: relative;
+      background: var(--bg-surface);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 220px;
+    }
+
+    .phone-screen {
+      border-radius: 20px;
+    }
+
+    .shot-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: none;
+      cursor: zoom-in;
+      background: var(--bg-surface);
+      transition: transform 0.2s ease;
+    }
+
+    .shot-img.loaded {
+      display: block;
+    }
+
+    .shot-img.loaded:hover {
+      transform: scale(1.015);
+    }
+
+    .zoom-hint {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      pointer-events: none;
+      display: none;
+    }
+
+    .has-image .zoom-hint {
+      display: inline-block;
+    }
+
+    /* Placeholder Card when image is not yet placed in ./images/ */
+    .shot-placeholder {
+      padding: 18px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      height: 100%;
+      background: repeating-linear-gradient(
+        -45deg,
+        var(--bg-surface),
+        var(--bg-surface) 12px,
+        var(--bg-card) 12px,
+        var(--bg-card) 24px
+      );
+    }
+
+    .has-image .shot-placeholder {
+      display: none;
+    }
+
+    .ph-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--brand-red-soft);
+      color: var(--brand-red);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 700;
+    }
+
+    .ph-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .ph-file {
+      font-family: Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--brand-red);
+      background: var(--bg-card);
+      border: 1px dashed var(--brand-red);
+      padding: 4px 10px;
+      border-radius: 6px;
+      word-break: break-all;
+    }
+
+    .ph-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      max-width: 360px;
+      line-height: 1.4;
+    }
+
+    /* Slide Footer */
+    .slide-foot {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-subtle);
+      flex-shrink: 0;
+    }
+
+    /* Floating Prev / Next Arrows */
+    .nav-arrow {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--bg-slide);
+      color: var(--text-main);
+      font-size: 18px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: var(--shadow-md);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.16s ease;
+    }
+
+    .nav-arrow:hover {
+      background: var(--brand-red);
+      color: #fff;
+      border-color: var(--brand-red);
+    }
+
+    .nav-prev { left: 8px; }
+    .nav-next { right: 8px; }
+
+    /* Speaker Notes Drawer */
+    .notes-drawer {
+      height: 0;
+      overflow: hidden;
+      background: var(--bg-slide);
+      border-top: 1px solid var(--border);
+      transition: height 0.25s ease;
+      flex-shrink: 0;
+    }
+
+    .notes-drawer.open {
+      height: 155px;
+    }
+
+    .notes-inner {
+      padding: 12px 26px;
+      height: 100%;
+      overflow-y: auto;
+    }
+
+    .notes-label {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: var(--brand-red);
+      margin-bottom: 4px;
+    }
+
+    .notes-text {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--text-main);
+    }
+
+    /* Lightbox Modal */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 13, 22, 0.88);
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      padding: 28px;
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 84vh;
+      border-radius: 12px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      background: #fff;
+    }
+
+    .lightbox-caption {
+      margin-top: 12px;
+      color: #f8fafc;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .lightbox-close {
+      position: absolute;
+      top: 18px;
+      right: 24px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      padding: 7px 15px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Overview Grid Modal */
+    .overview-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 13, 22, 0.84);
+      z-index: 90;
+      display: none;
+      padding: 32px;
+      overflow-y: auto;
+    }
+
+    .overview-modal.open {
+      display: block;
+    }
+
+    .overview-box {
+      max-width: 1320px;
+      margin: 0 auto;
+      background: var(--bg-slide);
+      border-radius: 18px;
+      padding: 24px;
+      border: 1px solid var(--border);
+    }
+
+    .overview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .ov-item {
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .ov-item:hover, .ov-item.current {
+      border-color: var(--brand-red);
+      background: var(--brand-red-soft);
+    }
+
+    .ov-num {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--brand-red);
+    }
+
+    .ov-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-top: 3px;
+      line-height: 1.35;
+    }
+
+    /* Mini Tables inside Slides */
+    .mini-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.8px;
+    }
+
+    .mini-table th {
+      background: var(--brand-navy-soft);
+      color: var(--brand-navy);
+      text-align: left;
+      padding: 8px 10px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    .mini-table td {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .svg-box {
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Print / Export PDF Support */
+    @media print {
+      body {
+        height: auto;
+        overflow: visible;
+        background: #fff;
+      }
+      .topbar, .progress-track, .nav-arrow, .notes-drawer, .overview-modal, .lightbox {
+        display: none !important;
+      }
+      .stage {
+        padding: 0;
+        display: block;
+      }
+      .deck {
+        max-width: none;
+        max-height: none;
+        border: none;
+        box-shadow: none;
+      }
+      .slide {
+        position: relative !important;
+        display: flex !important;
+        page-break-after: always;
+        min-height: 96vh;
+        border-bottom: 1px solid #e2e8f0;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation & Controls -->
+  <header class="topbar">
+    <div class="brand-left">
+      <div class="logo-mark">
+        <span class="logo-icon">RP</span>
+        <span>RIKKEI POST <span style="color:var(--brand-red)">v4.0</span></span>
+      </div>
+      <span class="chapter-pill" id="chapterPill">Giới Thiệu Giải Pháp Thương Mại</span>
+    </div>
+
+    <div class="toolbar">
+      <span class="slide-counter" id="slideCounter">01 / 20</span>
+      <button class="tool-btn" onclick="toggleOverview()" title="Phím tắt: O">☷ Danh mục (O)</button>
+      <button class="tool-btn" onclick="toggleNotes()" title="Phím tắt: N">🎙 Lời thoại (N)</button>
+      <button class="tool-btn" onclick="toggleTheme()" id="themeBtn" title="Phím tắt: T">🌙 Tối (T)</button>
+      <button class="tool-btn" onclick="window.print()" title="In hoặc lưu thành PDF">🖨 Xuất PDF</button>
+      <button class="tool-btn primary" onclick="toggleFullscreen()" title="Phím tắt: F">⛶ Toàn màn hình (F)</button>
+    </div>
+  </header>
+
+  <div class="progress-track">
+    <div class="progress-fill" id="progressFill"></div>
+  </div>
+
+  <!-- Presentation Stage -->
+  <main class="stage" id="touchStage">
+    <button class="nav-arrow nav-prev" onclick="prevSlide()" aria-label="Slide trước">‹</button>
+
+    <div class="deck">
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 01: COVER & PRODUCT VISION -->
+      <!-- ================================================================== -->
+      <section class="slide active" data-chapter="01 • Tổng quan Giải pháp"
+        data-notes="Xin chào Quý Khách hàng và Đối tác! Hôm nay chúng tôi trân trọng giới thiệu Rikkei Post v4.0 — Nền tảng Logistics hợp nhất thế hệ mới, kết hợp trọn vẹn sức mạnh của mạng lưới Bưu chính chuyển phát liên tỉnh Hub-and-Spoke với dịch vụ Giao hàng Hỏa tốc Nội đô 1-2 giờ theo thời gian thực trên cùng một hệ sinh thái duy nhất.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Rikkei Post Enterprise v4.0</span>
+            <span class="badge badge-navy">Hub-and-Spoke + Instant Delivery 1-2h</span>
+            <span class="badge badge-green">Production Ready</span>
+          </div>
+          <h1 class="slide-title">Nền Tảng Bưu Chính Liên Tỉnh & <span class="accent">Giao Hàng Hỏa Tốc Thời Gian Thực</span></h1>
+          <p class="slide-subtitle">Giải pháp phần mềm Logistics toàn diện giúp Doanh nghiệp vận hành song song Mạng lưới Bưu cục Toàn quốc & Đội ngũ Tài xế Công nghệ Nội đô như GrabExpress / ShopeeFood.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🚀 Giá trị đột phá "2 Động Cơ Trong 1 Nền Tảng"</h3>
+              <ul class="feature-list">
+                <li><strong>Chuyển phát Bưu chính Hub-and-Spoke:</strong> Quản lý trọn gói gom hàng, kho chia chọn WMS, đóng bao Master Bag kẹp chì Seal, xe tải đường trục TMS & bưu tá chặng cuối.</li>
+                <li><strong>Giao hàng Hỏa tốc Nội đô (Instant 1–2h):</strong> Bắn đơn trực tiếp cho Tài xế xe máy công nghệ trong bán kính 3km qua App Mobile riêng, không qua trung gian bưu cục.</li>
+                <li><strong>Tự động hóa Tài chính & AI 100%:</strong> Ví PayOS VietQR tự động 24/7, định vị GPS trực tuyến, eKYC FaceID Liveness chống gian lận & 6 luồng Trợ lý AI/RAG.</li>
+              </ul>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-box"><div class="kpi-val">13</div><div class="kpi-lbl">Vai trò RBAC</div></div>
+              <div class="kpi-box"><div class="kpi-val">56</div><div class="kpi-lbl">Bảng CSDL Thực thể</div></div>
+              <div class="kpi-box"><div class="kpi-val">&lt;30ms</div><div class="kpi-lbl">Điều phối Redis GEO</div></div>
+              <div class="kpi-box"><div class="kpi-val">100%</div><div class="kpi-lbl">Cloud CDN & R2 DR</div></div>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">https://rikkeipost.vn — Cổng Khách Hàng & Tra Cứu Hành Trình</span>
+              </div>
+              <div class="browser-screen" data-shot="01_trang_chu_cong_khach_hang" data-title="Cổng Trang Chủ & Tra Cứu Vận Đơn Rikkei Post">
+                <img class="shot-img" alt="Trang chủ Rikkei Post" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🌐</div>
+                  <div class="ph-title">Giao diện Trang Chủ & Tra Cứu Công Khai</div>
+                  <div class="ph-file">./images/01_trang_chu_cong_khach_hang.png</div>
+                  <div class="ph-desc">Chụp màn hình Trang chủ Website Rikkei Post với banner thương hiệu & thanh tra cứu mã vận đơn.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Rikkei Post v4.0 — Commercial Product Showcase</span>
+          <span>Dùng phím <strong>← / →</strong> để chuyển slide • <strong>N</strong> mở lời thoại • <strong>T</strong> đổi giao diện Sáng/Tối</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 02: DUAL-ENGINE POLYGLOT ARCHITECTURE -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="01 • Tổng quan Giải pháp"
+        data-notes="Để vừa đảm bảo tính toàn vẹn tài chính phức tạp của bưu chính truyền thống, vừa chịu tải hàng chục nghìn kết nối định vị GPS mỗi giây của tài xế hỏa tốc, Rikkei Post v4.0 được xây dựng trên kiến trúc Polyglot Microservices hiện đại: Java 21 Spring Boot 4.1 xử lý nghiệp vụ lõi, kết hợp cùng Go 1.23 và Redis GEO xử lý điều phối không gian tốc độ cao.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-navy">Kiến trúc Hệ thống</span>
+            <span class="badge badge-red">Polyglot Microservices</span>
+          </div>
+          <h2 class="slide-title">Kiến Trúc Đa Ngôn Ngữ: <span class="accent">Java Spring Boot 4.1 + Go Redis GEO + Kafka</span></h2>
+          <p class="slide-subtitle">Phân tách rõ luồng Nghiệp vụ Giao dịch Tài chính (ACID) và luồng Định vị & Bắn đơn Thời gian thực độ trễ cực thấp.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="svg-box">
+              <svg viewBox="0 0 560 255" width="100%" height="230" xmlns="http://www.w3.org/2000/svg">
+                <rect x="10" y="12" width="255" height="54" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+                <text x="137" y="34" text-anchor="middle" font-size="12.5" font-weight="800" fill="#1e3a8a">💻 Web Portal (React 18 • 39 Trang)</text>
+                <text x="137" y="52" text-anchor="middle" font-size="10.5" fill="#475569">Shop • Admin • WMS • TMS • Kế toán • CSKH</text>
+
+                <rect x="295" y="12" width="255" height="54" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                <text x="422" y="34" text-anchor="middle" font-size="12.5" font-weight="800" fill="#b91c1c">📱 Mobile Driver (Expo • 11 Màn)</text>
+                <text x="422" y="52" text-anchor="middle" font-size="10.5" fill="#475569">FaceID • Radar • Chuông 20s • POD • Ví PayOS</text>
+
+                <line x1="137" y1="66" x2="137" y2="96" stroke="#2563eb" stroke-width="2"/>
+                <line x1="422" y1="66" x2="422" y2="96" stroke="#dc2626" stroke-width="2"/>
+                <line x1="265" y1="125" x2="295" y2="125" stroke="#059669" stroke-width="2" stroke-dasharray="4 3"/>
+
+                <rect x="10" y="96" width="255" height="62" rx="10" fill="#1e3a8a"/>
+                <text x="137" y="121" text-anchor="middle" font-size="12.5" font-weight="800" fill="#ffffff">☕ Core Backend (Java 21 • :8080)</text>
+                <text x="137" y="141" text-anchor="middle" font-size="10.5" fill="#cbd5e1">Spring Boot 4.1 • 37 APIs • Spring AI 2.0 RAG</text>
+
+                <rect x="295" y="96" width="255" height="62" rx="10" fill="#dc2626"/>
+                <text x="422" y="121" text-anchor="middle" font-size="12.5" font-weight="800" fill="#ffffff">⚡ Go Dispatch Engine (Go 1.23 • :8085)</text>
+                <text x="422" y="141" text-anchor="middle" font-size="10.5" fill="#fee2e2">WebSocket • Redis GEORADIUS 3km • 20s Timer</text>
+
+                <line x1="90" y1="158" x2="90" y2="190" stroke="#64748b" stroke-width="1.8"/>
+                <line x1="280" y1="158" x2="280" y2="190" stroke="#64748b" stroke-width="1.8"/>
+                <line x1="465" y1="158" x2="465" y2="190" stroke="#64748b" stroke-width="1.8"/>
+
+                <rect x="10" y="190" width="168" height="54" rx="9" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+                <text x="94" y="213" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0f172a">🐘 PostgreSQL 16</text>
+                <text x="94" y="230" text-anchor="middle" font-size="10" fill="#475569">56 Entities • Pessimistic Lock</text>
+
+                <rect x="196" y="190" width="168" height="54" rx="9" fill="#f8fafc" stroke="#059669" stroke-width="1.5"/>
+                <text x="280" y="213" text-anchor="middle" font-size="11.5" font-weight="800" fill="#059669">📨 Kafka 3.8 + Redis 7</text>
+                <text x="280" y="230" text-anchor="middle" font-size="10" fill="#475569">Async Media • GEO • SET NX</text>
+
+                <rect x="382" y="190" width="168" height="54" rx="9" fill="#f8fafc" stroke="#d97706" stroke-width="1.5"/>
+                <text x="466" y="213" text-anchor="middle" font-size="11.5" font-weight="800" fill="#b45309">☁️ Cloudinary + R2</text>
+                <text x="466" y="230" text-anchor="middle" font-size="10" fill="#475569">Global Media CDN • Daily DR</text>
+              </svg>
+            </div>
+            <div class="card card-navy">
+              <h3>🔗 Luồng Tách Biệt Thông Minh Ngay Từ Khi Tạo Đơn</h3>
+              <p>Đơn <strong>Tiết kiệm / Nhanh</strong> tự động định tuyến về Bưu cục gốc để bưu tá gom hàng; riêng đơn <strong>Hỏa tốc (INSTANT)</strong> bỏ qua hoàn toàn bưu cục, đẩy thẳng qua Kafka sang <strong>Go Dispatch</strong> để gán trực tiếp cho Tài xế Hỏa tốc chịu trách nhiệm trọn vòng đời Lấy – Giao – Hoàn.</p>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/admin/dashboard — Trung Tâm Điều Hành Tổng Quan</span>
+              </div>
+              <div class="browser-screen" data-shot="02_dashboard_tong_quan_he_thong" data-title="Dashboard Điều Hành Tổng Quan Rikkei Post">
+                <img class="shot-img" alt="Dashboard tổng quan" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">📊</div>
+                  <div class="ph-title">Dashboard Quản Trị Tổng Quan Hệ Thống</div>
+                  <div class="ph-file">./images/02_dashboard_tong_quan_he_thong.png</div>
+                  <div class="ph-desc">Đăng nhập Admin mở trang Tổng quan (Dashboard) hiển thị KPI sản lượng, doanh thu & biểu đồ vận hành.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Kiến trúc Polyglot Microservices • Chuẩn Production</span>
+          <span>Slide 02 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 03: SHOP CREATES INSTANT ORDER & AUTO MAP DISTANCE (MIN 17K) -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="02 • Hành trình Chủ Shop"
+        data-notes="Bắt đầu hành trình trải nghiệm của Chủ Shop: Khi tạo đơn hàng mới và chọn gói Giao hàng Hỏa tốc, hệ thống đã loại bỏ hoàn toàn ô tự nhập khoảng cách thủ công để tránh sai lệch cước. Thay vào đó, bản đồ tự động đo quãng đường di chuyển thực tế giữa tọa độ Shop và Người nhận, áp dụng mức cước tối thiểu 17.000 đồng.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Bước 1 • Chủ Shop Đặt Đơn</span>
+            <span class="badge badge-green">Tự động đo Km theo Bản đồ • Min cước 17.000đ</span>
+          </div>
+          <h2 class="slide-title">Chủ Shop Đặt Đơn Hỏa Tốc: <span class="accent">Đo Quãng Đường Tự Động & Báo Giá Tức Thì</span></h2>
+          <p class="slide-subtitle">Trải nghiệm đặt đơn minh bạch 100%: Chọn điểm lấy & điểm giao, hệ thống tự động tính lộ trình ngắn nhất và khóa mức giá sàn tối thiểu 17.000 VNĐ.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>📍 Chống Gian Lận Khoảng Cách Tuyệt Đối</h3>
+              <ul class="feature-list">
+                <li><strong>Loại bỏ hoàn toàn ô tự điền Km:</strong> Chủ shop không thể nhập tay số km thấp hơn thực tế; lộ trình được tính tự động từ tọa độ GPS 2 đầu trên bản đồ số.</li>
+                <li><strong>Giá sàn Hỏa tốc tối thiểu 17.000 VNĐ:</strong> Mọi chặng ngắn nội đô đều đảm bảo thu nhập tối thiểu <strong>17.000đ/đơn</strong> cho tài xế, các km tiếp theo nhân theo đơn giá cấu hình (~5.000đ/km).</li>
+                <li><strong>Linh hoạt bên trả cước & phương thức thanh toán:</strong> Hỗ trợ <em>Shop trả</em> hoặc <em>Khách nhận trả</em>; thanh toán bằng <strong>Tiền mặt (CASH)</strong> hoặc quét mã <strong>PayOS VietQR</strong>.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>📦 Hỗ Trợ Đa Chế Độ Tạo Đơn Cho Doanh Nghiệp</h3>
+              <p>Ngoài đặt đơn Hỏa tốc giao ngay trong 1–2 giờ, Chủ Shop có thể chuyển sang tab <strong>Tiết kiệm / Chuyển phát nhanh</strong> hoặc <strong>Nhập lô hàng trăm đơn bằng file Excel (.xlsx)</strong> chỉ với 1 cú nhấp chuột.</p>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/orders/create — Tạo Đơn Hàng Hỏa Tốc (Min 17.000đ)</span>
+              </div>
+              <div class="browser-screen" data-shot="03_shop_tao_don_hoa_toc_17k" data-title="Giao diện Chủ Shop Tạo Đơn Hỏa Tốc (Tự tính Km & Min 17k)">
+                <img class="shot-img" alt="Tạo đơn hỏa tốc 17k" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">⚡</div>
+                  <div class="ph-title">Màn Hình Tạo Đơn Hàng Mới — Gói Hỏa Tốc</div>
+                  <div class="ph-file">./images/03_shop_tao_don_hoa_toc_17k.png</div>
+                  <div class="ph-desc">Chụp giao diện Shop chọn gói Hỏa tốc, đã bỏ ô nhập km thủ công và khung Ước tính cước hiển thị min 17.000 đ.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Hành trình Chủ Shop • Tính cước tự động theo lộ trình thực tế</span>
+          <span>Slide 03 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 04: ADMIN DYNAMIC PRICING & WEATHER/HOLIDAY SURGE -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="02 • Hành trình Chủ Shop"
+        data-notes="Một yêu cầu sống còn khi vận hành thực tế là điều tiết cung-cầu khi trời mưa bão, giờ tan tầm hoặc dịp nghỉ Lễ Tết. Trên trang Quản trị Admin, doanh nghiệp có riêng một trung tâm cấu hình bảng giá Hỏa tốc và hệ số phụ thu động Surge Pricing áp dụng tức thì mà không cần khởi động lại hệ thống.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-amber">Quản trị Giá Linh Hoạt</span>
+            <span class="badge badge-red">Dynamic Surge Pricing Engine</span>
+          </div>
+          <h2 class="slide-title">Trung Tâm Quản Lý Giá Ship & <span class="accent">Phụ Thu Thời Tiết / Lễ Tết (Admin)</span></h2>
+          <p class="slide-subtitle">Điều chỉnh đơn giá cơ bản, mức cước tối thiểu 17.000đ, tỷ lệ chiết khấu và bật/tắt hệ số nhân Surge theo thời gian thực.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>⚙️ Công Thức Định Giá Động Chuẩn Thương Mại</h3>
+              <p style="margin-bottom:8px;">Hệ thống tính toán minh bạch và tách rõ từng khoản trên hóa đơn của Shop:</p>
+              <p><code class="inline">Tổng Cước = MAX(17.000đ, Giá_Mở_Cửa + Km_Vượt × Giá_Km) × Hệ_Số_Surge</code></p>
+            </div>
+            <div class="card">
+              <h3>🌦 Các Kịch Bản Điều Tiết Phụ Thu Tức Thì</h3>
+              <table class="mini-table">
+                <thead>
+                  <tr><th>Kịch bản Vận hành</th><th>Hệ số Surge</th><th>Mục tiêu Điều tiết</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Ngày thường / Thời tiết đẹp</td><td><strong>x1.0</strong></td><td>Giữ giá cạnh tranh thu hút Chủ Shop</td></tr>
+                  <tr><td>Giờ cao điểm (11h30 / 17h30)</td><td><strong>x1.2 – x1.3</strong></td><td>Khuyến khích tài xế mở app nhận đơn</td></tr>
+                  <tr><td>Mưa lớn / Ngập lụt / Nắng gắt</td><td><strong>x1.5</strong></td><td>Bù đắp rủi ro & chi phí di chuyển cho xế</td></tr>
+                  <tr><td>Nghỉ Lễ / Tết Nguyên Đán</td><td><strong>x1.8 – x2.0</strong></td><td>Đảm bảo luôn có đội xe trực xuyên Lễ</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/admin/instant-pricing — Cấu Hình Giá Ship & Phụ Thu Surge</span>
+              </div>
+              <div class="browser-screen" data-shot="04_admin_quan_ly_gia_ship_surge" data-title="Quản Trị Giá Ship Hỏa Tốc & Hệ Số Phụ Thu Surge">
+                <img class="shot-img" alt="Quản lý giá ship Admin" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">💰</div>
+                  <div class="ph-title">Trang Admin Quản Lý Giá Ship Hỏa Tốc</div>
+                  <div class="ph-file">./images/04_admin_quan_ly_gia_ship_surge.png</div>
+                  <div class="ph-desc">Chụp màn hình Admin cấu hình giá sàn 17.000đ, đơn giá 5.000đ/km và các quy tắc phụ thu Mưa bão / Lễ Tết.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Quản trị Doanh thu Linh hoạt • Không cần can thiệp kỹ thuật khi đổi giá</span>
+          <span>Slide 04 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 05: LIVE GPS ROUTE TRACKING FOR SHOP & CUSTOMER -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="02 • Hành trình Chủ Shop"
+        data-notes="Ngay sau khi tài xế nhận đơn, cả Chủ Shop lẫn Người nhận hàng đều có thể mở bản đồ theo dõi trực tuyến lộ trình xe máy của shipper đang di chuyển trên đường phố theo từng giây qua WebSocket, kèm theo ảnh chân dung thật của tài xế đã được Admin xác thực.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-green">Realtime WebSocket</span>
+            <span class="badge badge-navy">OpenFreeMap Vector Street Map</span>
+          </div>
+          <h2 class="slide-title">Bản Đồ Trực Tuyến: <span class="accent">Theo Dõi Shipper Di Chuyển Theo Từng Giây</span></h2>
+          <p class="slide-subtitle">Hiển thị sắc nét bản đồ đường phố kiểu Grab/Shopee trên cả giao diện Khách hàng lẫn Tài xế — hoàn toàn miễn phí bản quyền API Key.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🛰 Đồng Bộ Trạng Thái & Tọa Độ Qua WebSocket</h3>
+              <ul class="feature-list">
+                <li><strong>Không cần bấm F5 tải lại trang:</strong> Mọi bước chuyển trạng thái (<em>Đã nhận đơn → Đã lấy hàng tại Shop → Đang giao → Giao thành công</em>) tự động nhảy tức thì trên màn hình Shop và Khách nhận.</li>
+                <li><strong>Nhận diện gương mặt thật của Tài xế:</strong> Ảnh mẫu Check-in do Admin phê duyệt tự động hiển thị làm ảnh đại diện tài xế cùng biển số xe & SĐT, giúp Shop yên tâm giao hàng giá trị cao.</li>
+                <li><strong>Bản đồ Vector OpenFreeMap mượt mà:</strong> Thay thế hoàn toàn các thư viện cần thẻ tín dụng Google Maps API Key, không bao giờ gặp lỗi màn hình trắng hay hết hạn mức quota.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/tracking/RKP... — Bản Đồ Theo Dõi Lộ Trình Trực Tuyến</span>
+              </div>
+              <div class="browser-screen" data-shot="05_ban_do_theo_doi_lo_trinh_live_gps" data-title="Bản Đồ Theo Dõi Lộ Trình Shipper Di Chuyển Trực Tuyến">
+                <img class="shot-img" alt="Bản đồ theo dõi trực tuyến" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🗺️</div>
+                  <div class="ph-title">Bản Đồ Lộ Trình Trực Tuyến Cho Khách Hàng & Shop</div>
+                  <div class="ph-file">./images/05_ban_do_theo_doi_lo_trinh_live_gps.png</div>
+                  <div class="ph-desc">Chụp màn hình chi tiết đơn hàng / tra cứu hành trình có bản đồ lộ trình GPS, vị trí tài xế và thẻ thông tin ảnh đại diện tài xế.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Minh bạch Hành trình Thời gian thực • Nâng tầm niềm tin Khách hàng</span>
+          <span>Slide 05 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 06: GO DISPATCH, 20S RINGING OFFER (SCREEN-OFF) & 2-LAYER LOCK -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="03 • Động cơ Điều phối Hỏa tốc"
+        data-notes="Đây là trái tim công nghệ của mảng Hỏa tốc: hệ thống không ép gán đơn tự động cho tài xế, vì nhỡ hàng quá nặng tài xế không chở được. Thay vào đó, Go Dispatch bắn Popup mời nhận đơn trong 20 giây kèm nhạc chuông đổ liên tục — kể cả khi tài xế tắt màn hình bỏ điện thoại trong túi áo vẫn reo chuông và đếm giờ chính xác. Và khi nhiều tài xế cùng bấm nhận đơn chờ, cơ chế Khóa bi quan 2 lớp đảm bảo không bao giờ 1 đơn bị 2 tài xế nhận trùng.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Go 1.23 + Redis GEO</span>
+            <span class="badge badge-navy">Khóa Bi Quan 2 Lớp</span>
+            <span class="badge badge-amber">Đổ Chuông Nền 20s Khi Tắt Màn Hình</span>
+          </div>
+          <h2 class="slide-title">Bắn Đơn Xác Nhận 20 Giây & <span class="accent">Khóa Bi Quan Chống Nhận Trùng Đơn</span></h2>
+          <p class="slide-subtitle">Trao quyền chủ động cho Tài xế xem khối lượng/cước phí trong 20s; tự động luân chuyển nếu từ chối và chống Race Condition tuyệt đối ở cấp độ mili-giây.</p>
+        </div>
+
+        <div class="slide-body cols-mobile">
+          <div class="stack">
+            <div class="svg-box">
+              <svg viewBox="0 0 580 175" width="100%" height="162" xmlns="http://www.w3.org/2000/svg">
+                <rect x="8" y="18" width="128" height="58" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+                <text x="72" y="42" text-anchor="middle" font-size="11" font-weight="800" fill="#1e3a8a">1. Redis GEO 3km</text>
+                <text x="72" y="59" text-anchor="middle" font-size="9.8" fill="#475569">Tìm xế gần Shop nhất</text>
+
+                <line x1="136" y1="47" x2="156" y2="47" stroke="#64748b" stroke-width="2"/>
+
+                <rect x="156" y="18" width="136" height="58" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+                <text x="224" y="42" text-anchor="middle" font-size="11" font-weight="800" fill="#b91c1c">2. Chuông 20s Ngầm</text>
+                <text x="224" y="59" text-anchor="middle" font-size="9.8" fill="#475569">Reo kể cả tắt màn hình</text>
+
+                <line x1="292" y1="47" x2="312" y2="47" stroke="#64748b" stroke-width="2"/>
+
+                <rect x="312" y="18" width="126" height="58" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+                <text x="375" y="42" text-anchor="middle" font-size="11" font-weight="800" fill="#047857">3. Khóa Lớp 1 Redis</text>
+                <text x="375" y="59" text-anchor="middle" font-size="9.5" fill="#475569">SET NX EX 30 (Atomic)</text>
+
+                <line x1="438" y1="47" x2="456" y2="47" stroke="#64748b" stroke-width="2"/>
+
+                <rect x="456" y="18" width="116" height="58" rx="9" fill="#1e3a8a"/>
+                <text x="514" y="42" text-anchor="middle" font-size="10.8" font-weight="800" fill="#ffffff">4. Khóa Lớp 2 DB</text>
+                <text x="514" y="59" text-anchor="middle" font-size="9.5" fill="#cbd5e1">FOR UPDATE Lock</text>
+
+                <rect x="8" y="98" width="564" height="62" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+                <text x="290" y="122" text-anchor="middle" font-size="11.5" font-weight="800" fill="#b45309">🔄 Cơ chế Dự phòng Thông minh: Hết 20s / Từ chối → Bắn ngay cho Xế kế tiếp • Chưa có xế trong 3km → Đưa vào Danh Sách Đơn Chờ Radar</text>
+                <text x="290" y="143" text-anchor="middle" font-size="10.5" fill="#78350f">Khi tài xế mới bật app gần Shop, định vị liên tục đẩy đơn chờ lên Radar để tài xế vuốt chọn & nhận thủ công ngay lập tức.</text>
+              </svg>
+            </div>
+            <div class="card card-highlight">
+              <h3>🔔 Hoạt Động Bền Bỉ Kể Cả Khi Tắt Màn Hình Điện Thoại</h3>
+              <ul class="feature-list">
+                <li><strong>Nhạc chuông lặp liên tục (<code class="inline">order_ringtone.wav</code>):</strong> Đổ chuông không ngừng cho tới khi tài xế bấm <em>Nhận đơn</em>, <em>Từ chối</em> hoặc hết 20 giây.</li>
+                <li><strong>Android Foreground Service + <code class="inline">SYNC_CLOCK</code>:</strong> Giữ luồng GPS và đồng hồ đếm ngược đồng bộ tuyệt đối ngay cả khi màn hình khóa.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="phone-frame">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="06_mobile_popup_moi_nhan_don_20s" data-title="App Tài Xế — Popup Mời Nhận Đơn Đếm Ngược 20 Giây & Đổ Chuông">
+                <img class="shot-img" alt="Popup mời nhận đơn 20s" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🔔</div>
+                  <div class="ph-title">Popup Bắn Đơn 20s & Đổ Chuông</div>
+                  <div class="ph-file">./images/06_mobile_popup_moi_nhan_don_20s.png</div>
+                  <div class="ph-desc">Chụp màn hình App Tài xế khi có đơn Hỏa tốc bắn tới với đồng hồ đếm ngược 20s và nút Nhận / Từ chối.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Zero Double-Claim • Chịu tải hàng nghìn tài xế bấm nhận cùng 1 mili-giây</span>
+          <span>Slide 06 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 07: DRIVER REGISTRATION & 2-TAB HR / ONE-WAY EKYC APPROVAL -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="04 • App Tài xế Hỏa tốc"
+        data-notes="Chuyển sang quy trình tuyển dụng và quản lý Tài xế Hỏa tốc: Khi đăng ký trên App, tài xế không cần đặt username mà mặc định dùng luôn Số điện thoại để đăng nhập, chọn ngày sinh bằng bộ lịch chuẩn chống nhập sai, tải CCCD và GPLX lên đám mây Cloudinary. Phía Admin được tách rõ làm 2 tab quản lý riêng biệt với quy trình duyệt hồ sơ 1 chiều chặt chẽ.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Tuyển Dụng & Hồ Sơ eKYC</span>
+            <span class="badge badge-navy">Quản Trị Nhân Sự 2 Tab + Khóa Tài Khoản</span>
+          </div>
+          <h2 class="slide-title">Đăng Ký Bằng SĐT & <span class="accent">Phê Duyệt Hồ Sơ eKYC 1 Chiều Bất Biến</span></h2>
+          <p class="slide-subtitle">Chuẩn hóa dữ liệu đầu vào trên Mobile và tách biệt quản lý Nhân viên Bưu cục vs. Tài xế Hỏa tốc trên trang Admin.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="mockup-wrap" style="gap:16px;">
+            <div class="phone-frame" style="width:240px;">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="07_mobile_dang_ky_tai_xe_ekyc" data-title="App Tài Xế — Đăng Ký Bằng SĐT & Lịch Ngày Sinh DatePicker">
+                <img class="shot-img" alt="Đăng ký tài xế mobile" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🪪</div>
+                  <div class="ph-title">Đăng Ký App Tài Xế</div>
+                  <div class="ph-file">./images/07_mobile_dang_ky_tai_xe_ekyc.png</div>
+                  <div class="ph-desc">Form đăng ký SĐT + DatePicker ngày sinh + ảnh CCCD/GPLX.</div>
+                </div>
+                <span class="zoom-hint">🔍</span>
+              </div>
+            </div>
+
+            <div class="stack" style="flex:1;">
+              <div class="card card-highlight">
+                <h3>🛡 Quy Tắc Xét Duyệt Chuẩn Production</h3>
+                <ul class="feature-list">
+                  <li><strong>SĐT là định danh duy nhất:</strong> Loại bỏ trường username dư thừa; bộ chọn lịch <strong>Native DatePicker</strong> ngăn nhập sai định dạng ngày sinh.</li>
+                  <li><strong>Duyệt 1 chiều bất biến:</strong> Đã <em>Phê duyệt</em> thì ẩn hoàn toàn nút Từ chối; đã <em>Từ chối</em> không thể bấm Duyệt lại.</li>
+                  <li><strong>Chống spam HTTP 429:</strong> Màn hình chờ duyệt kiểm tra trạng thái có kiểm soát Cooldown, đồng bộ tức thì ngay khi Admin bấm duyệt.</li>
+                  <li><strong>2 Tab Quản lý & Nút Khóa/Mở:</strong> Tách riêng Tab <em>Nhân viên Bưu cục</em> & Tab <em>Tài xế Hỏa tốc</em>, có nút Khóa/Mở tài khoản cho mọi nhân sự (trừ Admin).</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/admin/users — Quản Lý Hồ Sơ 2 Tab & Phê Duyệt Tài Xế</span>
+              </div>
+              <div class="browser-screen" data-shot="08_admin_2_tab_nhan_su_duyet_ekyc" data-title="Admin Quản Lý Hồ Sơ 2 Tab (Nhân Viên Bưu Cục & Tài Xế Hỏa Tốc)">
+                <img class="shot-img" alt="Admin 2 tab nhân sự" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">👥</div>
+                  <div class="ph-title">Quản Lý Nhân Sự 2 Tab & Khóa/Mở Tài Khoản</div>
+                  <div class="ph-file">./images/08_admin_2_tab_nhan_su_duyet_ekyc.png</div>
+                  <div class="ph-desc">Chụp màn hình Admin hiển thị 2 Tab (Nhân viên Bưu cục / Tài xế Hỏa tốc), nút cập nhật ảnh Check-in & nút Khóa/Mở tài khoản.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>100% Ảnh giấy tờ eKYC & Ảnh mẫu lưu trữ an toàn trên Cloudinary CDN</span>
+          <span>Slide 07 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 08: BANK-GRADE 2-STEP LIVENESS FACEID CHECK-IN -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="04 • App Tài xế Hỏa tốc"
+        data-notes="Làm sao ngăn chặn tình trạng nhiều người chạy chung một tài khoản tài xế hoặc lấy ảnh cũ trên điện thoại khác đưa lên camera để gian lận? Chúng tôi đã thiết kế lại hoàn toàn hệ thống Check-in vào ca theo chuẩn sinh trắc học 2 bước của Shopee và ứng dụng Ngân hàng, bắt buộc thực hiện mỗi lần bật nút nhận đơn.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Sinh Trắc Học Cấp Độ Ngân Hàng</span>
+            <span class="badge badge-green">Bù Sáng Thông Minh Thiếu Sáng</span>
+          </div>
+          <h2 class="slide-title">Check-in Khuôn Mặt Liveness 2 Bước: <span class="accent">Chống Ảnh Giả & Chạy Chung App</span></h2>
+          <p class="slide-subtitle">Mỗi lần gạt nút bật nhận đơn đều bắt buộc xác thực khuôn mặt sống theo phong cách vào ca của Shopee Driver.</p>
+        </div>
+
+        <div class="slide-body cols-mobile">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🔐 Cơ Chế Xác Thực Sống (Anti-Spoofing Liveness)</h3>
+              <ul class="feature-list">
+                <li><strong>Bước 1 — Khung Oval Định Tâm & Cân Bằng Sáng:</strong> Hướng dẫn đặt gương mặt vào khung Oval, tự động cân bằng dải sáng (Gamma / CLAHE) giúp nhận diện chuẩn xác ngay cả khi tài xế chạy ca tối hoặc đứng dưới hầm thiếu sáng.</li>
+                <li><strong>Bước 2 — Thử Thách Chuyển Động Ngẫu Nhiên:</strong> Yêu cầu thực hiện hành động thực tế (nhìn thẳng kết hợp nghiêng góc mặt/chuyển động khung hình liên tiếp), vô hiệu hóa hoàn toàn thủ thuật đưa ảnh tĩnh hoặc màn hình điện thoại khác vào chụp.</li>
+                <li><strong>Đồng Bộ Ảnh Mẫu Làm Avatar Toàn Hệ Thống:</strong> Ảnh chuẩn do Admin cập nhật để Check-in được dùng làm ảnh đại diện trên Hồ sơ cá nhân App Tài xế và hiển thị cho Khách hàng đối chiếu khi nhận hàng.</li>
+              </ul>
+            </div>
+            <div class="card card-navy">
+              <h3>♻️ Quản Lý Vòng Đời Camera Mượt Mà</h3>
+              <p>Tự động giải phóng và khởi tạo lại tài nguyên Camera sạch sẽ khi chụp lại nhiều lần hoặc sau khi Đăng xuất → Đăng nhập lại, kèm hiệu ứng Loading mượt trên nút bật trực tuyến cho đến khi chuyển trạng thái hoàn tất.</p>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="phone-frame">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="09_mobile_checkin_khuon_mat_liveness" data-title="App Tài Xế — Check-in Khuôn Mặt Liveness 2 Bước Vào Ca">
+                <img class="shot-img" alt="Checkin khuôn mặt Liveness" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🤳</div>
+                  <div class="ph-title">Check-in Khuôn Mặt Liveness 2 Bước</div>
+                  <div class="ph-file">./images/09_mobile_checkin_khuon_mat_liveness.png</div>
+                  <div class="ph-desc">Chụp màn hình khung Oval quét khuôn mặt Liveness vào ca trên App Tài xế trước khi bật Radar nhận đơn.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Bảo mật danh tính tài xế • Tạo sự an tâm tuyệt đối cho Chủ Shop & Người nhận</span>
+          <span>Slide 08 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 09: RADAR MOTORCYCLE MAP & HORIZONTAL SWIPEABLE WAITING ORDERS -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="04 • App Tài xế Hỏa tốc"
+        data-notes="Sau khi Check-in thành công, tài xế vào màn hình Radar. Chúng tôi đã tối giản thanh bật/tắt thành nút nhỏ gọn phía trên để dành tối đa diện tích cho bản đồ đường phố với biểu tượng chiếc xe máy định vị chính xác GPS thực. Đặc biệt ở cạnh dưới cùng là dải thẻ Đơn hàng chờ — tài xế có thể vuốt sang trái hoặc phải để xem và chủ động bấm nhận các đơn ở hơi xa.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-navy">Giao Diện Radar Tối Ưu</span>
+            <span class="badge badge-red">Dải Đơn Chờ Vuốt Ngang + Xác Nhận 2 Bước</span>
+          </div>
+          <h2 class="slide-title">Bản Đồ Radar Xe Máy & <span class="accent">Dải Đơn Chờ Vuốt Ngang Chủ Động</span></h2>
+          <p class="slide-subtitle">Không bỏ sót bất kỳ đơn hàng nào ngay cả khi khu vực quanh Shop chưa có tài xế trong bán kính 3km tại thời điểm đặt đơn.</p>
+        </div>
+
+        <div class="slide-body cols-mobile">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🏍 Trải Nghiệm Bản Đồ Trực Quan Như Siêu Ứng Dụng</h3>
+              <ul class="feature-list">
+                <li><strong>Nút Bật/Tắt Thu Gọn Kèm Loading:</strong> Giải phóng không gian hiển thị rộng rãi cho bản đồ đường phố sắc nét; thay thế ký hiệu chữ bằng <strong>biểu tượng Xe Máy</strong> sinh động bám sát tọa độ GPS thực tế của thiết bị.</li>
+                <li><strong>Dải Thẻ Đơn Chờ Vuốt Trái / Phải (<code class="inline">Horizontal Carousel</code>):</strong> Hiển thị gọn gàng từng đơn đang tìm tài xế ở phần dưới cùng của Radar. Tài xế vuốt ngang để lướt xem cước phí, quãng đường và bấm chọn đơn ưng ý.</li>
+                <li><strong>Hộp Thoại Xác Nhận Chống Bấm Nhầm:</strong> Khi bấm nhận đơn trên Radar, hệ thống bật xác nhận 2 bước trước khi khóa đơn bằng Pessimistic Lock, đồng thời tự động đồng bộ xóa ngay đơn đã hoàn thành khỏi màn hình Radar.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="phone-frame">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="10_mobile_radar_ban_do_va_don_cho" data-title="Màn Hình Radar Bản Đồ Xe Máy & Dải Đơn Chờ Vuốt Ngang">
+                <img class="shot-img" alt="Radar bản đồ và đơn chờ" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🛵</div>
+                  <div class="ph-title">Bản Đồ Radar Xe Máy & Đơn Chờ Vuốt Ngang</div>
+                  <div class="ph-file">./images/10_mobile_radar_ban_do_va_don_cho.png</div>
+                  <div class="ph-desc">Chụp màn hình Tab Radar đang Online có icon Xe máy trên bản đồ và danh sách thẻ đơn chờ nhỏ ở cạnh dưới.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Cập nhật GPS liên tục • Kết nối cung - cầu mượt mà mọi khung giờ</span>
+          <span>Slide 09 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 10: ACTIVE DELIVERY, GOOGLE MAPS NAV, 1-TAP CALL & COD ADVANCE -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="04 • App Tài xế Hỏa tốc"
+        data-notes="Khi tài xế bắt đầu đi lấy và giao hàng, tốc độ thao tác ngoài đường là quan trọng nhất. Tại màn hình Đơn đang giao, cả thẻ địa chỉ của Shop lẫn Khách nhận đều được trang bị nút Gọi điện 1 chạm và nút Chỉ đường tự động mở ứng dụng Google Maps vạch sẵn tuyến đường. Đồng thời hiển thị rõ số tiền COD tài xế cần ứng trước cho Shop và số tiền cần thu của Khách.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-green">Tác Nghiệp Ngoài Đường 1 Chạm</span>
+            <span class="badge badge-amber">Cơ Chế Ứng Trước Tiền Mặt COD Hỏa Tốc</span>
+          </div>
+          <h2 class="slide-title">Giao Đơn Hỏa Tốc: <span class="accent">Chỉ Đường Google Maps, Gọi 1 Chạm & Ứng Tiền COD</span></h2>
+          <p class="slide-subtitle">Thiết kế tối ưu cho tài xế chạy xe ngoài đường: Bấm 1 chạm mở ngay Google Maps hoặc gọi thẳng cho Shop & Khách nhận.</p>
+        </div>
+
+        <div class="slide-body cols-mobile">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🧭 Tiện Ích Thực Chiến Ở Mọi Chặng Giao Nhận</h3>
+              <ul class="feature-list">
+                <li><strong>Nút "Chỉ đường" tự mở Google Maps:</strong> Ở cả chặng <em>Đang đến Shop lấy hàng</em> lẫn chặng <em>Đi giao cho Khách</em>, bấm 1 nút sẽ mở ngay app Google Maps gốc trên điện thoại và vạch sẵn tuyến đường tối ưu.</li>
+                <li><strong>Nút "Gọi điện" ngay tại địa chỉ Shop & Khách:</strong> Bố trí trực tiếp cạnh thông tin địa chỉ của cả Chủ Shop và Người nhận, chuyển thẳng sang màn hình quay số chỉ trong nửa giây.</li>
+                <li><strong>Cơ chế Thu hộ COD chuẩn Hỏa tốc:</strong> Khác với bưu cục truyền thống, với đơn Hỏa tốc có COD, <strong>Tài xế tự ứng trước tiền hàng cho Shop</strong> lúc lấy đồ, sau đó thu lại đủ gốc từ Khách nhận; bên nào được chọn trả cước thì hệ thống tự cộng cước vào số tiền phải thu của bên đó.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="phone-frame">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="11_mobile_don_dang_giao_goi_1_cham" data-title="Màn Hình Đơn Đang Giao — Chỉ Đường Google Maps & Gọi 1 Chạm">
+                <img class="shot-img" alt="Đơn đang giao gọi 1 chạm" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">📞</div>
+                  <div class="ph-title">Đơn Đang Giao: Chỉ Đường & Gọi Shop / Khách</div>
+                  <div class="ph-file">./images/11_mobile_don_dang_giao_goi_1_cham.png</div>
+                  <div class="ph-desc">Chụp màn hình Tab Đơn đang giao hiển thị rõ nút Chỉ đường, nút Gọi ở cả địa chỉ Shop & Khách và bảng tính COD ứng trước.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Giảm 60% thời gian thao tác trên điện thoại cho tài xế khi đang di chuyển</span>
+          <span>Slide 10 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 11: ASYNC KAFKA CLOUDINARY POD & 5-CANCEL ANTI-ABUSE RULES -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="04 • App Tài xế Hỏa tốc"
+        data-notes="Khi giao hàng tới nơi, tài xế bắt buộc phải chụp ảnh bằng chứng giao hàng và xác nhận chống bấm nhầm. Đặc biệt, ảnh chụp xong không bắt tài xế đứng chờ xoay vòng loading mạng 4G chập chờn — ảnh được đẩy qua hàng đợi Kafka chạy ngầm lên Cloudinary giúp thao tác phản hồi tức thì! Ngoài ra, hệ thống áp dụng kỷ luật thép về hủy đơn: tối đa 5 lần hủy trên 1 đơn và tối đa 5 lần hủy mỗi ngày trên mỗi tài xế.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-navy">Kafka Async Upload &lt;150ms</span>
+            <span class="badge badge-red">Kỷ Luật Hủy Đơn 5 Lần / Ngày</span>
+          </div>
+          <h2 class="slide-title">Chụp Ảnh POD Chạy Ngầm Qua Kafka & <span class="accent">Kiểm Soát Hủy Đơn Chặt Chẽ</span></h2>
+          <p class="slide-subtitle">Trải nghiệm hoàn tất đơn siêu mượt không chờ loading và cơ chế tự động chặn tài xế hủy đơn bừa bãi.</p>
+        </div>
+
+        <div class="slide-body cols-mobile">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>📸 Bắt Buộc Ảnh POD + Xử Lý Ngầm Bất Đồng Bộ Kafka</h3>
+              <ul class="feature-list">
+                <li><strong>Chụp ảnh xác thực + Hộp thoại chống bấm nhầm:</strong> Tài xế bấm dấu tích sau khi chụp ảnh giao hàng (hỗ trợ cả trình chụp nội bộ chống tràn bộ nhớ Android) và xác nhận lần cuối trước khi chốt đơn.</li>
+                <li><strong>Upload ngầm qua Apache Kafka → Cloudinary CDN:</strong> Payload ảnh được đẩy vào Kafka để tiến trình nền tải lên đám mây, trả kết quả hoàn tất cho tài xế trong chớp mắt mà không phải chờ đợi loading.</li>
+              </ul>
+            </div>
+            <div class="card card-navy">
+              <h3>🚫 Hai Lớp Kỷ Luật Thép Khi Tài Xế Hủy Đơn</h3>
+              <ul class="feature-list">
+                <li><strong>Quy tắc 1 — Bảo vệ Đơn hàng (&gt; 5 lần hủy):</strong> Tài xế vừa nhận đơn có thể hủy nếu có lý do chính đáng (<em>Xe hỏng, Hàng to nặng sai khai báo, Không gọi được Shop...</em>), đơn quay lại tìm xế khác. Nếu quá <strong>5 lần bị hủy</strong>, hệ thống tự hủy đơn và báo tổng hợp toàn bộ lý do các xế trước cho Shop.</li>
+                <li><strong>Quy tắc 2 — Kỷ luật Tài xế (Tối đa 5 lần/ngày):</strong> Tài xế hủy đến <strong>lần thứ 6 trong ngày</strong> lập tức bị <strong>khóa tài khoản đến hết ngày</strong>, qua 00:00 ngày hôm sau mới tự động mở lại.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="phone-frame">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="12_mobile_chup_anh_pod_xac_nhan_giao" data-title="Chụp Ảnh Bằng Chứng Đã Giao Hàng POD & Xác Nhận Hoàn Tất">
+                <img class="shot-img" alt="Chụp ảnh POD giao hàng" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">📷</div>
+                  <div class="ph-title">Chụp Ảnh POD Giao Hàng & Hủy Đơn Có Lý Do</div>
+                  <div class="ph-file">./images/12_mobile_chup_anh_pod_xac_nhan_giao.png</div>
+                  <div class="ph-desc">Chụp màn hình bước chụp ảnh đã giao hàng cho khách kèm hộp thoại xác nhận hoàn tất trên App Tài xế.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Cân bằng hoàn hảo giữa tốc độ trải nghiệm người dùng & kỷ luật vận hành</span>
+          <span>Slide 11 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 12: DRIVER ORDER HISTORY & EARNINGS ANALYTICS -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="04 • App Tài xế Hỏa tốc"
+        data-notes="Để giữ chân đội ngũ tài xế gắn bó lâu dài, thu nhập phải hoàn toàn minh bạch. Ngay trên App Tài xế Hỏa tốc, mục Lịch sử cung cấp báo cáo thống kê thu nhập trực quan lọc theo Ngày, Tuần, Tháng, Năm cùng chi tiết từng cuốc xe đã chạy.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-green">Minh Bạch Thu Nhập Đối Tác</span>
+            <span class="badge badge-navy">Thống Kê Ngày • Tuần • Tháng • Năm</span>
+          </div>
+          <h2 class="slide-title">Lịch Sử Đơn Hàng & <span class="accent">Thống Kê Thu Nhập Đa Chiều Của Tài Xế</span></h2>
+          <p class="slide-subtitle">Theo dõi tức thì tổng cước thu được, chiết khấu nền tảng, thu nhập ròng thực nhận và số chuyến hoàn thành theo từng chu kỳ.</p>
+        </div>
+
+        <div class="slide-body cols-mobile">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>📈 Báo Cáo Hiệu Suất Cá Nhân Thời Gian Thực</h3>
+              <ul class="feature-list">
+                <li><strong>4 Bộ lọc chu kỳ linh hoạt:</strong> Chuyển đổi nhanh giữa <strong>Hôm nay (Ngày)</strong>, <strong>Tuần này</strong>, <strong>Tháng này</strong> và <strong>Cả năm</strong> chỉ với một chạm.</li>
+                <li><strong>Tách bạch rõ Doanh thu & Thực nhận:</strong> Hiển thị chi tiết tiền cước gốc, phụ thu Surge, khoản hoa hồng chiết khấu 20% về công ty và thu nhập ròng 80% tài xế thực hưởng.</li>
+                <li><strong>Tra cứu lại bằng chứng POD mọi lúc:</strong> Mỗi đơn hàng trong lịch sử lưu đầy đủ mốc giờ nhận/lấy/giao, quãng đường km, phương thức thanh toán và ảnh chụp POD trên Cloudinary.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="phone-frame">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="13_mobile_lich_su_thong_ke_thu_nhap" data-title="App Tài Xế — Lịch Sử Đơn Hàng & Thống Kê Thu Nhập Ngày/Tuần/Tháng/Năm">
+                <img class="shot-img" alt="Lịch sử và thống kê thu nhập tài xế" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">📊</div>
+                  <div class="ph-title">Lịch Sử Đơn & Thống Kê Thu Nhập Tài Xế</div>
+                  <div class="ph-file">./images/13_mobile_lich_su_thong_ke_thu_nhap.png</div>
+                  <div class="ph-desc">Chụp màn hình Tab Lịch sử trên App Tài xế hiển thị bộ lọc Ngày / Tuần / Tháng / Năm và danh sách đơn đã hoàn thành.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Minh bạch từng đồng cước phí • Khuyến khích tài xế tăng năng suất chạy đơn</span>
+          <span>Slide 12 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 13: AUTOMATED PAYOS WALLET & COMPANY COMMISSION TREASURY -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="05 • Tài chính Tự động PayOS"
+        data-notes="Về bài toán dòng tiền: Ví Tài xế Hỏa tốc được tích hợp trực tiếp cổng thanh toán PayOS VietQR có sẵn của hệ thống. Tài xế quét mã QR nạp tiền, rút tiền hay hệ thống khấu trừ hoa hồng đều diễn ra hoàn toàn tự động 100% không cần kế toán xác thực thủ công, và tự động cộng phần tiền chiết khấu vào tài khoản số dư Quỹ Công ty.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-green">PayOS VietQR 24/7</span>
+            <span class="badge badge-red">Tự Động Hóa 100% • Không Cần Kế Toán Duyệt Tay</span>
+          </div>
+          <h2 class="slide-title">Ví Tài Xế PayOS Tự Động & <span class="accent">Đối Soát Chiết Khấu Quỹ Công Ty</span></h2>
+          <p class="slide-subtitle">Nạp tiền qua mã VietQR động khớp lệnh trong 3 giây; tự động trích hoa hồng 20% mỗi chuyến xe cộng thẳng vào số dư Công ty.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="mockup-wrap" style="gap:16px;">
+            <div class="phone-frame" style="width:238px;">
+              <div class="phone-notch"></div>
+              <div class="phone-screen" data-shot="14_mobile_vi_tai_xe_nap_payos_qr" data-title="App Tài Xế — Nạp Ví Tự Động Bằng Mã QR Động PayOS">
+                <img class="shot-img" alt="Ví tài xế PayOS QR" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">💳</div>
+                  <div class="ph-title">Ví Tài Xế & Mã QR PayOS</div>
+                  <div class="ph-file">./images/14_mobile_vi_tai_xe_nap_payos_qr.png</div>
+                  <div class="ph-desc">Chụp Tab Ví Tài xế hiển thị số dư & mã VietQR PayOS nạp tiền tự động.</div>
+                </div>
+                <span class="zoom-hint">🔍</span>
+              </div>
+            </div>
+
+            <div class="stack" style="flex:1;">
+              <div class="card card-highlight">
+                <h3>⚡ Cơ Chế Hạch Toán Tự Động Tức Thì</h3>
+                <ul class="feature-list">
+                  <li><strong>Nạp/Rút tự động qua PayOS:</strong> Quét QR chuyển khoản bất kỳ ngân hàng nào, Webhook tự cộng ví tài xế ngay lập tức 24/7.</li>
+                  <li><strong>Đơn Tiền mặt (CASH):</strong> Tài xế thu 100% tiền mặt từ khách → hệ thống tự trừ <strong>20% chiết khấu</strong> từ ví tài xế cộng vào <strong>Tài khoản Công ty</strong>.</li>
+                  <li><strong>Đơn Chuyển khoản (PayOS):</strong> Hệ thống tự chia <strong>80%</strong> vào ví tài xế và <strong>20%</strong> vào Tài khoản Công ty trong cùng một giao dịch ACID.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/accountant/settlement — Sổ Cái Quỹ Công Ty & Đối Soát COD</span>
+              </div>
+              <div class="browser-screen" data-shot="15_ke_toan_doi_soat_quy_cong_ty" data-title="Dashboard Kế Toán — Số Dư Quỹ Công Ty & Đối Soát Thực Tế Từ DB">
+                <img class="shot-img" alt="Kế toán đối soát quỹ công ty" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🏦</div>
+                  <div class="ph-title">Dashboard Kế Toán & Số Dư Quỹ Công Ty</div>
+                  <div class="ph-file">./images/15_ke_toan_doi_soat_quy_cong_ty.png</div>
+                  <div class="ph-desc">Chụp màn hình Kế toán hiển thị Tài khoản số dư công ty cộng tiền chiết khấu tự động & bảng đối soát COD Shop.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Dùng chung cấu trúc bảng Ví chuẩn hóa • An toàn giao dịch tài chính tuyệt đối</span>
+          <span>Slide 13 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 14: SHOP POST-DELIVERY COMPLAINTS & ROLE_SUPPORT PORTAL -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="06 • Chăm sóc Khách hàng"
+        data-notes="Trong vận hành thực tế, nếu xảy ra tranh chấp sau khi giao hàng — ví dụ tài xế chưa giao đã bấm hoàn thành, thái độ thiếu lịch sự hoặc thu thừa tiền của khách — Rikkei Post v4.0 cung cấp quy trình Khiếu nại khép kín giữa Chủ Shop và đội ngũ Nhân viên trực tổng đài ROLE_SUPPORT.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Khiếu Nại Đơn Hàng Đã Hoàn Thành</span>
+            <span class="badge badge-navy">Vai Trò Trực Tổng Đài ROLE_SUPPORT</span>
+          </div>
+          <h2 class="slide-title">Khiếu Nại Chủ Shop & <span class="accent">Trung Tâm Xử Lý Của Tổng Đài Viên CSKH</span></h2>
+          <p class="slide-subtitle">Kết nối minh bạch giữa Chủ Shop – Tổng đài hỗ trợ – Tài xế; phản hồi kết quả xử lý trực tiếp trên hệ thống.</p>
+        </div>
+
+        <div class="slide-body cols-2-equal">
+          <div class="stack">
+            <div class="browser-frame" style="max-height:365px;">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">Chủ Shop • Gửi Khiếu Nại & Xem Kết Quả Giải Quyết</span>
+              </div>
+              <div class="browser-screen" data-shot="16_shop_gui_khieu_nai_don_hang" data-title="Giao Diện Chủ Shop Gửi Khiếu Nại Đơn Hàng Đã Hoàn Thành">
+                <img class="shot-img" alt="Shop gửi khiếu nại" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">📝</div>
+                  <div class="ph-title">Chủ Shop Gửi Khiếu Nại Đơn Đã Giao</div>
+                  <div class="ph-file">./images/16_shop_gui_khieu_nai_don_hang.png</div>
+                  <div class="ph-desc">Chụp Modal Chủ Shop chọn chủ đề khiếu nại (Chưa giao hàng, Bất lịch sự, Thu thêm tiền / Thiếu tiền thừa...).</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+            <div class="card">
+              <h3>📋 Chủ Đề Khiếu Nại Chuẩn Hóa Thực Tế</h3>
+              <p>Hỗ trợ đầy đủ các nhóm sự cố: <em>Tài xế chưa giao hàng</em>, <em>Thái độ bất lịch sự</em>, <em>Thu thêm tiền sai quy định / Không trả tiền thừa</em>, <em>Hàng hư hỏng</em> kèm ảnh bằng chứng.</p>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="browser-frame" style="max-height:365px;">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">ROLE_SUPPORT • Tra Cứu Hồ Sơ Khách & Tài Xế Để Xử Lý Khiếu Nại</span>
+              </div>
+              <div class="browser-screen" data-shot="17_support_xu_ly_khieu_nai_cskh" data-title="Trung Tâm Xử Lý Khiếu Nại Của Nhân Viên Hỗ Trợ (ROLE_SUPPORT)">
+                <img class="shot-img" alt="Support xử lý khiếu nại" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🎧</div>
+                  <div class="ph-title">Cổng Nhân Viên Hỗ Trợ (ROLE_SUPPORT)</div>
+                  <div class="ph-file">./images/17_support_xu_ly_khieu_nai_cskh.png</div>
+                  <div class="ph-desc">Chụp giao diện ROLE_SUPPORT hiển thị thông tin Khách hàng + Tài xế và ô cập nhật kết quả Đã xử lý.</div>
+                </div>
+                <span class="zoom-hint">🔍 Phóng to</span>
+              </div>
+            </div>
+            <div class="card card-highlight">
+              <h3>✅ Quy Trình Đóng Khiếu Nại Minh Bạch</h3>
+              <p>Nhân viên <code class="inline">ROLE_SUPPORT</code> xem đồng thời SĐT Shop, Người nhận & Tài xế để gọi đối chất, ghi kết quả xử lý và chuyển sang <strong>Đã xử lý</strong> để Chủ Shop xem được ngay.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Khép kín vòng lặp hậu mãi • Bảo vệ uy tín thương hiệu vận chuyển</span>
+          <span>Slide 14 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 15: HUB-AND-SPOKE WMS, MASTER BAGGING & SECURITY SEAL A6 -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="07 • Mạng lưới Bưu chính Hub-Spoke"
+        data-notes="Song song với mảng Hỏa tốc nội đô, Rikkei Post v4.0 sở hữu đầy đủ năng lực của một tập đoàn bưu chính liên tỉnh như Viettel Post hay J&T Express. Tại các kho khai thác WMS, hàng nghìn kiện nhỏ được quét súng mã vạch dưới 80ms, gom theo kho đích vào bao tải Master Bag, bấm khóa dây chì niêm phong Seal và in tem nhiệt khổ A6.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-navy">Động Cơ Bưu Chính Liên Tỉnh</span>
+            <span class="badge badge-red">WMS • Master Bagging • Security Seal A6</span>
+          </div>
+          <h2 class="slide-title">Khai Thác Kho WMS: <span class="accent">Đóng Bao Master Bag, Kẹp Chì Seal & Tem Nhiệt A6</span></h2>
+          <p class="slide-subtitle">Triệt tiêu hoàn toàn thất lạc kiện nhỏ lẻ trên các tuyến đường trục Bắc – Trung – Nam.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🏭 Chuẩn Hóa Khai Thác Trung Tâm Chia Chọn (Sorting Hub)</h3>
+              <ul class="feature-list">
+                <li><strong>Quét Inbound siêu tốc &lt; 80ms:</strong> Hỗ trợ cả súng bắn Barcode không dây và Camera điện thoại, tự động cấp mã định tuyến <code class="inline">Routing Code</code> 3 cấp và cửa xuất hàng.</li>
+                <li><strong>Gom kiện vào Bao tải tổng (<code class="inline">Master Bag</code>):</strong> Chỉ gom các kiện cùng kho đích; khi tạo bao tuyệt đối chưa gán tài xế để đảm bảo khách quan khâu điều vận.</li>
+                <li><strong>Niêm phong Chì an ninh (<code class="inline">SEAL</code>) & Tem A6 kép:</strong> Khóa miệng bao bằng số hiệu chì vật lý độc nhất; bản in nhiệt khổ A6 tích hợp đồng thời cả <strong>Barcode Code-128</strong> và <strong>QR Code lớn</strong> để quét siêu nhạy trong thùng xe thiếu sáng.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/warehouse/master-bags — Quản Lý Đóng Bao Master Bag & In Tem A6</span>
+              </div>
+              <div class="browser-screen" data-shot="18_wms_dong_bao_master_bag_tem_a6" data-title="Khai Thác Kho WMS — Đóng Bao Master Bag, Kẹp Chì Seal & In Tem A6">
+                <img class="shot-img" alt="WMS đóng bao Master Bag" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">📦</div>
+                  <div class="ph-title">Đóng Bao Master Bag, Kẹp Chì Seal & Tem A6</div>
+                  <div class="ph-file">./images/18_wms_dong_bao_master_bag_tem_a6.png</div>
+                  <div class="ph-desc">Chụp giao diện Nhân viên kho đóng bao Master Bag, nhập mã kẹp chì SEAL hoặc bản in tem nhiệt khổ A6.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Quản lý hàng chục nghìn bưu phẩm liên tỉnh chính xác tới từng bao tải</span>
+          <span>Slide 15 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 16: TMS LINEHAUL TRUCK DISPATCH & POST OFFICE SHIPPER (3-STRIKE) -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="07 • Mạng lưới Bưu chính Hub-Spoke"
+        data-notes="Từ kho xuất phát, Trưởng bưu cục lập lệnh điều vận xe tải đường trục. Tài xế xe tải dùng điện thoại quét nạp từng bao Master Bag lên thùng xe, và hệ thống khóa nút Hoàn thành chuyến đi cho tới khi 100% bao tải được kho đích quét nhận đủ. Ở chặng cuối, Bưu tá bưu cục tuân thủ nghiêm ngặt quy tắc phát thất bại đủ 3 lần mới được chuyển hoàn và tự động khóa xuất kho nếu còn nợ tiền COD ca trước.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-navy">TMS Vận Tải Đường Trục</span>
+            <span class="badge badge-amber">Quy Tắc Giao Thất Bại 3 Lần & Khóa Nợ COD</span>
+          </div>
+          <h2 class="slide-title">Điều Vận Xe Tải TMS & <span class="accent">Cổng Tác Nghiệp Bưu Tá Bưu Cục Chặng Cuối</span></h2>
+          <p class="slide-subtitle">Kiểm soát 100% bao hàng trên xe tải liên tỉnh và chống thất thoát tiền thu hộ COD của đội ngũ bưu tá tuyến.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-navy">
+              <h3>🚛 Ràng Buộc Nghiệm Thu Xe Tải Đường Trục (TMS)</h3>
+              <ul class="feature-list">
+                <li><strong>Phân quyền theo kho trực thuộc:</strong> Trưởng bưu cục chỉ điều động được xe tải & tài xế thuộc bưu cục mình; lệnh chỉ hiển thị cho đúng tài xế được gán tên.</li>
+                <li><strong>Chống bỏ quên bao hàng trên thùng xe:</strong> Nút <em>Hoàn thành chuyến xe</em> chỉ mở khóa khi <strong>100% bao tải Master Bag</strong> trên xe đã được kho đích quét nhập kho thành công.</li>
+              </ul>
+            </div>
+            <div class="card card-highlight">
+              <h3>📮 Kỷ Luật Bưu Tá Phát Chặng Cuối (Last-Mile)</h3>
+              <ul class="feature-list">
+                <li><strong>Quy tắc 3-Strike:</strong> Phát thất bại dưới 3 lần tuyệt đối cấm chuyển hoàn sớm — bắt buộc mang về bưu cục quét nhập lại kho (<code class="inline">AT_SORTING_HUB</code>) để ca sau phát lại.</li>
+                <li><strong>Khóa xuất kho nếu nợ COD cũ:</strong> Đầu ca quét lấy đơn mới, nếu còn nợ tiền COD từ ngày trước chưa nộp quỹ hoặc chưa quét VietQR quyết toán thì hệ thống chặn xuất kho ngay lập tức.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000/shipper-portal — Điều Vận Xe Tải TMS & Cổng Bưu Tá Bưu Cục</span>
+              </div>
+              <div class="browser-screen" data-shot="19_tms_dieu_van_xe_tai_va_buu_ta" data-title="Điều Vận Xe Tải Đường Trục TMS & Cổng Tác Nghiệp Bưu Tá">
+                <img class="shot-img" alt="TMS điều vận xe tải và bưu tá" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🚛</div>
+                  <div class="ph-title">Cổng Tài Xế Xe Tải TMS / Bưu Tá Bưu Cục</div>
+                  <div class="ph-file">./images/19_tms_dieu_van_xe_tai_va_buu_ta.png</div>
+                  <div class="ph-desc">Chụp màn hình Lệnh điều vận xe tải đường trục hoặc Cổng tác nghiệp 7 nhóm đơn của Bưu tá bưu cục.</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Bảo vệ tỷ lệ giao thành công cao nhất cho Chủ Shop thương mại điện tử</span>
+          <span>Slide 16 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 17: HR FACEID GEOFENCE, 3P PAYROLL & SUPPLY MANAGEMENT -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="08 • Quản trị Nội bộ Doanh nghiệp"
+        data-notes="Không chỉ quản lý đơn hàng, Rikkei Post v4.0 còn giải quyết trọn gói bài toán quản trị vận hành nội bộ cho doanh nghiệp Logistics: từ chấm công nhận diện khuôn mặt kết hợp bán kính GPS tại bưu cục, động cơ tự động tính lương 3P cuối tháng, cho tới quản lý nhập xuất tồn kho vật tư bao tải, dây chì seal và thiết bị súng quét mã vạch.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-navy">ERP Nội Bộ Ngành Bưu Chính</span>
+            <span class="badge badge-green">Chấm Công FaceID • Lương 3P • Kho Vật Tư</span>
+          </div>
+          <h2 class="slide-title">Quản Trị Nguồn Lực: <span class="accent">Chấm Công Geofence, Tính Lương 3P & Kho Vật Tư</span></h2>
+          <p class="slide-subtitle">Tự động hóa công tác Hành chính – Nhân sự – Thiết bị tại hàng trăm bưu cục mà không cần phần mềm bên thứ ba.</p>
+        </div>
+
+        <div class="slide-body cols-3">
+          <div class="card card-highlight">
+            <h3>📍 1. Chấm Công FaceID + GPS 150m</h3>
+            <ul class="feature-list">
+              <li>Nhân sự bưu cục chấm công vào ca / tan ca bằng nhận diện khuôn mặt AI trực tiếp trên trình duyệt / di động.</li>
+              <li><strong>Ràng buộc Geofence 150m:</strong> Kiểm tra tọa độ GPS thực tế phải nằm trong phạm vi bưu cục làm việc mới ghi nhận công hợp lệ.</li>
+              <li>Tự động thống kê đi muộn, về sớm, tăng ca theo ca kíp.</li>
+            </ul>
+          </div>
+
+          <div class="card card-navy">
+            <h3>💵 2. Động Cơ Tính Lương 3P Tự Động</h3>
+            <ul class="feature-list">
+              <li><strong>P1 (Position):</strong> Lương cơ bản & phụ cấp trách nhiệm theo vị trí (Trưởng bưu cục, Thủ kho, Bưu tá, Tài xế tải, CSKH).</li>
+              <li><strong>P2 (Person):</strong> Hệ số thâm niên, bậc tay nghề & bằng lái.</li>
+              <li><strong>P3 (Performance):</strong> Thưởng tự động theo KPI số kiện phát thành công, tỷ lệ đúng hạn SLA & điểm hài lòng không bị khiếu nại.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>🧰 3. Quản Lý Vật Tư & Thiết Bị</h3>
+            <ul class="feature-list">
+              <li>Theo dõi định mức tồn kho tiêu hao tại từng Hub/Spoke: <strong>Bao tải Master Bag, dây chì Seal, cuộn giấy in nhiệt A6, băng keo</strong>.</li>
+              <li>Quản lý vòng đời tài sản cấp phát cho nhân sự: <strong>Súng bắn mã vạch, máy in nhiệt, đồng phục, thùng chở hàng</strong> và biên bản thu hồi khi nghỉ việc.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Tiết kiệm 75% chi phí nhân sự kế toán tiền lương & quản lý tài sản bưu cục</span>
+          <span>Slide 17 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 18: 6 AI & RAG WORKFLOWS (SPRING AI 2.0) -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="09 • Trí tuệ Nhân tạo & Đám mây"
+        data-notes="Điểm nhấn công nghệ tạo lợi thế cạnh tranh vượt trội của Rikkei Post v4.0 là việc tích hợp sâu 6 luồng Trí tuệ Nhân tạo trên nền tảng Spring AI 2.0 và kho tri thức Vector RAG — giúp tự động giải đáp 80% câu hỏi tra cứu đơn hàng của khách hàng 24/7 và tối ưu hóa vận hành.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Spring AI 2.0 + Vector RAG</span>
+            <span class="badge badge-navy">6 Luồng Trí Tuệ Nhân Tạo Thực Chiến</span>
+          </div>
+          <h2 class="slide-title">Hệ Sinh Thái 6 Luồng AI: <span class="accent">Trợ Lý Ảo RAG, OCR, Dự Báo ETA & Tối Ưu Lộ Trình</span></h2>
+          <p class="slide-subtitle">Ứng dụng AI có khả năng gọi trực tiếp Function/Tool truy vấn CSDL thực tế thay vì chỉ trả lời văn bản chung chung.</p>
+        </div>
+
+        <div class="slide-body cols-2">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>🤖 6 Năng Lực AI Tích Hợp Sẵn Trong Lõi Hệ Thống</h3>
+              <table class="mini-table">
+                <thead>
+                  <tr><th>Luồng AI</th><th>Ứng dụng Nghiệp vụ Thực tế</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>1. Chatbot CSKH RAG</strong></td><td>Tra cứu vị trí đơn hàng trực tiếp từ DB & giải đáp bảng giá/chính sách bồi thường 24/7.</td></tr>
+                  <tr><td><strong>2. Smart Vision OCR</strong></td><td>Đọc tự động thông tin người nhận & SĐT từ ảnh chụp phiếu gửi viết tay để tạo đơn nhanh.</td></tr>
+                  <tr><td><strong>3. Kiểm duyệt Hàng cấm</strong></td><td>Phân tích tên/mô tả hàng hóa, cảnh báo tự động hàng nguy hiểm, chất cháy nổ trước khi nhận.</td></tr>
+                  <tr><td><strong>4. Dự báo AI ETA</strong></td><td>Ước tính chính xác khung giờ giao hàng dựa trên lịch sử tuyến, lưu lượng kho và thời tiết.</td></tr>
+                  <tr><td><strong>5. Tối ưu Tuyến VRP/TSP</strong></td><td>Sắp xếp thứ tự nhiều điểm giao chặng cuối ngắn nhất cho bưu tá, tiết kiệm 25% xăng xe.</td></tr>
+                  <tr><td><strong>6. Cảnh báo Gian lận</strong></td><td>Phát hiện bất thường tỷ lệ hủy đơn lặp lại, giam tiền COD hoặc lộ trình di chuyển bất hợp lý.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="mockup-wrap">
+            <div class="browser-frame">
+              <div class="browser-bar">
+                <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+                <span class="browser-url">http://localhost:3000 — Trợ Lý Ảo AI CSKH (Spring AI 2.0 RAG) & Sao Lưu Đám Mây</span>
+              </div>
+              <div class="browser-screen" data-shot="20_ai_chatbot_rag_va_sao_luu_r2" data-title="Trợ Lý Ảo AI CSKH (Spring AI 2.0 RAG) & Quản Trị Sao Lưu Đám Mây">
+                <img class="shot-img" alt="Trợ lý AI RAG và sao lưu R2" />
+                <div class="shot-placeholder">
+                  <div class="ph-icon">🤖</div>
+                  <div class="ph-title">Trợ Lý AI CSKH RAG & Sao Lưu Cloudflare R2</div>
+                  <div class="ph-file">./images/20_ai_chatbot_rag_va_sao_luu_r2.png</div>
+                  <div class="ph-desc">Chụp cửa sổ hội thoại Trợ lý AI CSKH đang tra cứu đơn hàng cho khách (hoặc trang Quản trị Sao lưu R2).</div>
+                </div>
+                <span class="zoom-hint">🔍 Bấm để phóng to</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Giảm 80% tải lượng cuộc gọi lặp lại cho tổng đài CSKH truyền thống</span>
+          <span>Slide 18 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 19: CLOUDINARY CDN, CLOUDFLARE R2 DR & VERIFIED RELIABILITY -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="09 • Trí tuệ Nhân tạo & Đám mây"
+        data-notes="Về hạ tầng đám mây và an toàn dữ liệu trên môi trường Production: Toàn bộ hình ảnh tài nguyên đã được chuyển 100% lên Cloudinary CDN, tuyệt đối không lưu trên ổ cứng cục bộ của máy chủ. Dữ liệu PostgreSQL được tự động sao lưu hàng đêm đẩy lên Cloudflare R2. Và toàn bộ mã nguồn của cả 4 phân hệ đều đã vượt qua các bộ kiểm thử tự động nghiêm ngặt.">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-green">Stateless Cloud Architecture</span>
+            <span class="badge badge-navy">Cloudinary CDN + Cloudflare R2 Disaster Recovery</span>
+          </div>
+          <h2 class="slide-title">An Toàn Đám Mây, Sao Lưu Thảm Họa & <span class="accent">Chất Lượng Đã Kiểm Chứng</span></h2>
+          <p class="slide-subtitle">Thiết kế Stateless sẵn sàng mở rộng ngang (Horizontal Scaling) trên Kubernetes / Docker Swarm mà không lo mất dữ liệu.</p>
+        </div>
+
+        <div class="slide-body cols-2-equal">
+          <div class="stack">
+            <div class="card card-highlight">
+              <h3>☁️ Lưu Trữ Ảnh Đám Mây & Phục Hồi Thảm Họa 3-2-1</h3>
+              <ul class="feature-list">
+                <li><strong>100% Media trên Cloudinary CDN:</strong> Ảnh CCCD, GPLX, ảnh mẫu FaceID/Avatar và ảnh bằng chứng POD đều phân phối qua CDN HTTPS toàn cầu, giải phóng hoàn toàn ổ cứng Server ứng dụng.</li>
+                <li><strong>Sao lưu tự động lên Cloudflare R2:</strong> CronJob lúc <code class="inline">02:00 AM</code> hàng ngày tự trích xuất <code class="inline">pg_dump</code> nén <code class="inline">.sql.gz</code> đẩy lên Object Storage Cloudflare R2 (miễn phí 100% băng thông khôi phục).</li>
+                <li><strong>Cam kết SLA Khôi phục:</strong> Chỉ tiêu <strong>RTO &lt; 30 phút</strong>, <strong>RPO &lt; 24 giờ</strong>, hỗ trợ nút bấm Sao lưu tức thời (On-Demand Snapshot) ngay trên Admin.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card card-navy">
+              <h3>✅ Kết Quả Kiểm Thử Tự Động & Đóng Gói Triển Khai</h3>
+              <table class="mini-table">
+                <thead>
+                  <tr><th>Phân hệ Kỹ thuật</th><th>Công cụ Kiểm chứng</th><th>Trạng thái</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Core Backend (Java 21)</strong></td><td>150+ JUnit 5 & Mockito Tests</td><td><span class="badge badge-green">PASS 100%</span></td></tr>
+                  <tr><td><strong>Go Dispatch (:8085)</strong></td><td>6 Gói Go Concurrency & Lock Tests</td><td><span class="badge badge-green">PASS 100%</span></td></tr>
+                  <tr><td><strong>Web Portal (React 18)</strong></td><td>TypeScript Strict + Vite Prod Build</td><td><span class="badge badge-green">PASS 100%</span></td></tr>
+                  <tr><td><strong>Mobile Driver (Expo)</strong></td><td>TypeScript + 39 Jest Unit Tests</td><td><span class="badge badge-green">PASS 100%</span></td></tr>
+                </tbody>
+              </table>
+              <p style="margin-top:10px;">Hỗ trợ song song <strong>Docker Compose 1-Lệnh</strong> (Multi-stage Build tối ưu cache) và <strong>Chế độ Hybrid Dev</strong> tốc độ cao.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-foot">
+          <span>Bảo mật JWT HMAC-SHA256 • BCrypt • RBAC 13 Roles • Chống DDoS Rate-Limiting</span>
+          <span>Slide 19 / 20</span>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- SLIDE 20: EXECUTIVE SUMMARY & CALL TO ACTION -->
+      <!-- ================================================================== -->
+      <section class="slide" data-chapter="10 • Tổng kết & Hỏi đáp"
+        data-notes="Tổng kết lại: Rikkei Post v4.0 không phải là một bản thử nghiệm rời rạc, mà là một nền tảng Logistics hợp nhất hoàn chỉnh sẵn sàng vận hành thương mại. Từ đặt đơn tự tính km min 17k, đổ chuông ngầm 20s, khóa bi quan 2 lớp, check-in Liveness chống gian lận, ví PayOS tự động, trung tâm xử lý khiếu nại CSKH cho tới bưu chính liên tỉnh và AI RAG — tất cả đã sẵn sàng để chúng ta bước vào phần Demo trực tiếp ngay bây giờ. Xin trân trọng cảm ơn và mời Quý Khách hàng đặt câu hỏi!">
+        <div class="slide-head">
+          <div class="eyebrow-row">
+            <span class="badge badge-red">Tổng Kết Giá Trị Giải Pháp</span>
+            <span class="badge badge-green">Sẵn Sàng Triển Khai Thương Mại</span>
+          </div>
+          <h2 class="slide-title">Vì Sao Doanh Nghiệp Chọn <span class="accent">Rikkei Post v4.0?</span></h2>
+          <p class="slide-subtitle">Một nền tảng duy nhất thay thế cho 4 phần mềm rời rạc: Phần mềm Bưu chính + App Gọi Ship Hỏa tốc + Đối soát Ví + ERP Nhân sự & CSKH.</p>
+        </div>
+
+        <div class="slide-body cols-3">
+          <div class="card card-highlight">
+            <h3>⚡ Tối Ưu Doanh Thu & Trải Nghiệm</h3>
+            <ul class="feature-list">
+              <li>Phục vụ trọn gói cả đơn Liên tỉnh lẫn đơn Hỏa tốc 1–2h nội đô.</li>
+              <li>Đo km tự động, min cước 17k & điều chỉnh giá Surge linh hoạt theo thời tiết, Lễ Tết.</li>
+              <li>Bản đồ theo dõi shipper trực tuyến nâng cao uy tín thương hiệu.</li>
+            </ul>
+          </div>
+
+          <div class="card card-navy">
+            <h3>🛡 Chặt Chẽ & Chống Gian Lận</h3>
+            <ul class="feature-list">
+              <li>Duyệt eKYC 1 chiều + Check-in FaceID Liveness 2 bước đầu ca.</li>
+              <li>Khóa bi quan 2 lớp chống nhận trùng đơn; đổ chuông ngầm 20s khi tắt màn hình.</li>
+              <li>Tự khóa tài xế hủy &gt; 5 đơn/ngày; khóa bưu tá nợ tiền COD ca trước.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>🤖 Tự Động Hóa Dòng Tiền & CSKH</h3>
+            <ul class="feature-list">
+              <li>Ví PayOS nạp/rút/trừ hoa hồng 20% vào Quỹ Công ty hoàn toàn tự động.</li>
+              <li>Upload ảnh POD chạy ngầm qua Kafka lên Cloudinary siêu tốc.</li>
+              <li>Trung tâm CSKH <code class="inline">ROLE_SUPPORT</code> xử lý khiếu nại & 6 luồng Trợ lý AI RAG 24/7.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:12px; text-align:center; background: linear-gradient(135deg, var(--brand-red-soft), var(--brand-navy-soft)); border-color: var(--brand-red);">
+          <h3 style="justify-content:center; font-size:18px;">🎯 SẴN SÀNG TRÌNH DIỄN LIVE DEMO TRỰC TIẾP TRÊN WEB & MOBILE APP</h3>
+          <p style="font-size:14px; color:var(--text-main); margin-top:4px;">Trân trọng cảm ơn Quý Khách hàng & Đối tác đã lắng nghe! Mời Quý vị đặt câu hỏi & trải nghiệm thực tế hệ thống <strong>Rikkei Post v4.0</strong>.</p>
+        </div>
+
+        <div class="slide-foot">
+          <span>Rikkei Post v4.0 — Kiến trúc sư trưởng: Nguyễn Công Hưởng • Rikkei Education R&D</span>
+          <span>Slide 20 / 20</span>
+        </div>
+      </section>
+
+    </div>
+
+    <button class="nav-arrow nav-next" onclick="nextSlide()" aria-label="Slide tiếp theo">›</button>
+  </main>
+
+  <!-- Speaker Notes Drawer -->
+  <aside class="notes-drawer" id="notesDrawer">
+    <div class="notes-inner">
+      <div class="notes-label">🎙 Lời thoại gợi ý cho người thuyết trình (Phím tắt: N để đóng/mở)</div>
+      <div class="notes-text" id="notesContent"></div>
+    </div>
+  </aside>
+
+  <!-- Lightbox Modal for Screenshot Zoom -->
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <button class="lightbox-close" onclick="closeLightbox()">✕ Đóng (Esc)</button>
+    <img id="lightboxImg" src="" alt="Phóng to ảnh chụp màn hình" onclick="event.stopPropagation()" />
+    <div class="lightbox-caption" id="lightboxCaption"></div>
+  </div>
+
+  <!-- 20-Slide Overview Grid Modal -->
+  <div class="overview-modal" id="overviewModal" onclick="toggleOverview()">
+    <div class="overview-box" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:18px; font-weight:800;">☷ Danh mục 20 Slide Giới Thiệu Sản Phẩm Rikkei Post v4.0</h3>
+        <button class="tool-btn" onclick="toggleOverview()">✕ Đóng (Esc)</button>
+      </div>
+      <div class="overview-grid" id="overviewGrid"></div>
+    </div>
+  </div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    let current = 0;
+
+    // 1. Offline-safe Screenshot Loader (.png -> .jpg -> .jpeg -> .webp -> styled placeholder)
+    const extensions = ['png', 'jpg', 'jpeg', 'webp'];
+    document.querySelectorAll('[data-shot]').forEach((box) => {
+      const base = box.getAttribute('data-shot');
+      const title = box.getAttribute('data-title') || base;
+      const img = box.querySelector('.shot-img');
+      if (!img || !base) return;
+
+      let extIdx = 0;
+      const tryNext = () => {
+        if (extIdx >= extensions.length) {
+          box.classList.remove('has-image');
+          img.classList.remove('loaded');
+          return;
+        }
+        const candidate = `./images/${base}.${extensions[extIdx]}`;
+        extIdx += 1;
+        img.src = candidate;
+      };
+
+      img.onload = () => {
+        box.classList.add('has-image');
+        img.classList.add('loaded');
+      };
+      img.onerror = () => {
+        tryNext();
+      };
+      img.onclick = () => {
+        if (img.classList.contains('loaded')) {
+          openLightbox(img.src, title);
+        }
+      };
+
+      tryNext();
+    });
+
+    // 2. Slide Navigation & Sync
+    function renderSlide(index) {
+      if (index < 0) index = 0;
+      if (index >= slides.length) index = slides.length - 1;
+      current = index;
+
+      slides.forEach((s, i) => s.classList.toggle('active', i === current));
+
+      const num = String(current + 1).padStart(2, '0');
+      const total = String(slides.length).padStart(2, '0');
+      document.getElementById('slideCounter').textContent = `${num} / ${total}`;
+      document.getElementById('progressFill').style.width = `${((current + 1) / slides.length) * 100}%`;
+      document.getElementById('chapterPill').textContent = slides[current].getAttribute('data-chapter') || '';
+      document.getElementById('notesContent').textContent = slides[current].getAttribute('data-notes') || '';
+
+      document.querySelectorAll('.ov-item').forEach((item, i) => {
+        item.classList.toggle('current', i === current);
+      });
+    }
+
+    function nextSlide() { renderSlide(current + 1); }
+    function prevSlide() { renderSlide(current - 1); }
+
+    // 3. Build Overview Grid
+    function buildOverview() {
+      const grid = document.getElementById('overviewGrid');
+      grid.innerHTML = '';
+      slides.forEach((s, idx) => {
+        const h = s.querySelector('h1, h2');
+        const item = document.createElement('div');
+        item.className = 'ov-item' + (idx === current ? ' current' : '');
+        item.innerHTML = `
+          <div class="ov-num">SLIDE ${String(idx + 1).padStart(2, '0')} • ${s.getAttribute('data-chapter') || ''}</div>
+          <div class="ov-title">${h ? h.textContent : 'Slide ' + (idx + 1)}</div>
+        `;
+        item.onclick = () => {
+          renderSlide(idx);
+          toggleOverview(false);
+        };
+        grid.appendChild(item);
+      });
+    }
+
+    // 4. Theme Toggle (Light / Dark)
+    function applyTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      const btn = document.getElementById('themeBtn');
+      btn.textContent = theme === 'dark' ? '☀️ Sáng (T)' : '🌙 Tối (T)';
+      try { localStorage.setItem('rkp_slide_theme', theme); } catch (e) {}
+    }
+
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute('data-theme') || 'light';
+      applyTheme(cur === 'dark' ? 'light' : 'dark');
+    }
+
+    // 5. Speaker Notes, Overview, Fullscreen & Lightbox
+    function toggleNotes() {
+      document.getElementById('notesDrawer').classList.toggle('open');
+    }
+
+    function toggleOverview(force) {
+      const modal = document.getElementById('overviewModal');
+      const next = typeof force === 'boolean' ? force : !modal.classList.contains('open');
+      modal.classList.toggle('open', next);
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    function openLightbox(src, caption) {
+      document.getElementById('lightboxImg').src = src;
+      document.getElementById('lightboxCaption').textContent = caption;
+      document.getElementById('lightbox').classList.add('open');
+    }
+
+    function closeLightbox() {
+      document.getElementById('lightbox').classList.remove('open');
+    }
+
+    // 6. Keyboard & Touch Gestures
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+        toggleOverview(false);
+        return;
+      }
+      if (document.getElementById('lightbox').classList.contains('open')) return;
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        nextSlide();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        prevSlide();
+      } else if (e.key === 'Home') {
+        renderSlide(0);
+      } else if (e.key === 'End') {
+        renderSlide(slides.length - 1);
+      } else if (e.key === 'n' || e.key === 'N') {
+        toggleNotes();
+      } else if (e.key === 'o' || e.key === 'O') {
+        toggleOverview();
+      } else if (e.key === 't' || e.key === 'T') {
+        toggleTheme();
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreen();
+      }
+    });
+
+    let touchStartX = 0;
+    const stage = document.getElementById('touchStage');
+    stage.addEventListener('touchstart', (e) => {
+      touchStartX = e.changedTouches[0].screenX;
+    }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].screenX - touchStartX;
+      if (Math.abs(dx) > 55) {
+        if (dx < 0) nextSlide();
+        else prevSlide();
+      }
+    }, { passive: true });
+
+    // Initialize
+    try {
+      const saved = localStorage.getItem('rkp_slide_theme');
+      if (saved === 'dark' || saved === 'light') applyTheme(saved);
+    } catch (e) {}
+    buildOverview();
+    renderSlide(0);
+  </script>
+</body>
+</html>

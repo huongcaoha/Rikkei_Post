@@ -72,6 +72,7 @@ export const AppLayout: React.FC = () => {
   const isTruckDriver = userRoles.includes('ROLE_TRUCK_DRIVER');
   const isAccountant = userRoles.includes('ROLE_ACCOUNTANT');
   const isInventoryManager = userRoles.includes('ROLE_INVENTORY_MANAGER');
+  const isSupport = userRoles.includes('ROLE_SUPPORT');
   const isStaffOrAdmin = userRoles.some((r) =>
     [
       'ROLE_ADMIN',
@@ -83,6 +84,7 @@ export const AppLayout: React.FC = () => {
       'ROLE_TRUCK_DRIVER',
       'ROLE_ACCOUNTANT',
       'ROLE_INVENTORY_MANAGER',
+      'ROLE_SUPPORT',
       'ROLE_SECURITY_GUARD',
       'ROLE_SECURITY',
     ].includes(r)
@@ -142,9 +144,18 @@ export const AppLayout: React.FC = () => {
                     ? 'Tổng quan Tài xế'
                     : isDispatcher
                       ? 'Tổng quan Điều vận'
-                      : isSecurityGuard
-                        ? 'Tổng quan Bảo vệ / An ninh'
-                        : 'Tổng quan (Dashboard)',
+                      : isSupport
+                        ? 'Tổng quan CSKH & Hỗ trợ'
+                        : isSecurityGuard
+                          ? 'Tổng quan Bảo vệ / An ninh'
+                          : 'Tổng quan (Dashboard)',
+      });
+    }
+    if (isSupport && !isAdmin) {
+      menuItems.push({
+        key: '/complaints',
+        icon: <AlertTriangle size={18} />,
+        label: 'Xử lý Khiếu nại (CSKH)',
       });
     }
   }
@@ -183,6 +194,13 @@ export const AppLayout: React.FC = () => {
     icon: <Search size={16} />,
     label: 'Tra cứu hành trình',
   });
+  if (user && (canCreateOrder || isAdmin || isBranchManager || isPostOfficeManager) && !(isSupport && !isAdmin)) {
+    omsChildren.push({
+      key: '/complaints',
+      icon: <AlertTriangle size={16} />,
+      label: isAdmin || isBranchManager || isPostOfficeManager ? 'Khiếu nại Đơn hàng' : 'Khiếu nại của Shop',
+    });
+  }
 
   if (!user) {
     menuItems.push({
@@ -499,6 +517,7 @@ export const AppLayout: React.FC = () => {
   // Xác định active key và submenu mở tự động
   const getActiveMenuKey = (path: string): string => {
     if (path.startsWith('/track')) return '/track';
+    if (path.startsWith('/complaints')) return '/complaints';
     if (path.startsWith('/orders/create')) return '/orders/create';
     if (path.startsWith('/orders/batch')) return '/orders/batch';
     if (path.startsWith('/orders')) return '/orders';
@@ -538,7 +557,7 @@ export const AppLayout: React.FC = () => {
   };
 
   const getSubMenuKeyForPath = (path: string): string | null => {
-    if (path.startsWith('/orders') || path.startsWith('/track')) return 'sub-oms';
+    if (path.startsWith('/orders') || path.startsWith('/track') || (path.startsWith('/complaints') && !(isSupport && !isAdmin))) return 'sub-oms';
     if (path.startsWith('/wms/supplies')) return 'sub-supplies';
     if (path.startsWith('/shipper') || path.startsWith('/wms/bags') || path.startsWith('/wms/dispatch') || path.startsWith('/wms/sorting-scanner')) return 'sub-wms';
     if (path.startsWith('/wms/trucks') || path.startsWith('/driver') || path.startsWith('/tms')) return 'sub-tms';

@@ -174,6 +174,13 @@ public class Order {
     @Column(name = "instant_dispatch_status", length = 30)
     private String instantDispatchStatus; // "SEARCHING", "ASSIGNED", "PICKED_UP", "DELIVERED", "NO_DRIVER", "CANCELLED"
 
+    @Column(name = "driver_cancel_count")
+    @Builder.Default
+    private Integer driverCancelCount = 0;
+
+    @Column(name = "driver_cancel_reasons", columnDefinition = "TEXT")
+    private String driverCancelReasons; // JSON danh sách lý do tài xế đã hủy đơn trước đó
+
     // --- Phương thức lấy hàng: DROP_OFF (Shop gửi tại bưu cục) hoặc DOOR_PICKUP (Bưu tá đến lấy) ---
     @Column(name = "pickup_type", length = 30)
     @Builder.Default

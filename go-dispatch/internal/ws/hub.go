@@ -26,6 +26,7 @@ const (
 type DriverHub interface {
 	IsDriverConnected(driverID int64) bool
 	SendToDriver(driverID int64, payload any) error
+	Broadcast(payload any)
 }
 
 type OfferResponseHandler func(driverID, orderID int64, accepted bool)
@@ -54,6 +55,8 @@ type OrderOfferMessage struct {
 	DropoffAddress         string  `json:"dropoffAddress"`
 	DropoffLat             float64 `json:"dropoffLat"`
 	DropoffLng             float64 `json:"dropoffLng"`
+	ItemName               string  `json:"itemName,omitempty"`
+	ActualWeightGram       int     `json:"actualWeightGram,omitempty"`
 	DistanceKm             float64 `json:"distanceKm"`
 	ShippingFee            float64 `json:"shippingFee"`
 	CodAmount              float64 `json:"codAmount"`
@@ -158,6 +161,31 @@ func (h *Hub) SendToDriver(driverID int64, payload any) error {
 		return nil
 	default:
 		return errors.New("driver send buffer full")
+	}
+}
+
+func (h *Hub) Broadcast(payload any) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+
+	h.mu.RLock()
+	targets := make([]*driverConn, 0, len(h.drivers))
+	for _, dc := range h.drivers {
+		targets = append(targets, dc)
+	}
+	h.mu.RUnlock()
+
+	for _, dc := range targets {
+		dc.closeMu.Lock()
+		if !dc.closed {
+			select {
+			case dc.send <- encoded:
+			default:
+			}
+		}
+		dc.closeMu.Unlock()
 	}
 }
 

@@ -1,3 +1,4 @@
+import '../services/backgroundDispatchTask';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ErrorBoundaryProps, Stack } from 'expo-router';

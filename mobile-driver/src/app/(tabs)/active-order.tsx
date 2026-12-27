@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   Modal,
   Platform,
@@ -13,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
-import { Camera } from 'expo-camera';
+import { Camera, CameraView } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -25,10 +26,13 @@ import {
   Package,
   Phone,
   RotateCcw,
+  XCircle,
 } from 'lucide-react-native';
 import { DriverMapView } from '../../components/DriverMapView';
+import { useAuth } from '../../context/AuthContext';
 import { useDriverDispatch } from '../../context/DriverDispatchContext';
 import {
+  cancelDriverOrder,
   completeOrder,
   completeReturnOrder,
   extractApiErrorMessage,
@@ -37,7 +41,10 @@ import {
   pickupOrder,
   uploadMediaImage,
 } from '../../services/api';
-import { validateReturnFeeAmount } from '../../services/driverAppHelpers';
+import {
+  DRIVER_CANCEL_PRESET_REASONS,
+  validateReturnFeeAmount,
+} from '../../services/driverAppHelpers';
 import {
   calculateCommissionBreakdown,
   calculateInstantCashFlow,
@@ -55,8 +62,15 @@ const QUICK_REFUSAL_REASONS = [
 
 export default function ActiveOrderScreen() {
   const insets = useSafeAreaInsets();
-  const { activeOrder, location, setActiveOrderState, refreshLocationOnce } =
-    useDriverDispatch();
+  const { user, refreshUser } = useAuth();
+  const {
+    activeOrder,
+    location,
+    setActiveOrderState,
+    refreshLocationOnce,
+    refreshWaitingOrders,
+    forceOffline,
+  } = useDriverDispatch();
 
   const [routeData, setRouteData] = useState<DispatchRouteResponse | null>(null);
   const [loadingRoute, setLoadingRoute] = useState(false);
@@ -64,6 +78,10 @@ export default function ActiveOrderScreen() {
 
   const [podReceiverName, setPodReceiverName] = useState('');
   const [podPhotoUrl, setPodPhotoUrl] = useState('');
+  const [uploadingPod, setUploadingPod] = useState(false);
+  const [podCamModalOpen, setPodCamModalOpen] = useState(false);
+  const [podCamReady, setPodCamReady] = useState(false);
+  const podCameraRef = useRef<CameraView | null>(null);
   const [podSignatureNote, setPodSignatureNote] = useState('');
   const [cashConfirmed, setCashConfirmed] = useState(true);
 
@@ -72,6 +90,10 @@ export default function ActiveOrderScreen() {
   const [returnReason, setReturnReason] = useState('');
   const [returnFeeInput, setReturnFeeInput] = useState('0');
   const [returnShopReceiver, setReturnShopReceiver] = useState('');
+
+  // Hủy đơn sau khi vừa nhận (chỉ khi status === 'ASSIGNED')
+  const [driverCancelModalOpen, setDriverCancelModalOpen] = useState(false);
+  const [driverCancelReason, setDriverCancelReason] = useState('');
 
   useEffect(() => {
     if (!activeOrder) {
@@ -110,17 +132,99 @@ export default function ActiveOrderScreen() {
     return () => clearInterval(timer);
   }, [activeOrder?.orderId, activeOrder?.status]);
 
-  const handleCapturePodPhoto = async () => {
+  const uploadPickedAsset = async (uri: string, base64?: string | null) => {
+    setUploadingPod(true);
     try {
-      const camPerm = await Camera.requestCameraPermissionsAsync();
-      if (camPerm.status === 'granted') {
+      const cloudUrl = await uploadMediaImage(uri, 'pod', false, base64);
+      setPodPhotoUrl(cloudUrl);
+    } catch (err) {
+      Alert.alert(
+        'Lỗi tải ảnh POD',
+        extractApiErrorMessage(err, 'Không thể tải ảnh POD lên máy chủ. Vui lòng thử lại.')
+      );
+    } finally {
+      setUploadingPod(false);
+    }
+  };
+
+  // Recover pending camera result if Android reclaimed Expo activity after tapping ✓ in system camera
+  useEffect(() => {
+    if (Platform.OS !== 'android' || typeof ImagePicker.getPendingResultAsync !== 'function') {
+      return;
+    }
+    ImagePicker.getPendingResultAsync()
+      .then((results) => {
+        const list = Array.isArray(results) ? results : [];
+        const validResult = list.find(
+          (item): item is ImagePicker.ImagePickerSuccessResult =>
+            Boolean(item && !('canceled' in item && item.canceled) && 'assets' in item && item.assets?.[0]?.uri)
+        );
+        const asset = validResult?.assets?.[0];
+        if (asset?.uri) {
+          void uploadPickedAsset(asset.uri, asset.base64);
+        }
+      })
+      .catch(() => {
+        // Ignore if no pending result
+      });
+  }, []);
+
+  const handleOpenInAppPodCamera = async () => {
+    try {
+      const existing = await Camera.getCameraPermissionsAsync();
+      const camPerm =
+        existing.status === 'granted' ? existing : await Camera.requestCameraPermissionsAsync();
+      if (camPerm.status !== 'granted' && Platform.OS !== 'web') {
+        Alert.alert('Cần quyền Camera', 'Vui lòng cấp quyền Camera để chụp ảnh giao hàng.');
+        return;
+      }
+      setPodCamReady(false);
+      setPodCamModalOpen(true);
+    } catch (err) {
+      Alert.alert('Không thể mở Camera', extractApiErrorMessage(err, 'Không thể khởi tạo Camera.'));
+    }
+  };
+
+  const handleSnapInAppPodCamera = async () => {
+    if (!podCameraRef.current || uploadingPod) return;
+    try {
+      setUploadingPod(true);
+      const snap = await podCameraRef.current.takePictureAsync({
+        quality: 0.55,
+        base64: true,
+        exif: false,
+      });
+      setPodCamModalOpen(false);
+      if (snap?.uri) {
+        const cloudUrl = await uploadMediaImage(snap.uri, 'pod', false, snap.base64);
+        setPodPhotoUrl(cloudUrl);
+      }
+    } catch (err) {
+      Alert.alert(
+        'Lỗi chụp / tải ảnh POD',
+        extractApiErrorMessage(err, 'Không thể chụp hoặc tải ảnh lên. Vui lòng thử lại.')
+      );
+    } finally {
+      setUploadingPod(false);
+    }
+  };
+
+  const handleCapturePodPhoto = async () => {
+    if (uploadingPod) return;
+    try {
+      const pickerPerm = await ImagePicker.requestCameraPermissionsAsync();
+      if (pickerPerm.status === 'granted') {
         const res = await ImagePicker.launchCameraAsync({
           mediaTypes: ['images'],
-          quality: 0.7,
+          quality: 0.55,
+          base64: true,
+          exif: false,
         });
         if (!res.canceled && res.assets?.[0]?.uri) {
-          const cloudUrl = await uploadMediaImage(res.assets[0].uri, 'pod');
-          setPodPhotoUrl(cloudUrl);
+          await uploadPickedAsset(res.assets[0].uri, res.assets[0].base64);
+          return;
+        }
+        if (res.canceled) {
           return;
         }
       }
@@ -128,15 +232,22 @@ export default function ActiveOrderScreen() {
       if (libPerm.status === 'granted') {
         const libRes = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
-          quality: 0.7,
+          quality: 0.55,
+          base64: true,
+          exif: false,
         });
         if (!libRes.canceled && libRes.assets?.[0]?.uri) {
-          const cloudUrl = await uploadMediaImage(libRes.assets[0].uri, 'pod');
-          setPodPhotoUrl(cloudUrl);
+          await uploadPickedAsset(libRes.assets[0].uri, libRes.assets[0].base64);
         }
+      } else {
+        await handleOpenInAppPodCamera();
       }
     } catch (err) {
-      Alert.alert('Thông báo', extractApiErrorMessage(err, 'Không thể tải ảnh POD lên Cloudinary.'));
+      Alert.alert(
+        'Lỗi camera hệ thống',
+        extractApiErrorMessage(err, 'Đang chuyển sang Camera trong ứng dụng...')
+      );
+      await handleOpenInAppPodCamera();
     }
   };
 
@@ -158,6 +269,20 @@ export default function ActiveOrderScreen() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCallPhone = async (phone?: string, label: string = 'liên hệ') => {
+    const cleanPhone = (phone || '').replace(/[^\d+]/g, '');
+    if (!cleanPhone) {
+      Alert.alert('Chưa có số điện thoại', `Không tìm thấy số điện thoại ${label}.`);
+      return;
+    }
+    const telUrl = `tel:${cleanPhone}`;
+    try {
+      await Linking.openURL(telUrl);
+    } catch {
+      Alert.alert('Không thể mở trình gọi điện', `Số điện thoại ${label}: ${cleanPhone}`);
     }
   };
 
@@ -501,12 +626,21 @@ export default function ActiveOrderScreen() {
                 {isReturning ? 'Điểm hoàn hàng (Shop / Người gửi)' : 'Điểm lấy hàng (Người gửi)'}
               </Text>
               <Text style={styles.pointAddress}>{activeOrder.pickupAddress}</Text>
-              {activeOrder.senderName && (
+              <View style={styles.contactActionRow}>
                 <Text style={styles.pointContact}>
-                  <Phone size={12} color={COLORS.textMuted} /> {activeOrder.senderName} •{' '}
-                  {activeOrder.senderPhone || ''}
+                  {activeOrder.senderName || 'Chủ Shop'}
+                  {activeOrder.senderPhone ? ` • ${activeOrder.senderPhone}` : ''}
                 </Text>
-              )}
+                {!!activeOrder.senderPhone && (
+                  <TouchableOpacity
+                    style={styles.callShopBtn}
+                    onPress={() => void handleCallPhone(activeOrder.senderPhone, 'Chủ Shop')}
+                  >
+                    <Phone size={13} color="#FFFFFF" />
+                    <Text style={styles.callBtnText}>Gọi Shop</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
           </View>
 
@@ -517,12 +651,21 @@ export default function ActiveOrderScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.pointLabel}>Điểm giao hàng (Người nhận)</Text>
               <Text style={styles.pointAddress}>{activeOrder.dropoffAddress}</Text>
-              {activeOrder.receiverName && (
+              <View style={styles.contactActionRow}>
                 <Text style={styles.pointContact}>
-                  <Phone size={12} color={COLORS.textMuted} /> {activeOrder.receiverName} •{' '}
-                  {activeOrder.receiverPhone || ''}
+                  {activeOrder.receiverName || 'Khách nhận'}
+                  {activeOrder.receiverPhone ? ` • ${activeOrder.receiverPhone}` : ''}
                 </Text>
-              )}
+                {!!activeOrder.receiverPhone && (
+                  <TouchableOpacity
+                    style={styles.callCustomerBtn}
+                    onPress={() => void handleCallPhone(activeOrder.receiverPhone, 'Khách nhận')}
+                  >
+                    <Phone size={13} color="#FFFFFF" />
+                    <Text style={styles.callBtnText}>Gọi Khách</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
           </View>
         </View>
@@ -598,19 +741,35 @@ export default function ActiveOrderScreen() {
           )}
         </View>
 
-        {/* Step 1: Confirm Pickup */}
+        {/* Step 1: Confirm Pickup or Driver Cancel before Pickup */}
         {activeOrder.status === 'ASSIGNED' && (
-          <TouchableOpacity
-            style={[styles.pickupBtn, submitting && styles.btnDisabled]}
-            onPress={handlePickupConfirm}
-            disabled={submitting}
-          >
-            {submitting ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.btnText}>Xác nhận đã lấy hàng</Text>
-            )}
-          </TouchableOpacity>
+          <View style={{ gap: 10 }}>
+            <TouchableOpacity
+              style={[styles.pickupBtn, submitting && styles.btnDisabled]}
+              onPress={handlePickupConfirm}
+              disabled={submitting}
+            >
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.btnText}>Xác nhận đã lấy hàng</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.driverCancelBtn, submitting && styles.btnDisabled]}
+              onPress={() => {
+                setDriverCancelReason('');
+                setDriverCancelModalOpen(true);
+              }}
+              disabled={submitting}
+            >
+              <XCircle size={16} color={COLORS.danger} />
+              <Text style={styles.driverCancelBtnText}>
+                Hủy nhận đơn ({user?.driverDailyCancelCount ?? 0}/5 hôm nay)
+              </Text>
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* Step 2: POD & Complete + Bom-hàng Return Trigger */}
@@ -634,15 +793,37 @@ export default function ActiveOrderScreen() {
                   style={[styles.input, { flex: 1 }]}
                   value={podPhotoUrl}
                   onChangeText={setPodPhotoUrl}
-                  placeholder="Bắt buộc chụp ảnh giao hàng POD"
+                  placeholder={uploadingPod ? 'Đang tải ảnh lên...' : 'Bắt buộc chụp ảnh giao hàng POD'}
                   placeholderTextColor={COLORS.textLight}
                   autoCapitalize="none"
                 />
-                <TouchableOpacity style={styles.camBtn} onPress={handleCapturePodPhoto}>
-                  <CameraIcon size={18} color={COLORS.secondary} />
-                  <Text style={styles.camBtnText}>Chụp POD</Text>
+                <TouchableOpacity
+                  style={[styles.camBtn, uploadingPod && styles.btnDisabled]}
+                  onPress={handleCapturePodPhoto}
+                  disabled={uploadingPod}
+                >
+                  {uploadingPod ? (
+                    <ActivityIndicator size="small" color={COLORS.secondary} />
+                  ) : (
+                    <CameraIcon size={18} color={COLORS.secondary} />
+                  )}
+                  <Text style={styles.camBtnText}>{uploadingPod ? 'Đang tải...' : 'Chụp POD'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.inAppCamBtn, uploadingPod && styles.btnDisabled]}
+                  onPress={handleOpenInAppPodCamera}
+                  disabled={uploadingPod}
+                >
+                  <CameraIcon size={16} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
+              {/^https?:\/\//i.test(podPhotoUrl.trim()) && (
+                <Image
+                  source={{ uri: podPhotoUrl.trim() }}
+                  style={styles.podPreviewImg}
+                  resizeMode="cover"
+                />
+              )}
 
               <Text style={styles.inputLabel}>Chữ ký / Ghi chú bàn giao</Text>
               <TextInput
@@ -743,15 +924,37 @@ export default function ActiveOrderScreen() {
                 style={[styles.input, { flex: 1 }]}
                 value={podPhotoUrl}
                 onChangeText={setPodPhotoUrl}
-                placeholder="Chụp ảnh hoặc nhập URL ảnh POD hoàn hàng"
+                placeholder={uploadingPod ? 'Đang tải ảnh lên...' : 'Chụp ảnh hoặc nhập URL ảnh POD hoàn hàng'}
                 placeholderTextColor={COLORS.textLight}
                 autoCapitalize="none"
               />
-              <TouchableOpacity style={styles.camBtn} onPress={handleCapturePodPhoto}>
-                <CameraIcon size={18} color={COLORS.secondary} />
-                <Text style={styles.camBtnText}>Chụp POD</Text>
+              <TouchableOpacity
+                style={[styles.camBtn, uploadingPod && styles.btnDisabled]}
+                onPress={handleCapturePodPhoto}
+                disabled={uploadingPod}
+              >
+                {uploadingPod ? (
+                  <ActivityIndicator size="small" color={COLORS.secondary} />
+                ) : (
+                  <CameraIcon size={18} color={COLORS.secondary} />
+                )}
+                <Text style={styles.camBtnText}>{uploadingPod ? 'Đang tải...' : 'Chụp POD'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.inAppCamBtn, uploadingPod && styles.btnDisabled]}
+                onPress={handleOpenInAppPodCamera}
+                disabled={uploadingPod}
+              >
+                <CameraIcon size={16} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
+            {/^https?:\/\//i.test(podPhotoUrl.trim()) && (
+              <Image
+                source={{ uri: podPhotoUrl.trim() }}
+                style={styles.podPreviewImg}
+                resizeMode="cover"
+              />
+            )}
 
             <Text style={styles.inputLabel}>Ghi chú bàn giao hoàn hàng</Text>
             <TextInput
@@ -850,6 +1053,165 @@ export default function ActiveOrderScreen() {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.btnText}>Xác nhận hoàn hàng</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Driver Cancel Assigned Order Modal */}
+      <Modal
+        visible={driverCancelModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!submitting) {
+            setDriverCancelModalOpen(false);
+          }
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={[styles.modalTitle, { color: COLORS.danger }]}>
+              Hủy nhận đơn #{activeOrder.trackingCode}
+            </Text>
+            <Text style={styles.modalSub}>
+              Hôm nay bạn đã hủy {user?.driverDailyCancelCount ?? 0}/5 đơn. Nếu hủy đến lần thứ 6 trong ngày, tài khoản sẽ bị khóa đến hết ngày hôm nay (tự mở lại ngày mai).
+            </Text>
+
+            <Text style={styles.inputLabel}>Chọn nhanh lý do hủy đơn</Text>
+            <View style={styles.chipCol}>
+              {DRIVER_CANCEL_PRESET_REASONS.map((preset) => (
+                <TouchableOpacity
+                  key={preset}
+                  style={[
+                    styles.reasonChip,
+                    driverCancelReason === preset && {
+                      borderColor: COLORS.danger,
+                      backgroundColor: '#FEE2E2',
+                    },
+                  ]}
+                  onPress={() => setDriverCancelReason(preset)}
+                >
+                  <Text
+                    style={[
+                      styles.reasonChipText,
+                      driverCancelReason === preset && {
+                        color: COLORS.danger,
+                        fontWeight: '800',
+                      },
+                    ]}
+                  >
+                    {preset}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.inputLabel}>Lý do chi tiết *</Text>
+            <TextInput
+              style={styles.input}
+              value={driverCancelReason}
+              onChangeText={setDriverCancelReason}
+              placeholder="VD: Xe hỏng, hàng cồng kềnh quá tải..."
+              placeholderTextColor={COLORS.textLight}
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setDriverCancelModalOpen(false)}
+                disabled={submitting}
+              >
+                <Text style={styles.cancelText}>Quay lại</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.confirmDriverCancelBtn, submitting && styles.btnDisabled]}
+                disabled={submitting}
+                onPress={async () => {
+                  const trimmed = driverCancelReason.trim();
+                  if (!trimmed) {
+                    Alert.alert('Thiếu lý do', 'Vui lòng chọn hoặc nhập lý do hủy đơn.');
+                    return;
+                  }
+                  setSubmitting(true);
+                  try {
+                    const resp = await cancelDriverOrder(activeOrder.orderId, trimmed);
+                    setDriverCancelModalOpen(false);
+                    await setActiveOrderState(null);
+                    await refreshUser();
+                    if (resp.driverLocked) {
+                      forceOffline();
+                    } else {
+                      void refreshWaitingOrders();
+                    }
+                    Alert.alert(
+                      resp.driverLocked ? 'Tài khoản tạm khóa đến hết ngày' : 'Đã hủy nhận đơn',
+                      resp.message,
+                      [{ text: 'Về Radar', onPress: () => router.replace('/(tabs)/radar') }]
+                    );
+                  } catch (err) {
+                    Alert.alert(
+                      'Không thể hủy đơn',
+                      extractApiErrorMessage(err, 'Vui lòng kiểm tra kết nối và thử lại.')
+                    );
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.btnText}>Xác nhận hủy đơn</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* In-App POD Camera Modal (Reliable backup if Android system camera restarts Activity) */}
+      <Modal
+        visible={podCamModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPodCamModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Chụp ảnh giao hàng (POD)</Text>
+            <Text style={styles.modalSub}>
+              Hướng camera về phía kiện hàng / người nhận và bấm Chụp ảnh ngay.
+            </Text>
+            <View style={styles.inAppCamBox}>
+              {podCamModalOpen && (
+                <CameraView
+                  ref={podCameraRef}
+                  style={{ flex: 1 }}
+                  facing="back"
+                  onCameraReady={() => setPodCamReady(true)}
+                />
+              )}
+            </View>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setPodCamModalOpen(false)}
+                disabled={uploadingPod}
+              >
+                <Text style={styles.cancelText}>Đóng</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.confirmInAppCamBtn, (!podCamReady || uploadingPod) && styles.btnDisabled]}
+                onPress={() => void handleSnapInAppPodCamera()}
+                disabled={!podCamReady || uploadingPod}
+              >
+                {uploadingPod ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.btnText}>Chụp & Tải lên</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -1189,6 +1551,90 @@ const styles = StyleSheet.create({
   googleMapsBtnText: {
     color: '#FFFFFF',
     fontSize: 13.5,
+    fontWeight: '800',
+  },
+  driverCancelBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 44,
+    borderRadius: RADIUS.md,
+    borderWidth: 1.5,
+    borderColor: '#FCA5A5',
+    backgroundColor: '#FEF2F2',
+  },
+  driverCancelBtnText: {
+    color: COLORS.danger,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  confirmDriverCancelBtn: {
+    flex: 1.5,
+    height: 44,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inAppCamBtn: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.secondary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  podPreviewImg: {
+    width: '100%',
+    height: 150,
+    borderRadius: RADIUS.md,
+    marginTop: 6,
+    backgroundColor: '#E2E8F0',
+  },
+  inAppCamBox: {
+    height: 300,
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
+    backgroundColor: '#0F172A',
+  },
+  confirmInAppCamBtn: {
+    flex: 1.5,
+    height: 44,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.emerald,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  contactActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 6,
+    flexWrap: 'wrap',
+  },
+  callShopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.emerald,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  callCustomerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  callBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '800',
   },
 });

@@ -3,6 +3,7 @@ package vn.rikkei.post.dto.dispatch;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Getter
 @Setter
@@ -18,4 +19,6 @@ public class DriverEligibilityResponse {
     private BigDecimal availableBalance;
     private BigDecimal requiredCommission;
     private String reason;
+    private Integer driverDailyCancelCount;
+    private LocalDateTime driverCancelLockedUntil;
 }

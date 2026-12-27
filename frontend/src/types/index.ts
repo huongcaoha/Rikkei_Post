@@ -111,6 +111,8 @@ export interface Order {
   instantDriverAvatarUrl?: string;
   instantDriverVehiclePlate?: string;
   instantDriverVehicleBrand?: string;
+  driverCancelCount?: number;
+  driverCancelReasons?: string;
   instantDispatchStatus?:
     | 'SEARCHING'
     | 'WAITING_DRIVER'

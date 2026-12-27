@@ -8,6 +8,7 @@ import {
   MapPoint,
   MapStatePayload,
   serializeMapUpdateScript,
+  WaitingOrderMapMarker,
 } from '../services/driverAppHelpers';
 import { COLORS, RADIUS } from '../theme/tokens';
 
@@ -29,8 +30,10 @@ export interface DriverMapViewProps {
   /** Polyline coordinates from OSRM/Go Dispatch ([lng, lat] GeoJSON order by default) */
   polyline?: [number, number][];
   polylineOrder?: 'lnglat' | 'latlng';
+  waitingOrders?: WaitingOrderMapMarker[];
   height?: number;
   onRecenterPress?: () => void;
+  onSelectWaitingOrder?: (orderId: number) => void;
 }
 
 export const DriverMapView: React.FC<DriverMapViewProps> = ({
@@ -39,8 +42,10 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
   dropoffLocation,
   polyline,
   polylineOrder = 'lnglat',
+  waitingOrders,
   height = 280,
   onRecenterPress,
+  onSelectWaitingOrder,
 }) => {
   const staticHtml = useMemo(() => buildDriverMapStaticHtml(), []);
   const [mapReady, setMapReady] = useState(false);
@@ -57,8 +62,9 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
         dropoffLocation,
         polyline,
         polylineOrder,
+        waitingOrders,
       }),
-    [driverLocation, pickupLocation, dropoffLocation, polyline, polylineOrder]
+    [driverLocation, pickupLocation, dropoffLocation, polyline, polylineOrder, waitingOrders]
   );
 
   const pendingStateRef = useRef<MapStatePayload>(currentPayload);
@@ -82,6 +88,8 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
 
   const onRecenterPressRef = useRef(onRecenterPress);
   onRecenterPressRef.current = onRecenterPress;
+  const onSelectWaitingOrderRef = useRef(onSelectWaitingOrder);
+  onSelectWaitingOrderRef.current = onSelectWaitingOrder;
 
   const handleNativeMessage = useCallback(
     (event: WebViewMessageEvent) => {
@@ -95,6 +103,8 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
           );
         } else if (parsed?.type === 'REQUEST_RECENTER') {
           onRecenterPressRef.current?.();
+        } else if (parsed?.type === 'SELECT_WAITING_ORDER' && Number(parsed?.orderId) > 0) {
+          onSelectWaitingOrderRef.current?.(Number(parsed.orderId));
         }
       } catch {
         // Ignore malformed WebView message
@@ -124,6 +134,8 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
         );
       } else if (msg?.type === 'REQUEST_RECENTER') {
         onRecenterPressRef.current?.();
+      } else if (msg?.type === 'SELECT_WAITING_ORDER' && Number(msg?.orderId) > 0) {
+        onSelectWaitingOrderRef.current?.(Number(msg.orderId));
       }
     };
     window.addEventListener('message', onWindowMessage);

@@ -26,6 +26,9 @@ import (
 type OrderDispatcher interface {
 	DispatchOrder(ctx context.Context, order client.InternalOrderDto) dispatch.DispatchResult
 	CancelOrder(orderID int64, driverID *int64)
+	HandleDriverCancelledOrder(orderID, driverID int64, resp *client.DriverCancelOrderResponse)
+	GetWaitingOrdersNearDriver(ctx context.Context, driverLat, driverLng, radiusKm float64) ([]dispatch.WaitingOrderSummary, error)
+	ClaimWaitingOrder(ctx context.Context, driverID, orderID int64) (*client.InternalOrderDto, *ws.OrderOfferMessage, error)
 }
 
 type Server struct {
@@ -83,6 +86,9 @@ func (s *Server) SetupRouter() *gin.Engine {
 		driver := v1.Group("/driver")
 		driver.Use(s.requireDriverJWT())
 		{
+			driver.GET("/waiting-orders", s.GetWaitingOrders)
+			driver.POST("/orders/:orderId/claim", s.ClaimOrder)
+			driver.POST("/orders/:orderId/cancel", s.DriverCancelOrder)
 			driver.POST("/orders/:orderId/pickup", s.PickupOrder)
 			driver.POST("/orders/:orderId/complete", s.CompleteOrder)
 			driver.POST("/orders/:orderId/return-initiate", s.InitiateReturnOrder)
@@ -194,6 +200,96 @@ func (s *Server) StartDispatch(c *gin.Context) {
 		"accepted": true,
 		"orderId":  order.OrderID,
 	})
+}
+
+func (s *Server) GetWaitingOrders(c *gin.Context) {
+	if s.dispatcher == nil {
+		c.JSON(http.StatusOK, gin.H{"orders": []dispatch.WaitingOrderSummary{}})
+		return
+	}
+	driverID := c.GetInt64("driverId")
+	lat, err1 := strconv.ParseFloat(c.Query("lat"), 64)
+	lng, err2 := strconv.ParseFloat(c.Query("lng"), 64)
+	radiusKm, errR := strconv.ParseFloat(c.Query("radiusKm"), 64)
+	if errR != nil || radiusKm <= 0 {
+		radiusKm = 50.0
+	}
+
+	if err1 != nil || err2 != nil || !validCoords(lat, lng) {
+		if s.hub != nil && driverID > 0 {
+			if loc, ok, err := s.hub.GetDriverLocation(c.Request.Context(), driverID); err == nil && ok && loc != nil {
+				lat = loc.Lat
+				lng = loc.Lng
+				err1, err2 = nil, nil
+			}
+		}
+	}
+
+	if err1 != nil || err2 != nil || !validCoords(lat, lng) {
+		lat = 21.0285
+		lng = 105.8542
+		radiusKm = 100.0
+	}
+
+	orders, err := s.dispatcher.GetWaitingOrdersNearDriver(c.Request.Context(), lat, lng, radiusKm)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	if orders == nil {
+		orders = []dispatch.WaitingOrderSummary{}
+	}
+	c.JSON(http.StatusOK, gin.H{"orders": orders})
+}
+
+func (s *Server) ClaimOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+	if s.dispatcher == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "dispatcher not initialized"})
+		return
+	}
+	driverID := c.GetInt64("driverId")
+	assigned, offer, err := s.dispatcher.ClaimWaitingOrder(c.Request.Context(), driverID, orderID)
+	if err != nil {
+		writeBackendError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"order": assigned,
+		"offer": offer,
+	})
+}
+
+type DriverCancelRequest struct {
+	Reason string `json:"reason" binding:"required"`
+}
+
+func (s *Server) DriverCancelOrder(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+	var req DriverCancelRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Vui lòng chọn hoặc nhập lý do hủy đơn"})
+		return
+	}
+	driverID := c.GetInt64("driverId")
+	cancelResp, err := s.backend.DriverCancelOrder(c.Request.Context(), orderID, client.DriverCancelOrderRequest{
+		DriverID: driverID,
+		Reason:   req.Reason,
+	})
+	if err != nil {
+		writeBackendError(c, err)
+		return
+	}
+	if s.dispatcher != nil {
+		s.dispatcher.HandleDriverCancelledOrder(orderID, driverID, cancelResp)
+	}
+	c.JSON(http.StatusOK, cancelResp)
 }
 
 func (s *Server) PickupOrder(c *gin.Context) {

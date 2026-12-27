@@ -1,18 +1,16 @@
-# TÀI LIỆU THIẾT KẾ CƠ SỞ DỮ LIỆU CODE-FIRST & ORM ENTITY SPECIFICATION
-## HỆ THỐNG QUẢN LÝ BƯU CHÍNH & CHUYỂN PHÁT NHANH RIKKEI_POST (PHIÊN BẢN v3.0)
+# TÀI LIỆU THIẾT KẾ CƠ SỞ DỮ LIỆU CODE-FIRST & ORM SPECIFICATION (v4.0)
+## ĐẶC TẢ ĐẦY ĐỦ 56 THỰC THỂ JPA — HỆ THỐNG RIKKEI_POST (POSTGRESQL 15)
 
 ---
 
 | **Thuộc tính** | **Nội dung** |
 | :--- | :--- |
-| **Dự án** | **Rikkei_Post** - Smart Express Logistics Platform |
-| **Tác giả thiết kế** | **Nguyễn Công Hưởng** (Solo Fullstack Lead & Database Architect) |
-| **Phương pháp thiết kế** | **Code-First ORM Pattern** (Định nghĩa Entity Java $\rightarrow$ Hibernate tự động sinh Schema CSDL) |
-| **Framework ORM** | **Spring Data JPA / Hibernate 6.x** trên nền tảng **Java 21 LTS** & **Spring Boot 4.1.x** |
-| **Hệ quản trị CSDL** | **PostgreSQL 15+** |
-| **Cấu hình DDL-Auto** | `spring.jpa.hibernate.ddl-auto=update` |
-| **Phiên bản tài liệu** | **3.0.0** (Cập nhật đầy đủ 38 Entities, quan hệ, chỉ mục hiệu năng và phân hệ Kế toán/Lương 3P) |
-| **Ngày cập nhật** | 27/11/2026 |
+| **Dự án** | **Rikkei_Post** — Unified Hub-and-Spoke & Instant Delivery Platform |
+| **Phương pháp thiết kế** | **Code-First ORM** (`vn.rikkei.post.entity.*` → Hibernate 6 sinh & cập nhật Schema) |
+| **Hệ quản trị CSDL** | **PostgreSQL 15+** (Cổng Host `:5433`, DB `rkp_logistics`) |
+| **Tổng số Thực thể JPA** | **56 Entities** & **54 Spring Data Repositories** |
+| **Cơ chế Khóa Đồng thời** | `@Lock(LockModeType.PESSIMISTIC_WRITE)` trên `Order`, `MerchantWallet` |
+| **Ngày cập nhật** | **27/12/2026** |
 
 ---
 
@@ -20,182 +18,100 @@
 
 ```mermaid
 erDiagram
-    users ||--o{ user_role : "gán"
-    roles ||--o{ user_role : "thuộc về"
-    users ||--o{ merchant_addresses : "sở hữu"
-    users ||--o{ orders : "tạo (merchant)"
-    users ||--o{ merchant_wallets : "sở hữu ví"
-    users ||--o{ payroll_records : "nhận lương"
-    users ||--o{ attendance_records : "chấm công"
-    users ||--o{ payment_vouchers : "lập phiếu"
+    users ||--o{ user_role : "phan_quyen"
+    roles ||--o{ user_role : "vai_tro"
+    users ||--o| employee_profiles : "ho_so_nhan_su_xe"
+    users ||--o| employee_face_profiles : "mau_faceid"
+    users ||--o{ attendance_records : "cham_cong_ekyc"
+    users ||--o{ refresh_tokens : "phien_di_dong"
+    users ||--o| merchant_wallets : "so_huu_vi"
+    users ||--o{ driver_wallet_topups : "nap_payos"
 
-    merchant_wallets ||--o{ wallet_transactions : "biến động số dư"
+    merchant_wallets ||--o{ wallet_transactions : "lich_su_giao_dich"
 
-    warehouses ||--o{ orders : "bưu cục phụ trách"
-    warehouses ||--o{ master_bags : "kho xuất / đích"
-    warehouses ||--o{ dispatch_orders : "kho xuất / đích"
-    warehouses ||--o{ payment_vouchers : "thuộc bưu cục"
+    users ||--o{ orders : "merchant_hoac_instant_driver"
+    orders ||--o{ order_tracking_logs : "hanh_trinh"
+    orders ||--o{ order_complaints : "khieu_nai_shop"
+    orders ||--o{ shipper_assignments : "phan_cong_buu_ta"
+    orders ||--o{ bag_items : "dong_bao"
+    orders ||--o{ reconciliation_items : "doi_soat_cod"
 
-    orders ||--o{ order_tracking_logs : "lịch sử hành trình"
-    orders ||--o{ shipper_assignments : "phân công giao nhận"
-    orders ||--o{ bag_items : "đóng vào bao"
-    orders ||--o{ reconciliation_items : "đối soát"
+    instant_pricing_configs ||--o{ pricing_surge_rules : "phu_thu_dong"
 
-    master_bags ||--o{ bag_items : "chứa các kiện"
-    master_bags ||--o{ dispatch_order_items : "nạp lên xe"
+    warehouses ||--o{ master_bags : "kho_xuat_dich"
+    master_bags ||--o{ bag_items : "kien_trong_bao"
+    dispatch_orders ||--o{ dispatch_order_items : "bao_tren_xe"
+    trucks ||--o{ dispatch_orders : "phuong_tien"
 
-    dispatch_orders ||--o{ dispatch_order_items : "chứa danh sách bao"
-    trucks ||--o{ dispatch_orders : "xe vận chuyển"
-    users ||--o{ dispatch_orders : "tài xế phụ trách"
-
-    reconciliation_sheets ||--o{ reconciliation_items : "danh sách đơn"
-    shippers ||--o{ shipper_cash_submissions : "nộp tiền ca"
+    supply_warehouses ||--o{ supply_inventories : "ton_kho_tong"
+    supply_tickets ||--o{ supply_ticket_items : "chi_tiet_cap_phat"
+    equipment_recall_tickets ||--o{ equipment_recall_items : "thu_hoi_hong"
+    scrap_sales ||--o{ scrap_sale_items : "thanh_ly_phe_lieu"
 ```
 
 ---
 
-## 2. QUAN HỆ ĐA VAI TRÒ (MANY-TO-MANY USER & ROLE)
+## 2. DANH MỤC ĐẦY ĐỦ 56 THỰC THỂ JPA THEO PHÂN HỆ
 
-Trong hệ thống **Rikkei_Post**, một người dùng có thể sở hữu **nhiều vai trò** (ví dụ: Vừa là Bưu tá `ROLE_SHIPPER` vừa là Nhân viên kho `ROLE_WAREHOUSE_STAFF`, hoặc Vừa là Shop `ROLE_MERCHANT` vừa là Quản trị viên `ROLE_ADMIN`).
+### Nhóm 1: Người dùng, Bảo mật, Hồ sơ Tài xế & Chấm công eKYC (8 Entities)
+1. **`User` (`users`)**: Tài khoản người dùng đa vai trò; quản lý `approvalStatus` (`PENDING_APPROVAL`, `APPROVED`, `REJECTED`), tọa độ `currentLat`/`currentLng`, và bộ kiểm soát giới hạn hủy đơn ngày của tài xế Hỏa tốc (`driverDailyCancelCount`, `driverCancelDate`, `driverCancelLockedUntil`).
+2. **`Role` (`roles`)**: Danh mục 13+ vai trò hệ thống (bao gồm `ROLE_INSTANT_DRIVER`, `ROLE_SUPPORT`...).
+3. **`RefreshToken` (`refresh_tokens`)**: Lưu token làm mới phiên đăng nhập xoay vòng an toàn cho App Mobile.
+4. **`UserDeviceToken` (`user_device_tokens`)**: Thiết bị nhận thông báo đẩy của người dùng.
+5. **`EmployeeProfile` (`employee_profiles`)**: Sơ yếu lý lịch nhân viên & hồ sơ pháp lý tài xế Hỏa tốc (CCCD, ngày sinh, GPLX, hạng bằng, biển số xe `vehiclePlate`, hãng xe `vehicleBrand`, ảnh giấy tờ Cloudinary).
+6. **`EmployeeFaceProfile` (`employee_face_profiles`)**: Ảnh khuôn mặt gốc chuẩn do Admin đăng ký và chữ ký đặc trưng sinh trắc học dùng cho đối chiếu FaceID và ảnh đại diện tài xế.
+7. **`AttendanceRecord` (`attendance_records`)**: Bản ghi chấm công vào/ra ca của nhân viên bưu cục và phiên check-in eKYC 2 bước của tài xế Hỏa tốc (`faceMatchConfidence`, GPS, ảnh đối chiếu).
+8. **`Notification` (`notifications`)**: Thông báo nội bộ thời gian thực cho người dùng trên hệ thống.
 
-```
-       +------------------------------------+               +------------------------------------+
-       |          Entity: User              |               |          Entity: Role              |
-       |          (Table: users)            |               |          (Table: roles)            |
-       +------------------------------------+               +------------------------------------+
-       | - id: Long (PK, Auto-increment)    | 1           N | - id: Long (PK, Auto-increment)    |
-       | - username: String (Unique)        |               | - roleName: String (Unique)        |
-       | - password: String                 |               | - description: String              |
-       | - fullName: String                 |               +-----------------+------------------+
-       | - phoneNumber: String (Unique)     |                                 ^
-       | - email: String (Unique)           |                                 | 1
-       | - isActive: Boolean                |                                 |
-       | - roles: Set<Role>                 |                                 |
-       +-----------------+------------------+                                 |
-                         | 1                                                  |
-                         |          +-------------------------------+         |
-                         +--------->|       Table: user_role        |<--------+
-                                  N |-------------------------------| N
-                                    | - user_id: Long (FK -> users) |
-                                    | - role_id: Long (FK -> roles) |
-                                    | PRIMARY KEY (user_id, role_id)|
-                                    +-------------------------------+
-```
+### Nhóm 2: Vận đơn OMS, Giao hàng Hỏa tốc & Khiếu nại CSKH (6 Entities)
+9. **`Order` (`orders`)**: Thực thể vận đơn trung tâm cho cả bưu cục lẫn Hỏa tốc (`serviceType = INSTANT`), lưu cước phí, phụ thu `surgeAmount`, chiết khấu `driverCommissionAmount`, tài xế `instantDriverId`, trạng thái điều phối `instantDispatchStatus`, bằng chứng giao `podPhotoUrl`, phí hoàn hàng thỏa thuận `returnFeeAmount`, cùng bộ đếm & lịch sử lý do tài xế hủy đơn (`driverCancelCount`, `driverCancelReasons`).
+10. **`OrderTrackingLog` (`order_tracking_logs`)**: Nhật ký sự kiện hành trình đơn hàng theo thời gian thực (bao gồm cả sự kiện điều phối Hỏa tốc và nhật ký gửi/giải quyết khiếu nại CSKH).
+11. **`OrderComplaint` (`order_complaints`)**: Đơn khiếu nại của Chủ Shop đối với đơn đã hoàn thành (`NOT_DELIVERED`, `RUDE_BEHAVIOR`, `OVERCHARGED`, `DAMAGED_GOODS`, `WRONG_COD`, `OTHER`), lưu thông tin Shop, Tài xế, trạng thái (`OPEN`, `INVESTIGATING`, `RESOLVED`, `REJECTED`), kết quả xử lý `resolutionNote` và nhân viên `ROLE_SUPPORT` giải quyết.
+12. **`MerchantAddress` (`merchant_addresses`)**: Sổ địa chỉ lấy hàng mặc định của Chủ Shop kèm tọa độ GPS.
+13. **`ShipperAssignment` (`shipper_assignments`)**: Lịch sử phân công bưu tá bưu cục lấy/phát đơn hàng.
+14. **`EcommerceChannel` (`ecommerce_channels`)**: Kênh kết nối & API Key tích hợp đơn hàng tự động từ các sàn TMĐT.
 
----
+### Nhóm 3: Định giá Bưu chính & Định giá Động Hỏa tốc (4 Entities)
+15. **`PricingMatrix` (`pricing_matrices`)**: Ma trận giá cước lũy tiến theo nấc khối lượng và vùng địa lý cho dịch vụ tiêu chuẩn/nhanh.
+16. **`PricingPolicy` (`pricing_policies`)**: Chính sách phí lấy tận nơi, hàng cồng kềnh, bảo hiểm hàng giá trị cao và phí thu hộ COD.
+17. **`InstantPricingConfig` (`instant_pricing_configs`)**: Cấu hình giá Hỏa tốc toàn hệ thống (`baseFare = 10000`, `baseDistanceKm = 2.0`, `pricePerKm = 5000`, **`minFare = 17000`**, `driverCommissionRate = 0.2000`).
+18. **`PricingSurgeRule` (`pricing_surge_rules`)**: Quy tắc phụ thu động theo thời tiết mưa bão (`WEATHER`), nghỉ lễ Tết (`HOLIDAY`), giờ cao điểm (`PEAK_HOUR`) theo hệ số nhân hoặc cộng tiền cố định.
 
-## 3. DANH MỤC CÁC THỰC THỂ CỐT LÕI (CORE CODE-FIRST ENTITIES)
+### Nhóm 4: Mạng lưới Địa lý, Kho `WMS` & Vận tải `TMS` (11 Entities)
+19. **`Province` (`provinces`)**: Danh mục Tỉnh/Thành phố phân theo 3 miền Bắc – Trung – Nam.
+20. **`Ward` (`wards`)**: Danh mục Phường/Xã chuẩn hóa phục vụ định tuyến bưu chính.
+21. **`Warehouse` (`warehouses`)**: Danh mục Bưu cục (`SPOKE_POST_OFFICE`) và Trung tâm Khai thác (`REGIONAL_HUB`, `MEGA_HUB`) kèm tọa độ Geofencing.
+22. **`DeliveryRoute` (`delivery_routes`)**: Tuyến giao hàng xe máy bưu cục và tuyến xe tải trung chuyển.
+23. **`MasterBag` (`master_bags`)**: Bao tải gom kiện niêm phong kẹp chì an ninh (`sealCode`) vận chuyển liên kho.
+24. **`BagItem` (`bag_items`)**: Chi tiết từng kiện vận đơn được đóng trong bao tải `MasterBag`.
+25. **`Truck` (`trucks`)**: Đội xe tải vận chuyển đường trục của doanh nghiệp.
+26. **`DispatchOrder` (`dispatch_orders`)**: Lệnh điều vận chuyến xe tải liên bưu cục/Hub (DO).
+27. **`DispatchOrderItem` (`dispatch_order_items`)**: Danh sách bao tải nạp lên chuyến xe điều vận.
+28. **`ShipmentManifest` (`shipment_manifests`)**: Bảng kê vận chuyển tổng hợp đi kèm phương tiện.
+29. **`CarrierPartner` (`carrier_partners`)** & 30. **`CarrierTrip` (`carrier_trips`)**: Đối tác nhà xe vận tải ngoài và chuyến xe thuê ngoài.
 
-### 3.1. Phân hệ Bưu gửi & Vận đơn (`Order.java`)
-- **Bảng CSDL**: `orders`
-- **Chỉ mục hiệu năng (Composite Indexes)**:
-  - `idx_orders_tracking_code`: Tra cứu nhanh theo mã vận đơn bưu chính.
-  - `idx_orders_merchant_id`: Lọc danh sách đơn hàng theo người gửi.
-  - `idx_orders_current_status`: Lọc danh sách theo trạng thái luân chuyển.
-  - `idx_orders_routing_code`: Phân luồng chia chọn và gán cửa Chute.
-  - `idx_orders_assigned_po`: Tối ưu lọc đơn theo bưu cục phụ trách.
-  - `idx_orders_assigned_shipper`: Tối ưu hiển thị đơn hàng trên ứng dụng Shipper.
-  - `idx_orders_created_at`: Tối ưu thống kê Dashboard kế toán theo khoảng ngày.
-- **Trường dữ liệu quan trọng**:
-  - `id`: Long (PK).
-  - `tracking_code`: String (Unique, e.g., `RKP261120000001`).
-  - `merchant_id`: Long (ID chủ shop).
-  - Người gửi: `sender_name`, `sender_phone`, `sender_address`, `sender_province_id`, `sender_ward_name`, `sender_lat`, `sender_lng`.
-  - Người nhận: `receiver_name`, `receiver_phone`, `receiver_address`, `receiver_province_id`, `receiver_ward_name`, `receiver_lat`, `receiver_lng`.
-  - Trọng lượng & Kích thước: `actual_weight_gram`, `length_cm`, `width_cm`, `height_cm`, `volumetric_weight_gram`, `billable_weight_gram`.
-  - Cước phí: `shipping_fee`, `insurance_fee`, `other_surcharge`, `total_fee`, `cod_amount`, `payment_party` (`SENDER`/`RECEIVER`).
-  - Lấy hàng: `pickup_type` (`DROP_OFF`/`DOOR_PICKUP`), `pickup_fee`.
-  - POD & Ngoại lệ: `pod_photo_url`, `pod_signature_url`, `pod_latitude`, `pod_longitude`, `pod_receiver_name`, `delivery_otp`, `delivery_attempts`, `failure_proof_photo_url`, `rescheduled_delivery_date`.
-  - Nghiệp vụ Hoàn hàng & Thu cước Shop: `is_shop_return_fee_collected` (Boolean), `return_fee_paid_method` (`WALLET`/`CASH`), `return_fee_amount` (BigDecimal).
-  - Thanh toán & Nộp tiền: `payment_method` (`CASH`/`VIETQR`/`BANK_TRANSFER`), `is_cash_settled` (Boolean), `settled_cash_amount` (BigDecimal), `cash_submission_code`.
+### Nhóm 5: Tài chính Ví PayOS, Kế toán Đối soát & Lương 3P (9 Entities)
+31. **`MerchantWallet` (`merchant_wallets`)**: Ví điện tử dùng chung cấu trúc cho cả Chủ Shop, Nhân viên và Tài xế Hỏa tốc (`availableBalance`, `holdingCodBalance`).
+32. **`WalletTransaction` (`wallet_transactions`)**: Sổ cái biến động số dư ví (nạp PayOS, rút tiền, trừ 20% hoa hồng Hỏa tốc, cộng 80% cước online, trả COD, nhận lương 3P).
+33. **`DriverWalletTopup` (`driver_wallet_topups`)**: Giao dịch nạp ví trực tuyến qua cổng **PayOS VietQR** (`orderCode`, `qrCode`, `checkoutUrl`, trạng thái đối soát Webhook).
+34. **`ReconciliationSheet` (`reconciliation_sheets`)** & 35. **`ReconciliationItem` (`reconciliation_items`)**: Phiên và chi tiết đối soát thanh toán tiền thu hộ COD cho Chủ Shop.
+36. **`ShipperCashSubmission` (`shipper_cash_submissions`)**: Phiếu nộp tiền mặt COD cuối ca của bưu tá bưu cục.
+37. **`PaymentVoucher` (`payment_vouchers`)**: Phiếu thu – phiếu chi ngân quỹ kế toán nội bộ.
+38. **`PayrollRecord` (`payroll_records`)** & 39. **`PayrollAdjustmentItem` (`payroll_adjustment_items`)**: Bảng lương 3P hàng tháng và các khoản thưởng/phạt điều chỉnh kèm giải trình AI.
 
-### 3.2. Phân hệ Bao tải Gom hàng WMS (`MasterBag.java` & `BagItem.java`)
-- **Bảng CSDL**: `master_bags` & `bag_items`
-- **Chỉ mục**: `idx_master_bags_code`, `idx_master_bags_seal`, `idx_master_bags_status`.
-- **Trường dữ liệu `MasterBag`**:
-  - `id`: Long (PK).
-  - `bag_code`: String (Unique, e.g., `BAG261127-1001`).
-  - `origin_warehouse_id`: Long (FK -> `warehouses`).
-  - `dest_warehouse_id`: Long (FK -> `warehouses`).
-  - `seal_number`: String (Unique, mã kẹp chì niêm phong).
-  - `status`: String (`OPEN`, `SEALED`, `ASSIGNED_TO_DRIVER`, `IN_TRANSIT`, `ARRIVED_AT_HUB`, `UNSEALED`).
-  - `assigned_driver_id`, `assigned_driver_name`, `assigned_driver_phone`: Thông tin tài xế nhận bao tải.
-  - `assigned_truck_id`, `assigned_truck_plate`: Biển số xe tải chở bao.
-  - `dispatched_at`, `arrived_at_hub_at`: Thời gian xuất/nhập kho.
-  - `total_items`: Số kiện trong bao.
-  - `total_weight_kg`: Tổng cân nặng bao tải.
-  - `sealed_by_user_id`, `sealed_at`: Nhân viên niêm phong chì.
+### Nhóm 6: Quản trị Kho Vật tư, Thu hồi Thiết bị & Phế liệu (10 Entities)
+40. **`SupplyWarehouse` (`supply_warehouses`)**: Kho vật tư tổng.
+41. **`SupplyItem` (`supply_items`)**: Danh mục vật tư (bao tải, dây chì seal, giấy in tem nhiệt, đồng phục, túi giữ nhiệt...).
+42. **`SupplyInventory` (`supply_inventories`)**: Tồn kho vật tư tại kho tổng.
+43. **`PostOfficeSupplyInventory` (`post_office_supply_inventories`)**: Tồn kho vật tư tại từng bưu cục.
+44. **`SupplyTicket` (`supply_tickets`)** & 45. **`SupplyTicketItem` (`supply_ticket_items`)**: Phiếu đề xuất & xuất kho cấp phát vật tư về bưu cục.
+46. **`EquipmentRecallTicket` (`equipment_recall_tickets`)** & 47. **`EquipmentRecallItem` (`equipment_recall_items`)**: Phiếu thu hồi công cụ/thiết bị hỏng từ bưu cục về kho vật tư.
+48. **`ScrapSale` (`scrap_sales`)** & 49. **`ScrapSaleItem` (`scrap_sale_items`)**: Hồ sơ duyệt bán thanh lý phế liệu và ghi nhận thu ngân quỹ.
 
-### 3.3. Phân hệ Lệnh Điều Vận Xe Tải TMS (`DispatchOrder.java` & `DispatchOrderItem.java`)
-- **Bảng CSDL**: `dispatch_orders` & `dispatch_order_items`
-- **Chỉ mục**: `idx_dispatch_code`, `idx_dispatch_status`, `idx_dispatch_origin`, `idx_dispatch_dest`, `idx_dispatch_driver`, `idx_dispatch_created_at`.
-- **Trường dữ liệu `DispatchOrder`**:
-  - `id`: Long (PK).
-  - `dispatch_code`: String (Unique, e.g., `DO261127-2969`).
-  - `origin_warehouse_id`, `dest_warehouse_id`: FK -> `warehouses`.
-  - `driver_id`: FK -> `users` (Tài xế phụ trách).
-  - `driver_name`, `driver_phone`: Thông tin tài xế.
-  - `truck_id`, `truck_plate`: Xe tải vận chuyển.
-  - `status`: String (`PICKED_UP`, `IN_TRANSIT`, `COMPLETED`, `CANCELLED`).
-  - `total_bags`, `total_weight_kg`, `total_items`: Tổng tải trọng và kiện.
-  - `departure_time`, `completed_time`: Thời gian khởi hành và kết thúc.
-- **Trường dữ liệu `DispatchOrderItem`**:
-  - `id`: Long (PK).
-  - `dispatch_order_id`: FK -> `dispatch_orders`.
-  - `master_bag_id`: FK -> `master_bags`.
-  - `bag_code`, `seal_number`: Mã bao và seal chì.
-  - `status`: String (`LOADED`, `DELIVERED`, `REJECTED`).
-  - `is_received_at_dest`: Boolean (Đánh dấu đã được kho đích quét nhập hay chưa).
-  - `received_at`: Thời gian kho đích quét nhận.
-
-### 3.4. Phân hệ Kế toán Quản trị & Bảng kê COD (`MerchantWallet.java`, `PaymentVoucher.java`, `ReconciliationSheet.java`)
-- **`merchant_wallets`**:
-  - `id`: Long (PK).
-  - `merchant_id`: Long (Unique).
-  - `available_balance`: Số dư khả dụng (dùng cấn trừ cước phát và hoàn hàng).
-  - `holding_cod_balance`: Tiền COD đang tạm giữ chờ đối soát.
-  - `bank_name`, `bank_account_number`, `bank_account_holder`.
-- **`wallet_transactions`**:
-  - `transaction_code`, `transaction_type` (`COD_PAYOUT`, `FEE_DEDUCTION`, `WITHDRAWAL`, `DEPOSIT`), `amount`, `balance_after`, `status`.
-- **`payment_vouchers`** (Phiếu thu - chi kế toán):
-  - `voucher_code`: Mã phiếu dạng `PT-202611-0001` (Thu) hoặc `PC-202611-0001` (Chi).
-  - `voucher_type`: `RECEIPT` (Phiếu thu) / `PAYMENT` (Phiếu chi).
-  - `category`: Phân loại chi phí (`OPERATING_EXPENSE`, `OFFICE_SUPPLIES`, `VEHICLE_MAINTENANCE`, `FUEL_ALLOWANCE`, `RENTAL`, `SALARY_ADVANCE`, `COD_SETTLEMENT`, `OTHER`).
-  - `amount`: Số tiền.
-  - `proof_attachment_url`: Link ảnh hóa đơn/chứng từ đính kèm.
-  - `status`: `PENDING` (Chờ duyệt), `APPROVED` (Đã duyệt), `REJECTED` (Từ chối).
-  - `created_by_user_id`, `approved_by_user_id`, `approved_at`.
-
-### 3.5. Phân hệ Nhân sự & Tính lương 3P Logistics (`PayrollRecord.java` & `AttendanceRecord.java`)
-- **`payroll_records`**:
-  - `payroll_code`: Mã bảng lương nhân sự dạng `PR-202611-0001`.
-  - `month`, `year`, `user_id`, `employee_name`, `role_name`, `warehouse_id`.
-  - Sản lượng: `standard_work_days`, `actual_work_days`, `total_work_hours`, `overtime_hours`, `delivered_orders_count`, `picked_orders_count`, `total_trip_km`, `sorted_packages_count`.
-  - Cấu trúc 3P: `base_salary_p1` (Lương vị trí P1), `production_salary_p2` (Lương sản lượng P2), `bonus_kpi_p3` (Thưởng hiệu quả P3).
-  - Phụ cấp & Khấu trừ: `allowance_fuel`, `allowance_phone`, `allowance_other`, `deduction_debt`, `net_salary` (Thực lĩnh).
-  - AI Explain: `ai_explanation_report` (Báo cáo giải trình AI chi tiết), `status` (`DRAFT`, `APPROVED`, `PAID`).
-- **`attendance_records`**:
-  - `user_id`, `check_in_time`, `check_out_time`, `face_matched` (Boolean), `match_confidence` (Độ khớp FaceID), `gps_lat`, `gps_lng`, `status`.
-
----
-
-## 4. TỐI ƯU HÓA HIỆU NĂNG CHỈ MỤC CƠ SỞ DỮ LIỆU (DATABASE INDEXING STRATEGY)
-
-Để đáp ứng khối lượng xử lý hàng triệu bưu gửi mỗi ngày và giảm tải cho CPU của máy chủ PostgreSQL, hệ thống thiết lập các chỉ mục tối ưu:
-
-| Bảng CSDL | Tên Index | Các cột được đánh chỉ mục | Mục đích tối ưu |
-| :--- | :--- | :--- | :--- |
-| `orders` | `idx_orders_tracking_code` | `tracking_code` (Unique) | Tra cứu vận đơn $< 5\text{ms}$ |
-| `orders` | `idx_orders_current_status`| `current_status` | Lọc danh sách trạng thái luân chuyển |
-| `orders` | `idx_orders_assigned_po`   | `assigned_post_office_id` | Lọc nhanh bưu gửi theo bưu cục quản lý |
-| `orders` | `idx_orders_assigned_shipper` | `assigned_shipper_id` | Tải đơn hàng nhanh trên app Bưu tá |
-| `orders` | `idx_orders_created_at`    | `created_at` | Truy vấn Dashboard Kế toán theo khoảng ngày |
-| `master_bags` | `idx_master_bags_seal`| `seal_number` (Unique) | Bắn súng barcode mã seal kẹp chì |
-| `dispatch_orders` | `idx_dispatch_code`| `dispatch_code` (Unique) | Tìm kiếm lệnh điều vận xe tải |
-| `payment_vouchers` | `idx_voucher_status` | `status`, `voucher_type` | Phân trang danh sách phiếu duyệt chi |
-| `payroll_records` | `idx_payroll_user_period` | `user_id, month, year` | Kiểm tra tránh trùng lặp bảng lương |
-
----
-
-*Tác giả và Kiến trúc sư CSDL:*
-**Nguyễn Công Hưởng** *(Solo Fullstack Lead & Database Architect)*
+### Nhóm 7: Trí tuệ Nhân tạo `AI/RAG`, Nội dung `CMS` & Sao lưu Hệ thống (7 Entities)
+50. **`LlmConfiguration` (`llm_configurations`)**: Cấu hình khóa API & thứ tự ưu tiên Multi-LLM Fallback (Gemini, OpenAI, Groq...).
+51. **`KnowledgeDocument` (`knowledge_documents`)** & 52. **`KnowledgeChunk` (`knowledge_chunks`)**: Tài liệu nghiệp vụ và các phân đoạn tri thức phục vụ truy xuất RAG cho Chatbot CSKH.
+53. **`Post` (`posts`)**: Bài viết tin tức, cẩm nang giao nhận và thông báo trên trang chủ CMS công khai.
+54. **`AiAutoBlogLog` (`ai_auto_blog_logs`)**: Nhật ký AI tự động biên tập bài viết truyền thông SEO.
+55. **`AiSocialLead` (`ai_social_leads`)**: Khách hàng tiềm năng (Shop cần gửi hàng) do AI phân tích và chấm điểm.
+56. **`BackupHistory` (`backup_histories`)**: Nhật ký các bản sao lưu CSDL tự động và đẩy lên Cloudflare R2.

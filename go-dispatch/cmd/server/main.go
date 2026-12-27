@@ -56,6 +56,27 @@ func main() {
 	hub.SetOfferResponseHandler(matcher.HandleOfferResponse)
 	hub.SetLocationUpdateHandler(matcher.OnDriverLocationUpdate)
 
+	syncStop := make(chan struct{})
+	go func() {
+		initCtx, initCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		matcher.SyncWaitingOrdersFromBackend(initCtx, true)
+		initCancel()
+
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				tCtx, tCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				matcher.SyncWaitingOrdersFromBackend(tCtx, true)
+				tCancel()
+			case <-syncStop:
+				return
+			}
+		}
+	}()
+	defer close(syncStop)
+
 	kafkaProducer := kafka.NewKafkaProducer(cfg.KafkaBrokers, cfg.KafkaTopicOrderCompleted)
 	defer func() {
 		_ = kafkaProducer.Close()

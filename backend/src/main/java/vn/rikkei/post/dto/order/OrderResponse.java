@@ -57,6 +57,8 @@ public class OrderResponse {
     private String instantDriverAvatarUrl;
     private String instantDriverVehiclePlate;
     private String instantDriverVehicleBrand;
+    private Integer driverCancelCount;
+    private String driverCancelReasons;
 
     private String routingCode;
     private String currentStatus;

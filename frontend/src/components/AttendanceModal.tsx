@@ -15,7 +15,12 @@ import {
   XCircle,
   HelpCircle,
 } from 'lucide-react';
-import { attendanceApi, AttendanceRecordDTO, FaceProfileDTO } from '../api/attendance';
+import {
+  attendanceApi,
+  AttendanceRecordDTO,
+  FaceProfileDTO,
+  LivenessChallengeDTO,
+} from '../api/attendance';
 import { locationApi } from '../api/location';
 import { Warehouse } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -61,13 +66,25 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [ekycChallenge, setEkycChallenge] = useState<LivenessChallengeDTO | null>(null);
+  const [ekycFrames, setEkycFrames] = useState<string[]>([]);
+  const [ekycRunning, setEkycRunning] = useState<boolean>(false);
+  const [ekycStepIdx, setEkycStepIdx] = useState<number>(0);
+  const [ekycStatusText, setEkycStatusText] = useState<string | null>(null);
+  const ekycCancelledRef = useRef<boolean>(false);
 
   useEffect(() => {
     let cameraTimer: any = null;
 
     if (open) {
-      // Xóa ảnh chụp cũ mỗi khi mở modal để bắt buộc chụp ảnh mới
+      ekycCancelledRef.current = false;
+      // Xóa ảnh chụp cũ mỗi khi mở modal để bắt buộc xác thực eKYC mới
       setCapturedPhoto(null);
+      setEkycChallenge(null);
+      setEkycFrames([]);
+      setEkycRunning(false);
+      setEkycStepIdx(0);
+      setEkycStatusText(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
 
       loadTodayAttendance();
@@ -82,7 +99,13 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
         startCamera();
       }, 700);
     } else {
+      ekycCancelledRef.current = true;
       setCapturedPhoto(null);
+      setEkycChallenge(null);
+      setEkycFrames([]);
+      setEkycRunning(false);
+      setEkycStepIdx(0);
+      setEkycStatusText(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       stopCamera();
       clearGpsWatch();
@@ -324,7 +347,7 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
     setCameraActive(false);
   };
 
-  const capturePhoto = () => {
+  const captureSingleWebcamFrame = (): string | null => {
     if (videoRef.current && canvasRef.current) {
       const video = videoRef.current;
       const canvas = canvasRef.current;
@@ -333,23 +356,113 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUri = canvas.toDataURL('image/jpeg', 0.85);
-        setCapturedPhoto(dataUri);
-        message.success('Đã chụp ảnh khuôn mặt thành công!');
+        return canvas.toDataURL('image/jpeg', 0.8);
       }
+    }
+    return null;
+  };
+
+  const resetEkycCapture = () => {
+    setCapturedPhoto(null);
+    setEkycFrames([]);
+    setEkycChallenge(null);
+    setEkycStepIdx(0);
+    setEkycStatusText(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // Xác thực eKYC 3 bước tự động qua Web Camera (Chống chụp ảnh cũ / giả mạo màn hình)
+  const startWebcamEkyc = async () => {
+    if (ekycRunning) return;
+    if (!videoRef.current || !cameraActive) {
+      message.warning('Web Camera chưa sẵn sàng. Hãy bật camera hoặc dùng Camera điện thoại.');
+      return;
+    }
+
+    setEkycRunning(true);
+    setCapturedPhoto(null);
+    setEkycFrames([]);
+    try {
+      const challenge = await attendanceApi.getLivenessChallenge();
+      setEkycChallenge(challenge);
+      const frames: string[] = [];
+
+      const totalSteps = challenge.steps.length;
+      for (let i = 0; i < totalSteps; i++) {
+        if (ekycCancelledRef.current) return;
+        const step = challenge.steps[i];
+        setEkycStepIdx(i);
+        setEkycStatusText(`Bước ${step.stepIndex}/${totalSteps}: ${step.instruction}`);
+        await new Promise((resolve) => setTimeout(resolve, Math.max(850, step.durationMs)));
+        if (ekycCancelledRef.current) return;
+        const frame = captureSingleWebcamFrame();
+        if (!frame) {
+          throw new Error('Không thể chụp khung hình từ Web Camera.');
+        }
+        frames.push(frame);
+        setEkycFrames([...frames]);
+      }
+
+      setCapturedPhoto(frames[0]);
+      setEkycStatusText(`Hoàn tất ${totalSteps} bước eKYC thực thể sống! Bấm Check-in / Check-out ngay.`);
+      message.success(`Đã thu đủ ${totalSteps} khung hình eKYC trực tiếp từ camera!`);
+    } catch (e: any) {
+      resetEkycCapture();
+      message.error(e.response?.data?.message || e.message || 'Không thể hoàn tất eKYC!');
+    } finally {
+      setEkycRunning(false);
     }
   };
 
-  // Chụp ảnh trực tiếp bằng Camera trước của điện thoại (không qua thư viện ảnh)
+  // Chụp tuần tự từng bước qua Camera trước của điện thoại (chống ảnh thư viện)
+  const handleTriggerNativeCameraStep = async () => {
+    if (ekycRunning) return;
+    try {
+      let activeChallenge = ekycChallenge;
+      const maxSteps = activeChallenge?.steps?.length || 2;
+      if (!activeChallenge || ekycFrames.length >= maxSteps) {
+        activeChallenge = await attendanceApi.getLivenessChallenge();
+        setEkycChallenge(activeChallenge);
+        setEkycFrames([]);
+        setCapturedPhoto(null);
+        setEkycStepIdx(0);
+      }
+      const total = activeChallenge.steps.length;
+      const nextStepIdx = ekycFrames.length >= total ? 0 : ekycFrames.length;
+      const step = activeChallenge.steps[nextStepIdx];
+      if (step) {
+        setEkycStepIdx(nextStepIdx);
+        setEkycStatusText(`Bước ${step.stepIndex}/${total}: ${step.instruction}`);
+        message.info(`Bước ${step.stepIndex}/${total}: ${step.instruction}`);
+      }
+      fileInputRef.current?.click();
+    } catch (e: any) {
+      message.error(e.response?.data?.message || 'Không thể khởi tạo phiên eKYC!');
+    }
+  };
+
   const handleNativeCameraCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const total = ekycChallenge?.steps?.length || 2;
     const reader = new FileReader();
     reader.onload = (event) => {
       const dataUri = event.target?.result as string;
-      setCapturedPhoto(dataUri);
-      message.success('Đã chụp ảnh khuôn mặt từ camera điện thoại thành công!');
+      const nextFrames = [...ekycFrames, dataUri].slice(0, total);
+      setEkycFrames(nextFrames);
+      if (nextFrames.length === 1) {
+        setCapturedPhoto(dataUri);
+      }
+      if (nextFrames.length < total && ekycChallenge?.steps?.[nextFrames.length]) {
+        const nextStep = ekycChallenge.steps[nextFrames.length];
+        setEkycStepIdx(nextFrames.length);
+        setEkycStatusText(`Đã chụp ${nextFrames.length}/${total} • Tiếp theo: ${nextStep.instruction}`);
+        message.success(`Đã chụp bước ${nextFrames.length}/${total}! Hãy bấm chụp bước tiếp theo: ${nextStep.instruction}`);
+      } else {
+        setEkycStatusText(`Đã hoàn tất đủ ${total} bước eKYC thực thể sống!`);
+        message.success(`Đã hoàn tất ${total} bước chụp eKYC!`);
+      }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -381,14 +494,9 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
       return;
     }
 
-    let photo = capturedPhoto;
-    if (!photo && videoRef.current && cameraActive) {
-      capturePhoto();
-      photo = canvasRef.current?.toDataURL('image/jpeg', 0.85) || null;
-    }
-
-    if (!photo) {
-      message.warning('Vui lòng chụp ảnh khuôn mặt trước khi Check-in!');
+    const requiredFrames = ekycChallenge?.steps?.length || 2;
+    if (!ekycChallenge?.challengeId || ekycFrames.length < requiredFrames) {
+      message.warning(`Vui lòng hoàn thành xác thực eKYC ${requiredFrames} bước trực tiếp từ camera trước khi Check-in!`);
       return;
     }
 
@@ -397,19 +505,20 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
       const res: any = await attendanceApi.checkIn({
         lat: currentGps.lat,
         lng: currentGps.lng,
-        photoBase64: photo,
+        photoBase64: ekycFrames[0],
+        livenessChallengeId: ekycChallenge.challengeId,
+        livenessFrames: ekycFrames,
       });
       const record = res?.data || res;
       if (record && (record.id || res.success)) {
-        message.success(`🎉 Check-in thành công! Bạn đang ở trong bán kính bưu cục (${record.distanceFromWarehouseKm || 0} km).`);
+        message.success(`🎉 Check-in eKYC thành công! Độ khớp: ${record.faceMatchConfidence ?? '--'}% (${record.distanceFromWarehouseKm || 0} km).`);
         setTodayRecord(record);
         loadFaceProfile();
-        // Xóa sạch ảnh chụp cũ ngay sau khi Check-in thành công để không bị dùng lại cho Check-out
-        setCapturedPhoto(null);
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        resetEkycCapture();
       }
     } catch (e: any) {
-      message.error(e.response?.data?.message || e.message || 'Check-in thất bại!');
+      resetEkycCapture();
+      message.error(e.response?.data?.message || e.message || 'Check-in eKYC thất bại! Vui lòng quét lại.');
     } finally {
       setLoading(false);
     }
@@ -441,14 +550,9 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
       return;
     }
 
-    let photo = capturedPhoto;
-    if (!photo && videoRef.current && cameraActive) {
-      capturePhoto();
-      photo = canvasRef.current?.toDataURL('image/jpeg', 0.85) || null;
-    }
-
-    if (!photo) {
-      message.warning('Vui lòng chụp ảnh khuôn mặt trước khi Check-out!');
+    const requiredFrames = ekycChallenge?.steps?.length || 2;
+    if (!ekycChallenge?.challengeId || ekycFrames.length < requiredFrames) {
+      message.warning(`Vui lòng hoàn thành xác thực eKYC ${requiredFrames} bước trực tiếp từ camera trước khi Check-out!`);
       return;
     }
 
@@ -457,18 +561,19 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
       const res: any = await attendanceApi.checkOut({
         lat: currentGps.lat,
         lng: currentGps.lng,
-        photoBase64: photo,
+        photoBase64: ekycFrames[0],
+        livenessChallengeId: ekycChallenge.challengeId,
+        livenessFrames: ekycFrames,
       });
       const record = res?.data || res;
       if (record && (record.id || res.success)) {
-        message.success(`🎉 Check-out hoàn tất! Tổng giờ làm hôm nay: ${record.workHours ?? ''} giờ.`);
+        message.success(`🎉 Check-out eKYC hoàn tất! Tổng giờ làm hôm nay: ${record.workHours ?? ''} giờ.`);
         setTodayRecord(record);
-        // Xóa sạch ảnh chụp cũ ngay sau khi Check-out hoàn tất
-        setCapturedPhoto(null);
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        resetEkycCapture();
       }
     } catch (e: any) {
-      message.error(e.response?.data?.message || e.message || 'Check-out thất bại!');
+      resetEkycCapture();
+      message.error(e.response?.data?.message || e.message || 'Check-out eKYC thất bại! Vui lòng quét lại.');
     } finally {
       setLoading(false);
     }
@@ -590,13 +695,17 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
     },
   ];
 
+  const requiredEkycSteps = ekycChallenge?.steps?.length || 2;
+
   const canCheckIn =
     !todayRecord?.checkInTime &&
     currentGps !== null &&
     isLocationValid &&
-    capturedPhoto !== null &&
+    ekycChallenge !== null &&
+    ekycFrames.length >= requiredEkycSteps &&
     isFaceRegistered &&
     assignedWarehouse !== null &&
+    !ekycRunning &&
     !loading;
 
   const canCheckOut =
@@ -604,9 +713,11 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
     !todayRecord?.checkOutTime &&
     currentGps !== null &&
     isLocationValid &&
-    capturedPhoto !== null &&
+    ekycChallenge !== null &&
+    ekycFrames.length >= requiredEkycSteps &&
     isFaceRegistered &&
     assignedWarehouse !== null &&
+    !ekycRunning &&
     !loading;
 
   return (
@@ -845,16 +956,24 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                      <div className="w-44 h-56 border-2 border-red-500 rounded-full border-dashed opacity-75"></div>
+                      <div className={`w-44 h-56 border-2 rounded-full border-dashed opacity-90 ${ekycRunning ? 'border-emerald-400 animate-pulse' : 'border-red-500'}`}></div>
                     </div>
+                    {ekycStatusText && cameraActive && (
+                      <div className="absolute top-2.5 left-3 right-3 bg-slate-900/80 text-white text-xs font-semibold px-3 py-1.5 rounded-full text-center z-10">
+                        {ekycStatusText}
+                      </div>
+                    )}
                     {cameraActive && (
                       <Button
                         type="primary"
                         icon={<Camera size={16} />}
-                        onClick={capturePhoto}
+                        onClick={startWebcamEkyc}
+                        loading={ekycRunning}
                         className="absolute bottom-3 bg-red-600 hover:bg-red-700 font-semibold rounded-full px-4 shadow-lg z-10"
                       >
-                        Chụp ảnh FaceID
+                        {ekycRunning
+                          ? `Đang quét eKYC (${ekycStepIdx + 1}/${requiredEkycSteps})...`
+                          : 'Xác thực eKYC vào ca'}
                       </Button>
                     )}
 
@@ -864,7 +983,7 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                         <Camera size={36} className="text-gray-400 mb-2" />
                         <div className="text-sm font-semibold mb-1">Chưa kích hoạt Web Camera</div>
                         <p className="text-xs text-gray-300 max-w-xs mb-3">
-                          Nếu trình duyệt điện thoại báo lỗi lớp phủ hoặc chưa cấp quyền, hãy bấm nút xanh bên dưới để mở Camera điện thoại trực tiếp.
+                          Nếu trình duyệt điện thoại báo lỗi lớp phủ hoặc chưa cấp quyền, hãy bấm nút xanh bên dưới để chụp lần lượt {requiredEkycSteps} bước eKYC qua Camera điện thoại.
                         </p>
                         <div className="flex flex-wrap gap-2 justify-center">
                           <Button
@@ -878,11 +997,11 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                           </Button>
                           <Button
                             className="bg-emerald-600 hover:bg-emerald-700 text-white border-none font-semibold"
-                            onClick={() => fileInputRef.current?.click()}
+                            onClick={handleTriggerNativeCameraStep}
                             size="small"
                             icon={<Smartphone size={14} />}
                           >
-                            📱 Mở Camera Điện Thoại
+                            📱 Chụp eKYC Bước {Math.min(requiredEkycSteps, ekycFrames.length + 1)}/{requiredEkycSteps}
                           </Button>
                         </div>
                       </div>
@@ -896,16 +1015,31 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                         <img
                           src={capturedPhoto}
                           alt="Selfie"
-                          className="max-h-48 rounded-xl shadow-md object-contain border"
+                          className="max-h-40 rounded-xl shadow-md object-contain border"
                         />
-                        <span className="text-xs text-emerald-600 font-semibold mt-2 flex items-center gap-1">
-                          <CheckCircle2 size={14} /> Ảnh sẵn sàng đối soát khuôn mặt
+                        <div className="flex gap-1.5 mt-2">
+                          {Array.from({ length: requiredEkycSteps }).map((_, idx) => (
+                            <Tag
+                              key={idx}
+                              color={ekycFrames[idx] ? 'green' : 'default'}
+                              className="text-[10px] m-0 font-semibold"
+                            >
+                              {ekycFrames[idx] ? `✓ Bước ${idx + 1}` : `Bước ${idx + 1}`}
+                            </Tag>
+                          ))}
+                        </div>
+                        <span className="text-xs text-emerald-600 font-semibold mt-1.5 flex items-center gap-1">
+                          <CheckCircle2 size={14} />{' '}
+                          {ekycFrames.length >= requiredEkycSteps
+                            ? 'Sẵn sàng Check-in/Check-out eKYC'
+                            : `Đã thu ${ekycFrames.length}/${requiredEkycSteps} khung hình eKYC`}
                         </span>
                       </div>
                     ) : (
                       <div className="text-center text-gray-400">
-                        <Camera size={40} className="mx-auto mb-2 opacity-50" />
-                        <p className="text-xs">Chưa có ảnh chụp. Hãy đứng trước camera và chụp ảnh khuôn mặt.</p>
+                        <ShieldCheck size={40} className="mx-auto mb-2 text-red-400 opacity-75" />
+                        <p className="text-xs font-medium text-gray-600">Xác thực eKYC vào ca ({requiredEkycSteps} bước)</p>
+                        <p className="text-[11px] text-gray-400 mt-1">Chống tuyệt đối ảnh cũ / ảnh in / màn hình điện thoại.</p>
                       </div>
                     )}
                   </div>
@@ -913,22 +1047,24 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
 
                 {/* Tùy chọn chụp ảnh trực tiếp bằng Camera điện thoại (Không cho phép chọn ảnh từ thư viện) */}
                 <div className="flex flex-wrap gap-2 items-center justify-center bg-gray-50 p-2.5 rounded-xl border border-gray-200">
-                  <span className="text-xs text-gray-500 font-medium">Chụp trực tiếp qua Camera:</span>
+                  <span className="text-xs text-gray-500 font-medium">Chụp eKYC qua Camera điện thoại:</span>
                   <Button
                     size="small"
                     icon={<Smartphone size={14} className="text-emerald-600" />}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={handleTriggerNativeCameraStep}
+                    disabled={ekycRunning}
                     className="font-medium text-emerald-700 border-emerald-300 hover:bg-emerald-50"
                   >
-                    📱 Mở Camera điện thoại (Chụp trực tiếp)
+                    📱 Chụp Camera ({ekycFrames.length}/{requiredEkycSteps} bước)
                   </Button>
-                  {capturedPhoto && (
+                  {(capturedPhoto || ekycFrames.length > 0) && (
                     <Button
                       size="small"
                       danger
-                      onClick={() => setCapturedPhoto(null)}
+                      disabled={ekycRunning}
+                      onClick={resetEkycCapture}
                     >
-                      Chụp lại
+                      Quét lại eKYC
                     </Button>
                   )}
                 </div>

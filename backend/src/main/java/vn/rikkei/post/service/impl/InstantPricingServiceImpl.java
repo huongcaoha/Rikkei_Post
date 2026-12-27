@@ -153,7 +153,7 @@ public class InstantPricingServiceImpl implements InstantPricingService {
             rawBase = cfg.getBaseFare().add(extraKm.multiply(cfg.getPricePerKm()));
         }
 
-        BigDecimal minFare = cfg.getMinFare() != null ? cfg.getMinFare() : BigDecimal.ZERO;
+        BigDecimal minFare = cfg.getMinFare() != null ? cfg.getMinFare() : BigDecimal.valueOf(17000);
         BigDecimal baseAmount = rawBase.setScale(0, RoundingMode.HALF_UP).max(minFare);
 
         List<PricingSurgeRule> allActive = surgeRuleRepository.findByIsActiveTrueOrderByIdAsc();

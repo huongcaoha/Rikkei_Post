@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.dto.common.ApiResponse;
 import vn.rikkei.post.dto.dispatch.AssignDriverRequest;
+import vn.rikkei.post.dto.dispatch.DriverCancelOrderRequest;
+import vn.rikkei.post.dto.dispatch.DriverCancelOrderResponse;
 import vn.rikkei.post.dto.dispatch.DriverEligibilityResponse;
 import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.dispatch.InternalOrderStatusRequest;
@@ -59,6 +61,17 @@ public class InternalDispatchController {
         verifySecret(secretHeader);
         InternalOrderDto dto = internalDispatchService.updateInstantOrderStatus(orderId, request);
         return ResponseEntity.ok(ApiResponse.success(dto, "Cập nhật trạng thái đơn Hỏa tốc thành công"));
+    }
+
+    @PostMapping("/orders/{orderId}/driver-cancel")
+    public ResponseEntity<ApiResponse<DriverCancelOrderResponse>> driverCancelOrder(
+            @RequestHeader(value = "X-Internal-Secret", required = false) String secretHeader,
+            @PathVariable Long orderId,
+            @Valid @RequestBody DriverCancelOrderRequest request
+    ) {
+        verifySecret(secretHeader);
+        DriverCancelOrderResponse res = internalDispatchService.driverCancelOrder(orderId, request);
+        return ResponseEntity.ok(ApiResponse.success(res, res.getMessage()));
     }
 
     @GetMapping("/orders/{orderId}")

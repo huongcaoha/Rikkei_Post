@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ==========================================
 # 1. Build Stage
 # ==========================================
@@ -13,8 +14,9 @@ COPY build.gradle settings.gradle ./
 # Đổi định dạng xuống dòng (phòng trường hợp commit từ Windows CRLF) và cấp quyền thực thi
 RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
 
-# Khởi tạo và tải trước Gradle wrapper cùng dependencies (thử lại tự động nếu gặp lỗi mạng tạm thời)
-RUN for i in 1 2 3 4 5; do \
+# Khởi tạo và tải trước Gradle wrapper cùng dependencies với BuildKit cache
+RUN --mount=type=cache,target=/root/.gradle \
+    for i in 1 2 3 4 5; do \
         ./gradlew --version --no-daemon && break || sleep 3; \
     done && \
     ./gradlew dependencies --no-daemon || true
@@ -22,8 +24,9 @@ RUN for i in 1 2 3 4 5; do \
 # Copy toàn bộ mã nguồn
 COPY src ./src
 
-# Build file jar của ứng dụng (bỏ qua chạy unit tests khi build image)
-RUN ./gradlew bootJar -x test --no-daemon
+# Build file jar của ứng dụng dùng Gradle cache giữa các lần build
+RUN --mount=type=cache,target=/root/.gradle \
+    ./gradlew bootJar -x test --no-daemon
 
 # Lấy file jar runnable (loại trừ file plain jar) và chuẩn hóa tên thành app.jar
 RUN cp $(ls build/libs/*.jar | grep -v 'plain' | head -n 1) app.jar

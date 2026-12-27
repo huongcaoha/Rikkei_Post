@@ -135,7 +135,7 @@ export const PricingManagementPage: React.FC = () => {
           baseFare: instantCfgData.baseFare ?? 10000,
           baseDistanceKm: instantCfgData.baseDistanceKm ?? 2.0,
           pricePerKm: instantCfgData.pricePerKm ?? 5000,
-          minFare: instantCfgData.minFare ?? 10000,
+          minFare: instantCfgData.minFare ?? 17000,
           driverCommissionRate: Number(instantCfgData.driverCommissionRate ?? 0.2) * 100,
           isActive: instantCfgData.isActive ?? true,
         });
@@ -144,7 +144,7 @@ export const PricingManagementPage: React.FC = () => {
           baseFare: 10000,
           baseDistanceKm: 2.0,
           pricePerKm: 5000,
-          minFare: 10000,
+          minFare: 17000,
           driverCommissionRate: 20,
           isActive: true,
         });
@@ -1264,6 +1264,7 @@ export const PricingManagementPage: React.FC = () => {
                             name="minFare"
                             label="Cước tối thiểu một chuyến (VNĐ)"
                             rules={[{ required: true, message: 'Nhập cước tối thiểu' }]}
+                            tooltip="Mặc định tối thiểu 17,000 VNĐ/chuyến"
                           >
                             <InputNumber
                               style={{ width: '100%' }}

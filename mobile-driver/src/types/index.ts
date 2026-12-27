@@ -39,6 +39,9 @@ export interface AuthResponse {
   approvalStatus?: ApprovalStatus | string;
   rejectionReason?: string | null;
   avatarUrl?: string | null;
+  driverDailyCancelCount?: number;
+  driverDailyCancelLimit?: number;
+  driverCancelLockedUntil?: string | null;
 }
 
 export interface LoginRequest {
@@ -176,6 +179,8 @@ export interface OrderOfferPayload {
   senderPhone?: string;
   receiverName?: string;
   receiverPhone?: string;
+  itemName?: string;
+  actualWeightGram?: number;
   distanceKm: number;
   shippingFee: number;
   driverCommissionAmount: number;
@@ -200,6 +205,8 @@ export interface ActiveInstantOrder {
   senderPhone?: string;
   receiverName?: string;
   receiverPhone?: string;
+  itemName?: string;
+  actualWeightGram?: number;
   distanceKm: number;
   shippingFee: number;
   driverCommissionAmount: number;
@@ -240,12 +247,18 @@ export interface DriverOrderHistoryItem {
   senderAddress?: string;
   receiverName?: string;
   receiverPhone?: string;
+  senderLat?: number;
+  senderLng?: number;
+  receiverLat?: number;
+  receiverLng?: number;
   receiverAddress?: string;
   itemName?: string;
+  actualWeightGram?: number;
   distanceKm?: number;
   shippingFee?: number;
   totalFee?: number;
   codAmount?: number;
+  paymentParty?: string;
   paymentMethod?: PaymentMethod | string;
   driverCommissionAmount?: number;
   returnFeeAmount?: number;
@@ -333,4 +346,42 @@ export interface LivenessChallengeResponse {
   challengeId: string;
   expiresInSeconds: number;
   steps: LivenessStepDto[];
+}
+
+export interface WaitingOrderSummary {
+  orderId: number;
+  trackingCode: string;
+  senderName?: string;
+  senderPhone?: string;
+  pickupAddress: string;
+  pickupLat: number;
+  pickupLng: number;
+  receiverName?: string;
+  receiverPhone?: string;
+  dropoffAddress: string;
+  dropoffLat: number;
+  dropoffLng: number;
+  itemName?: string;
+  actualWeightGram?: number;
+  distanceKm: number;
+  pickupDistanceKm: number;
+  shippingFee: number;
+  codAmount: number;
+  paymentParty?: string;
+  driverCommissionAmount: number;
+  driverNetAmount: number;
+  paymentMethod?: string;
+  instantDispatchStatus?: string;
+}
+
+export interface DriverCancelOrderResponse {
+  order?: Record<string, unknown>;
+  driverId: number;
+  driverDailyCancelCount: number;
+  driverDailyCancelLimit: number;
+  driverLocked: boolean;
+  driverCancelLockedUntil?: string | null;
+  orderAutoCancelled: boolean;
+  orderDriverCancelCount: number;
+  message: string;
 }

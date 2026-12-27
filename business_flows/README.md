@@ -21,6 +21,7 @@ Thư mục `business_flows/` này tổng hợp toàn bộ các sơ đồ luồng
 | **05** | [05. Quản Lý Vật Tư, Thiết Bị & Thu Hồi Đồ Hỏng](file:///d:/My_Project/Logistics_research_project/business_flows/05_supply_and_equipment_recall.md) | Quản lý kho vật tư Google Maps & thủ kho, quy trình phiếu xuất cấp phát (`CHO_XAC_NHAN` → Bưu cục nhận đủ đồ → `COMPLETED` khóa sửa đổi), quy trình thu hồi thiết bị hỏng | Flowchart, State Machine |
 | **06** | [06. Phân Tuyến Giao Nhận & Quản Lý Role Động](file:///d:/My_Project/Logistics_research_project/business_flows/06_route_and_role_management.md) | Phân định 2 loại tuyến (Xe máy giao hàng `MOTORBIKE_DELIVERY` vs Xe tải trung chuyển `TRUCK_TRANSFER`), phân quyền bưu cục quản lý tuyến, trang Admin quản trị Role động | Hierarchy Tree, Permissions |
 | **07** | [07. Sơ Đồ Thực Thể CSDL & Máy Trạng Thái](file:///d:/My_Project/Logistics_research_project/business_flows/07_database_erd_and_state_machine.md) | ERD chi tiết các bảng CSDL (Orders, Bags, Dispatches, Supply, Users), Máy trạng thái (Order, Bag, Trip, Ticket Lifecycle) | ERD, State Machine |
+| **08** | [08. Điều Phối Hỏa Tốc, Khóa Bi Quan, Giới Hạn Hủy & Khiếu Nại CSKH](file:///d:/My_Project/Logistics_research_project/business_flows/08_instant_delivery_and_support_complaint_flow.md) | Go Dispatch Redis GEO (3–5–10km), xác nhận 20s đổ chuông chạy ngầm, khóa bi quan 2 lớp chống nhận trùng 1ms, giới hạn hủy 5 lần/ngày & cổng xử lý khiếu nại `ROLE_SUPPORT` | Sequence Diagram, Flowchart |
 
 ---
 

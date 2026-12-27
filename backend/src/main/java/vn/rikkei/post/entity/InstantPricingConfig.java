@@ -34,7 +34,7 @@ public class InstantPricingConfig {
 
     @Column(name = "min_fare", precision = 12, scale = 2, nullable = false)
     @Builder.Default
-    private BigDecimal minFare = BigDecimal.valueOf(10000);
+    private BigDecimal minFare = BigDecimal.valueOf(17000);
 
     @Column(name = "driver_commission_rate", precision = 5, scale = 4, nullable = false)
     @Builder.Default

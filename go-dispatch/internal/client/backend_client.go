@@ -16,6 +16,8 @@ type BackendClient interface {
 	AssignOrder(ctx context.Context, orderID, driverID int64) (*InternalOrderDto, error)
 	UpdateOrderStatus(ctx context.Context, orderID int64, req UpdateOrderStatusRequest) (*InternalOrderDto, error)
 	GetOrder(ctx context.Context, orderID int64) (*InternalOrderDto, error)
+	GetSearchingOrders(ctx context.Context) ([]InternalOrderDto, error)
+	DriverCancelOrder(ctx context.Context, orderID int64, req DriverCancelOrderRequest) (*DriverCancelOrderResponse, error)
 }
 
 type BackendError struct {
@@ -28,14 +30,16 @@ func (e *BackendError) Error() string {
 }
 
 type DriverEligibilityResponse struct {
-	Eligible           bool    `json:"eligible"`
-	DriverID           int64   `json:"driverId"`
-	FullName           string  `json:"fullName"`
-	PhoneNumber        string  `json:"phoneNumber"`
-	VehiclePlate       string  `json:"vehiclePlate"`
-	AvailableBalance   float64 `json:"availableBalance"`
-	RequiredCommission float64 `json:"requiredCommission"`
-	Reason             string  `json:"reason"`
+	Eligible                bool    `json:"eligible"`
+	DriverID                int64   `json:"driverId"`
+	FullName                string  `json:"fullName"`
+	PhoneNumber             string  `json:"phoneNumber"`
+	VehiclePlate            string  `json:"vehiclePlate"`
+	AvailableBalance        float64 `json:"availableBalance"`
+	RequiredCommission      float64 `json:"requiredCommission"`
+	Reason                  string  `json:"reason"`
+	DriverDailyCancelCount  int     `json:"driverDailyCancelCount"`
+	DriverCancelLockedUntil string  `json:"driverCancelLockedUntil,omitempty"`
 }
 
 type InternalOrderDto struct {
@@ -52,6 +56,8 @@ type InternalOrderDto struct {
 	ReceiverAddress        string  `json:"receiverAddress"`
 	ReceiverLat            float64 `json:"receiverLat"`
 	ReceiverLng            float64 `json:"receiverLng"`
+	ItemName               string  `json:"itemName,omitempty"`
+	ActualWeightGram       int     `json:"actualWeightGram,omitempty"`
 	DistanceKm             float64 `json:"distanceKm"`
 	ShippingFee            float64 `json:"shippingFee"`
 	SurgeAmount            float64 `json:"surgeAmount"`
@@ -63,8 +69,27 @@ type InternalOrderDto struct {
 	InstantDriverID        *int64  `json:"instantDriverId"`
 	InstantDispatchStatus  string  `json:"instantDispatchStatus"`
 	CurrentStatus          string  `json:"currentStatus"`
+	DriverCancelCount      int     `json:"driverCancelCount,omitempty"`
+	DriverCancelReasons    string  `json:"driverCancelReasons,omitempty"`
 	ReturnFeeAmount        float64 `json:"returnFeeAmount,omitempty"`
 	ReturnReason           string  `json:"returnReason,omitempty"`
+}
+
+type DriverCancelOrderRequest struct {
+	DriverID int64  `json:"driverId"`
+	Reason   string `json:"reason"`
+}
+
+type DriverCancelOrderResponse struct {
+	Order                   *InternalOrderDto `json:"order"`
+	DriverID                int64             `json:"driverId"`
+	DriverDailyCancelCount  int               `json:"driverDailyCancelCount"`
+	DriverDailyCancelLimit  int               `json:"driverDailyCancelLimit"`
+	DriverLocked            bool              `json:"driverLocked"`
+	DriverCancelLockedUntil string            `json:"driverCancelLockedUntil,omitempty"`
+	OrderAutoCancelled      bool              `json:"orderAutoCancelled"`
+	OrderDriverCancelCount  int               `json:"orderDriverCancelCount"`
+	Message                 string            `json:"message"`
 }
 
 type UpdateOrderStatusRequest struct {
@@ -133,6 +158,24 @@ func (c *HTTPBackendClient) GetOrder(ctx context.Context, orderID int64) (*Inter
 	url := fmt.Sprintf("%s/api/v1/internal/dispatch/orders/%d", c.baseURL, orderID)
 	var out InternalOrderDto
 	if err := c.doJSON(ctx, http.MethodGet, url, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *HTTPBackendClient) GetSearchingOrders(ctx context.Context) ([]InternalOrderDto, error) {
+	url := fmt.Sprintf("%s/api/v1/internal/dispatch/orders/searching", c.baseURL)
+	var out []InternalOrderDto
+	if err := c.doJSON(ctx, http.MethodGet, url, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *HTTPBackendClient) DriverCancelOrder(ctx context.Context, orderID int64, req DriverCancelOrderRequest) (*DriverCancelOrderResponse, error) {
+	url := fmt.Sprintf("%s/api/v1/internal/dispatch/orders/%d/driver-cancel", c.baseURL, orderID)
+	var out DriverCancelOrderResponse
+	if err := c.doJSON(ctx, http.MethodPost, url, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

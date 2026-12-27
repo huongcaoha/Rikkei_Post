@@ -137,11 +137,22 @@ export interface MapPoint {
   label?: string;
 }
 
+export interface WaitingOrderMapMarker {
+  orderId: number;
+  trackingCode: string;
+  lat: number;
+  lng: number;
+  pickupDistanceKm?: number;
+  driverNetAmount?: number;
+  pickupAddress?: string;
+}
+
 export interface MapStatePayload {
   driver: MapPoint | null;
   pickup: MapPoint | null;
   dropoff: MapPoint | null;
   route: [number, number][];
+  waitingOrders: WaitingOrderMapMarker[];
 }
 
 export function buildMapStatePayload(opts: {
@@ -150,6 +161,7 @@ export function buildMapStatePayload(opts: {
   dropoffLocation?: MapPoint | null;
   polyline?: [number, number][];
   polylineOrder?: 'lnglat' | 'latlng';
+  waitingOrders?: WaitingOrderMapMarker[];
 }): MapStatePayload {
   const order = opts.polylineOrder ?? 'lnglat';
   const route: [number, number][] = (opts.polyline || [])
@@ -161,6 +173,9 @@ export function buildMapStatePayload(opts: {
     pickup: opts.pickupLocation ?? null,
     dropoff: opts.dropoffLocation ?? null,
     route,
+    waitingOrders: (opts.waitingOrders || []).filter(
+      (w) => Number.isFinite(w.lat) && Number.isFinite(w.lng) && (w.lat !== 0 || w.lng !== 0)
+    ),
   };
 }
 
@@ -234,6 +249,13 @@ export function buildDriverMapStaticHtml(): string {
     }
     .pin-pickup { background: #059669; }
     .pin-dropoff { background: #dc2626; }
+    .pin-waiting {
+      background: #f59e0b;
+      color: #ffffff;
+      border: 2px solid #ffffff;
+      font-size: 10.5px;
+      padding: 0 8px;
+    }
     .recenter-btn {
       position: absolute;
       right: 12px;
@@ -285,6 +307,7 @@ export function buildDriverMapStaticHtml(): string {
       var driverMarker = null;
       var pickupMarker = null;
       var dropoffMarker = null;
+      var waitingMarkers = [];
       var routeCasing = null;
       var routeLine = null;
       var userInteracted = false;
@@ -346,7 +369,8 @@ export function buildDriverMapStaticHtml(): string {
         var p = payload.pickup ? payload.pickup.lat + ',' + payload.pickup.lng : '';
         var d = payload.dropoff ? payload.dropoff.lat + ',' + payload.dropoff.lng : '';
         var rLen = payload.route ? payload.route.length : 0;
-        return p + '|' + d + '|' + rLen;
+        var wLen = payload.waitingOrders ? payload.waitingOrders.length : 0;
+        return p + '|' + d + '|' + rLen + '|' + wLen;
       }
 
       function renderState(payload) {
@@ -432,6 +456,36 @@ export function buildDriverMapStaticHtml(): string {
         } else if (dropoffMarker) {
           map.removeLayer(dropoffMarker);
           dropoffMarker = null;
+        }
+
+        for (var wi = 0; wi < waitingMarkers.length; wi++) {
+          map.removeLayer(waitingMarkers[wi]);
+        }
+        waitingMarkers = [];
+
+        if (Array.isArray(payload.waitingOrders) && payload.waitingOrders.length > 0) {
+          for (var i = 0; i < payload.waitingOrders.length; i++) {
+            (function(wo) {
+              if (!Number.isFinite(wo.lat) || !Number.isFinite(wo.lng)) return;
+              var distText = Number.isFinite(wo.pickupDistanceKm) ? wo.pickupDistanceKm.toFixed(1) + 'km' : 'Chờ';
+              var wIcon = L.divIcon({
+                className: '',
+                html: '<div class="pin-marker pin-waiting">📦 ' + distText + '</div>',
+                iconSize: [74, 28],
+                iconAnchor: [37, 14]
+              });
+              var label = 'Đơn chờ #' + (wo.trackingCode || wo.orderId)
+                + (Number.isFinite(wo.pickupDistanceKm) ? ' • Cách ' + wo.pickupDistanceKm.toFixed(1) + ' km' : '');
+              var wm = L.marker([wo.lat, wo.lng], { icon: wIcon, zIndexOffset: 300 })
+                .addTo(map)
+                .bindPopup(textPopup(label));
+              wm.on('click', function() {
+                notifyParent({ type: 'SELECT_WAITING_ORDER', orderId: wo.orderId });
+              });
+              waitingMarkers.push(wm);
+              bounds.push([wo.lat, wo.lng]);
+            })(payload.waitingOrders[i]);
+          }
         }
 
         if (routeCasing) { map.removeLayer(routeCasing); routeCasing = null; }
@@ -575,6 +629,8 @@ export function mapOfferPayloadToActiveOrder(
     senderPhone: offer.senderPhone,
     receiverName: offer.receiverName,
     receiverPhone: offer.receiverPhone,
+    itemName: offer.itemName,
+    actualWeightGram: offer.actualWeightGram,
     distanceKm: offer.distanceKm,
     shippingFee: offer.shippingFee,
     driverCommissionAmount: offer.driverCommissionAmount,
@@ -584,6 +640,82 @@ export function mapOfferPayloadToActiveOrder(
     codAmount: offer.codAmount,
     status: 'ASSIGNED',
     assignedAt: new Date().toISOString(),
+  };
+}
+
+export const DRIVER_CANCEL_PRESET_REASONS = [
+  'Xe hỏng',
+  'Hàng to nặng không đúng với kích thước khai báo khi tạo đơn hàng',
+  'Không liên hệ được với shop',
+] as const;
+
+export function isDriverCancelLockedNow(
+  lockedUntil?: string | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (!lockedUntil) return false;
+  const target = Date.parse(lockedUntil);
+  if (!Number.isFinite(target)) return false;
+  return nowMs < target;
+}
+
+export function mapHistoryOrderToActiveOrder(
+  item: DriverOrderHistoryItem | null | undefined
+): ActiveInstantOrder | null {
+  if (!item || !item.id) return null;
+  const dispatchStatus = String(
+    item.instantDispatchStatus || item.currentStatus || ''
+  )
+    .trim()
+    .toUpperCase();
+  const currentStatus = String(item.currentStatus || '').trim().toUpperCase();
+  if (
+    currentStatus === 'DELIVERED' ||
+    currentStatus === 'RETURNED' ||
+    currentStatus === 'CANCELLED'
+  ) {
+    return null;
+  }
+  if (
+    dispatchStatus !== 'ASSIGNED' &&
+    dispatchStatus !== 'PICKED_UP' &&
+    dispatchStatus !== 'RETURNING'
+  ) {
+    return null;
+  }
+
+  const fee = Number(item.shippingFee ?? 0);
+  const commission =
+    item.driverCommissionAmount !== undefined && item.driverCommissionAmount !== null
+      ? Number(item.driverCommissionAmount)
+      : Math.round(fee * 0.2);
+
+  return {
+    orderId: item.id,
+    trackingCode: item.trackingCode,
+    pickupAddress: item.senderAddress || '',
+    pickupLat: Number(item.senderLat ?? 0),
+    pickupLng: Number(item.senderLng ?? 0),
+    dropoffAddress: item.receiverAddress || '',
+    dropoffLat: Number(item.receiverLat ?? 0),
+    dropoffLng: Number(item.receiverLng ?? 0),
+    senderName: item.senderName,
+    senderPhone: item.senderPhone,
+    receiverName: item.receiverName,
+    receiverPhone: item.receiverPhone,
+    itemName: item.itemName,
+    actualWeightGram: item.actualWeightGram,
+    distanceKm: Number(item.distanceKm ?? 0),
+    shippingFee: fee,
+    driverCommissionAmount: commission,
+    driverNetAmount: Math.max(0, fee - commission),
+    paymentMethod: String(item.paymentMethod || 'CASH'),
+    paymentParty: item.paymentParty || 'RECEIVER',
+    codAmount: Number(item.codAmount ?? 0),
+    status: dispatchStatus as ActiveInstantOrder['status'],
+    assignedAt: item.createdAt,
+    pickedUpAt: item.pickupCompletedAt,
+    returnFeeAmount: item.returnFeeAmount,
   };
 }
 

@@ -5,6 +5,7 @@ import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
@@ -84,6 +85,16 @@ public class User {
 
     @Column(name = "current_lng")
     private Double currentLng;
+
+    @Column(name = "driver_daily_cancel_count")
+    @Builder.Default
+    private Integer driverDailyCancelCount = 0;
+
+    @Column(name = "driver_cancel_date")
+    private LocalDate driverCancelDate;
+
+    @Column(name = "driver_cancel_locked_until")
+    private LocalDateTime driverCancelLockedUntil;
 
     /**
      * Quan hệ Many-to-Many với Role:

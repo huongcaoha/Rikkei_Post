@@ -18,13 +18,17 @@ import {
   Store,
   ChevronDown,
   ChevronUp,
+  AlertTriangle,
 } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { orderApi } from '../api/order';
+import { complaintApi, OrderComplaintItem, parseDriverCancelReasons } from '../api/complaint';
 import { Order, OrderTrackingLog } from '../types';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
+import { useAuth } from '../context/AuthContext';
+import { OrderComplaintModal } from '../components/OrderComplaintModal';
 
 // Fix icon Leaflet mặc định
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -87,12 +91,15 @@ export interface RouteWaypoint {
 
 export const TrackOrderPage: React.FC = () => {
   const { trackingCode: paramCode } = useParams<{ trackingCode?: string }>();
+  const { user, token } = useAuth();
   const [searchInput, setSearchInput] = useState<string>(paramCode || '');
   const [order, setOrder] = useState<Order | null>(null);
   const [timeline, setTimeline] = useState<OrderTrackingLog[]>([]);
   const [waypoints, setWaypoints] = useState<RouteWaypoint[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [showAllWaypoints, setShowAllWaypoints] = useState<boolean>(false);
+  const [complaints, setComplaints] = useState<OrderComplaintItem[]>([]);
+  const [complaintModalOpen, setComplaintModalOpen] = useState<boolean>(false);
   const [instantLive, setInstantLive] = useState<{
     online: boolean;
     driverLat: number | null;
@@ -138,6 +145,16 @@ export const TrackOrderPage: React.FC = () => {
       setOrder(data.order);
       setTimeline(data.timeline || []);
       setWaypoints((data.routeWaypoints as RouteWaypoint[]) || []);
+      if (token && data.order?.trackingCode) {
+        try {
+          const list = await complaintApi.getByTrackingCode(data.order.trackingCode);
+          setComplaints(list);
+        } catch {
+          setComplaints([]);
+        }
+      } else {
+        setComplaints([]);
+      }
     } catch (err: any) {
       message.error('Không tìm thấy thông tin vận đơn hoặc mã không tồn tại');
       setOrder(null);
@@ -532,6 +549,7 @@ export const TrackOrderPage: React.FC = () => {
       DELIVERY_FAILED: 'red',
       RETURNING: 'volcano',
       RETURNED: 'red',
+      CANCELLED: 'default',
     };
     return map[status] || 'default';
   };
@@ -548,6 +566,7 @@ export const TrackOrderPage: React.FC = () => {
       DELIVERY_FAILED: 'Giao thất bại (Chờ phát lại)',
       RETURNING: 'Đang chuyển hoàn về Shop',
       RETURNED: 'Đã hoàn trả về Shop thành công',
+      CANCELLED: 'Đã hủy đơn',
     };
     return map[status] || status;
   };
@@ -707,6 +726,95 @@ export const TrackOrderPage: React.FC = () => {
                     {order.instantDispatchStatus || order.currentStatus}
                   </Tag>
                 </div>
+              </div>
+            )}
+
+            {/* Lý do các tài xế đã hủy đơn / Đơn tự động hủy khi > 5 lần */}
+            {(order.driverCancelCount || 0) > 0 && (
+              <div className="mt-4 pt-4 border-t border-gray-100">
+                <Alert
+                  type={order.currentStatus === 'CANCELLED' ? 'error' : 'warning'}
+                  showIcon
+                  className="rounded-2xl"
+                  message={
+                    (order.driverCancelCount || 0) > 5
+                      ? `Đơn hàng tự động hủy do đã quá 5 lần tài xế hủy nhận đơn (${order.driverCancelCount} lần)`
+                      : `Đơn hàng từng bị tài xế hủy nhận ${order.driverCancelCount}/5 lần`
+                  }
+                  description={
+                    <div className="space-y-1 mt-1 text-xs">
+                      {parseDriverCancelReasons(order.driverCancelReasons).map((entry, idx) => (
+                        <div key={idx}>
+                          <strong>
+                            Lần {entry.attempt || idx + 1}
+                            {entry.driverName ? ` (${entry.driverName})` : ''}:
+                          </strong>{' '}
+                          {entry.reason}
+                        </div>
+                      ))}
+                    </div>
+                  }
+                />
+              </div>
+            )}
+
+            {/* Khiếu nại Shop đối với đơn đã hoàn thành */}
+            {['DELIVERED', 'RETURNED'].includes(order.currentStatus) && (
+              <div className="mt-4 pt-4 border-t border-gray-100 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase text-gray-700">
+                      Khiếu nại / Phản ánh sau hoàn thành
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      Nếu tài xế chưa giao hàng, bất lịch sự hoặc thu thừa tiền, Chủ Shop có thể gửi khiếu nại trực tiếp.
+                    </div>
+                  </div>
+                  {user &&
+                    (user.roles?.includes('ROLE_ADMIN') || order.merchantId === user.id) && (
+                      <Button
+                        danger
+                        icon={<AlertTriangle size={14} />}
+                        onClick={() => setComplaintModalOpen(true)}
+                      >
+                        Khiếu nại đơn hàng
+                      </Button>
+                    )}
+                </div>
+
+                {complaints.length > 0 && (
+                  <div className="space-y-2">
+                    {complaints.map((c) => (
+                      <div key={c.id} className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-gray-900">{c.categoryLabel}</span>
+                          <Tag color={c.status === 'RESOLVED' ? 'green' : c.status === 'OPEN' ? 'red' : c.status === 'INVESTIGATING' ? 'orange' : 'default'}>
+                            {c.status === 'RESOLVED'
+                              ? 'Đã xử lý'
+                              : c.status === 'OPEN'
+                                ? 'Mới tiếp nhận'
+                                : c.status === 'INVESTIGATING'
+                                  ? 'Đang xác minh'
+                                  : 'Từ chối'}
+                          </Tag>
+                        </div>
+                        <div className="text-gray-700">{c.description}</div>
+                        {c.resolutionNote && (
+                          <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2 text-emerald-900 space-y-0.5">
+                            <div className="font-bold">Kết quả xử lý từ CSKH:</div>
+                            <div>{c.resolutionNote}</div>
+                            {(c.resolvedByName || c.resolvedAt) && (
+                              <div className="text-[11px] text-emerald-700">
+                                {c.resolvedByName ? `Nhân viên: ${c.resolvedByName}` : ''}
+                                {c.resolvedAt ? ` • ${new Date(c.resolvedAt).toLocaleString('vi-VN')}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1034,6 +1142,18 @@ export const TrackOrderPage: React.FC = () => {
             )}
           </Card>
         </div>
+      )}
+
+      {order && (
+        <OrderComplaintModal
+          open={complaintModalOpen}
+          trackingCode={order.trackingCode}
+          driverName={order.instantDriverName || order.assignedShipperName}
+          onClose={() => setComplaintModalOpen(false)}
+          onSubmitted={(created) => {
+            setComplaints((prev) => [created, ...prev]);
+          }}
+        />
       )}
     </div>
   );

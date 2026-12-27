@@ -22,10 +22,13 @@ import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.AttendanceService;
 import vn.rikkei.post.service.CloudinaryUploadService;
 import vn.rikkei.post.service.RedisService;
+import vn.rikkei.post.util.DriverCancelLimitUtils;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
 import java.awt.Image;
+import java.awt.geom.AffineTransform;
+import java.awt.image.AffineTransformOp;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
@@ -71,13 +74,12 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final Map<String, StoredLivenessChallenge> localChallengeStore = new ConcurrentHashMap<>();
 
     private static final double MAX_ALLOWED_DISTANCE_KM = 0.8; // Bán kính tối đa 800m quanh kho bưu cục
-    private static final double MIN_FACE_SIMILARITY_THRESHOLD = 68.0; // Ngưỡng nhận diện khớp khuôn mặt >= 68%
+    private static final double MIN_FACE_SIMILARITY_THRESHOLD = 62.0; // Ngưỡng nhận diện khớp khuôn mặt >= 62% (đã chuẩn hóa thiếu sáng)
     private static final long LIVENESS_TTL_SECONDS = 180L;
     private static final String REDIS_LIVENESS_PREFIX = "rkp:ekyc:challenge:";
     private static final double MIN_FRAME_MOTION_DIFF = 1.4; // Chống ảnh tĩnh / giữ nguyên 1 bức ảnh
-    private static final double MIN_PEAK_MOTION_DIFF = 2.0;
-    private static final double MAX_SCENE_SWAP_DIFF = 62.0; // Chống tráo đổi khung cảnh khác hoàn toàn giữa 3 bước
-    private static final double MIN_INTRA_SESSION_SIMILARITY = 40.0;
+    private static final double MAX_SCENE_SWAP_DIFF = 62.0; // Chống tráo đổi khung cảnh khác hoàn toàn
+    private static final double MIN_INTRA_SESSION_SIMILARITY = 38.0;
     private static final String ERR_EMPLOYEE_NOT_FOUND = "Không tìm thấy thông tin nhân viên!";
     private static final String ROLE_ADMIN = "ROLE_ADMIN";
     private static final String ROLE_BRANCH_MANAGER = "ROLE_BRANCH_MANAGER";
@@ -93,31 +95,24 @@ public class AttendanceServiceImpl implements AttendanceService {
         Instant now = Instant.now();
         localChallengeStore.entrySet().removeIf(e -> e.getValue().expiresAtEpochSec() < now.getEpochSecond());
 
-        List<String> primaryDirection = new ArrayList<>(Arrays.asList("TURN_LEFT", "TURN_RIGHT"));
-        Collections.shuffle(primaryDirection);
-        String action1 = primaryDirection.get(0);
-
-        List<String> secondaryPool = new ArrayList<>(Arrays.asList(
-                primaryDirection.get(1), "LOOK_CLOSE", "SMILE_NOD"
-        ));
-        Collections.shuffle(secondaryPool);
-        String action2 = secondaryPool.get(0);
+        List<String> actionPool = new ArrayList<>(Arrays.asList("TURN_LEFT", "TURN_RIGHT", "SMILE_NOD", "LOOK_CLOSE"));
+        Collections.shuffle(actionPool);
+        String action1 = actionPool.get(0);
 
         List<LivenessChallengeResponse.LivenessStepDto> steps = List.of(
                 LivenessChallengeResponse.LivenessStepDto.builder()
                         .stepIndex(1)
                         .code("STRAIGHT")
-                        .instruction("Nhìn thẳng vào chính giữa khung hình oval")
-                        .durationMs(1200)
+                        .instruction("Nhìn thẳng vào chính giữa khung oval")
+                        .durationMs(950)
                         .build(),
-                buildStepDto(2, action1),
-                buildStepDto(3, action2)
+                buildStepDto(2, action1)
         );
 
         String challengeId = UUID.randomUUID().toString();
         long expiresAt = now.getEpochSecond() + LIVENESS_TTL_SECONDS;
         StoredLivenessChallenge stored = new StoredLivenessChallenge(
-                challengeId, userId, List.of("STRAIGHT", action1, action2), expiresAt
+                challengeId, userId, List.of("STRAIGHT", action1), expiresAt
         );
         localChallengeStore.put(challengeId, stored);
 
@@ -142,26 +137,26 @@ public class AttendanceServiceImpl implements AttendanceService {
             case "TURN_LEFT" -> LivenessChallengeResponse.LivenessStepDto.builder()
                     .stepIndex(stepIndex)
                     .code("TURN_LEFT")
-                    .instruction("Quay nhẹ khuôn mặt sang TRÁI")
-                    .durationMs(1500)
+                    .instruction("Quay nhẹ mặt sang TRÁI")
+                    .durationMs(1300)
                     .build();
             case "TURN_RIGHT" -> LivenessChallengeResponse.LivenessStepDto.builder()
                     .stepIndex(stepIndex)
                     .code("TURN_RIGHT")
-                    .instruction("Quay nhẹ khuôn mặt sang PHẢI")
-                    .durationMs(1500)
+                    .instruction("Quay nhẹ mặt sang PHẢI")
+                    .durationMs(1300)
                     .build();
             case "LOOK_CLOSE" -> LivenessChallengeResponse.LivenessStepDto.builder()
                     .stepIndex(stepIndex)
                     .code("LOOK_CLOSE")
                     .instruction("Đưa khuôn mặt lại GẦN camera hơn một chút")
-                    .durationMs(1400)
+                    .durationMs(1250)
                     .build();
             default -> LivenessChallengeResponse.LivenessStepDto.builder()
                     .stepIndex(stepIndex)
                     .code("SMILE_NOD")
                     .instruction("Mỉm cười tươi hoặc gật đầu nhẹ")
-                    .durationMs(1400)
+                    .durationMs(1250)
                     .build();
         };
     }
@@ -267,6 +262,16 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
 
         LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
+        if (DriverCancelLimitUtils.syncDailyWindowIfExpired(user, today, now)) {
+            userRepository.save(user);
+        }
+        if (DriverCancelLimitUtils.isDriverLocked(user, now)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Tài khoản của bạn đã bị tạm khóa nhận đơn đến hết hôm nay (mở lại lúc 00:00 ngày "
+                            + user.getDriverCancelLockedUntil().toLocalDate()
+                            + ") do hủy quá 5 đơn trong ngày.");
+        }
         Optional<AttendanceRecord> existingOpt = attendanceRepository.findByUserIdAndWorkDate(userId, today);
 
         if (request.getLat() == null || request.getLng() == null
@@ -289,7 +294,7 @@ public class AttendanceServiceImpl implements AttendanceService {
                             faceResult.similarityScore(), MIN_FACE_SIMILARITY_THRESHOLD));
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        now = LocalDateTime.now();
         AttendanceRecord attRecord = existingOpt.orElseGet(() -> AttendanceRecord.builder()
                 .userId(userId)
                 .employeeName(user.getFullName())
@@ -666,45 +671,47 @@ public class AttendanceServiceImpl implements AttendanceService {
 
         if (requireLiveness) {
             if (challengeId == null || challengeId.isBlank()
-                    || livenessFrames == null || livenessFrames.size() < 3) {
+                    || livenessFrames == null || livenessFrames.size() < 2) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Yêu cầu xác thực thực thể sống eKYC 3 bước trực tiếp từ camera (Nhìn thẳng & cử động theo hướng dẫn). Không chấp nhận ảnh tĩnh hoặc ảnh chọn từ thư viện!");
+                        "Yêu cầu xác thực thực thể sống eKYC trực tiếp từ camera (Nhìn thẳng & cử động theo hướng dẫn). Không chấp nhận ảnh tĩnh hoặc ảnh chọn từ thư viện!");
             }
 
             StoredLivenessChallenge challenge = consumeLivenessChallenge(challengeId, userId);
             String raw0 = livenessFrames.get(0);
             String raw1 = livenessFrames.get(1);
-            String raw2 = livenessFrames.get(2);
+            String raw2 = livenessFrames.size() >= 3 ? livenessFrames.get(2) : null;
 
-            if (raw0 == null || raw0.isBlank() || raw1 == null || raw1.isBlank() || raw2 == null || raw2.isBlank()) {
+            if (raw0 == null || raw0.isBlank() || raw1 == null || raw1.isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Thiếu khung hình xác thực eKYC! Vui lòng thực hiện đủ 3 bước trước camera.");
+                        "Thiếu khung hình xác thực eKYC! Vui lòng thực hiện đủ các bước trước camera.");
             }
 
             String hash0 = sha256Hex(raw0);
             String hash1 = sha256Hex(raw1);
-            String hash2 = sha256Hex(raw2);
+            String hash2 = raw2 != null && !raw2.isBlank() ? sha256Hex(raw2) : null;
             String baseHash = sha256Hex(baselinePhoto);
-            if (hash0.equals(hash1) || hash1.equals(hash2) || hash0.equals(hash2)) {
+            if (hash0.equals(hash1) || (hash2 != null && (hash1.equals(hash2) || hash0.equals(hash2)))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Phát hiện khung hình trùng lặp bất thường (nghi vấn giả mạo video/ảnh tĩnh)! Vui lòng thực hiện trực tiếp qua camera.");
             }
-            if (hash0.equals(baseHash) || hash1.equals(baseHash) || hash2.equals(baseHash)) {
+            if (hash0.equals(baseHash) || hash1.equals(baseHash) || baseHash.equals(hash2)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Phát hiện sử dụng lại ảnh hồ sơ mẫu FaceID! Bắt buộc chụp trực tiếp người thật trước camera.");
             }
 
             BufferedImage img0 = decodeImageSource(raw0);
             BufferedImage img1 = decodeImageSource(raw1);
-            BufferedImage img2 = decodeImageSource(raw2);
-            if (img0 == null || img1 == null || img2 == null) {
+            BufferedImage img2 = (raw2 != null && !raw2.isBlank()) ? decodeImageSource(raw2) : null;
+            if (img0 == null || img1 == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Không thể phân tích khung hình camera eKYC! Vui lòng thử chụp lại rõ nét.");
             }
 
             validateFrameAntiSpoofing(img0, 1);
             validateFrameAntiSpoofing(img1, 2);
-            validateFrameAntiSpoofing(img2, 3);
+            if (img2 != null) {
+                validateFrameAntiSpoofing(img2, 3);
+            }
             validateMultiFrameLivenessMotion(img0, img1, img2, challenge.actionCodes());
 
             primaryLivePhoto = raw0;
@@ -789,11 +796,11 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
         double stdDev = Math.sqrt(varSum / totalPixels);
 
-        if (mean < 22.0 || mean > 240.0) {
+        if (mean < 13.0 || mean > 242.0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Ánh sáng khuôn mặt bước " + stepNum + " không đạt chuẩn eKYC (quá tối hoặc chói sáng). Vui lòng giữ camera ở nơi đủ sáng!");
+                    "Ánh sáng khuôn mặt bước " + stepNum + " quá tối hoặc chói lóa. Vui lòng bật trợ sáng màn hình hoặc hướng mặt về nguồn sáng!");
         }
-        if (stdDev < 10.5) {
+        if (stdDev < 7.2) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Không phát hiện chi tiết khuôn mặt rõ ràng ở bước " + stepNum + " (nghi vấn che camera hoặc ảnh phẳng). Vui lòng thử lại!");
         }
@@ -816,21 +823,33 @@ public class AttendanceServiceImpl implements AttendanceService {
         int size = 32;
         int[][] c0 = toNormalizedCenterMatrix(img0, size);
         int[][] c1 = toNormalizedCenterMatrix(img1, size);
-        int[][] c2 = toNormalizedCenterMatrix(img2, size);
 
         double diff01 = computeNormalizedMotionDiff(c0, c1, size);
-        double diff02 = computeNormalizedMotionDiff(c0, c2, size);
-        double diff12 = computeNormalizedMotionDiff(c1, c2, size);
+        double peakDiff = diff01;
 
-        double peakDiff = Math.max(diff01, diff02);
-        if (peakDiff < MIN_PEAK_MOTION_DIFF || diff01 < MIN_FRAME_MOTION_DIFF || diff02 < MIN_FRAME_MOTION_DIFF || diff12 < 1.2) {
+        if (img2 != null) {
+            int[][] c2 = toNormalizedCenterMatrix(img2, size);
+            double diff02 = computeNormalizedMotionDiff(c0, c2, size);
+            peakDiff = Math.max(diff01, diff02);
+            if (diff02 > MAX_SCENE_SWAP_DIFF) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Phát hiện thay đổi khung cảnh bất thường trong lúc xác thực eKYC! Vui lòng giữ khuôn mặt ổn định trong khung hình oval.");
+            }
+            double sim02 = computeCenterSimilarityWithMirror(c0, c2, size);
+            if (sim02 < MIN_INTRA_SESSION_SIMILARITY) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Khuôn mặt không nhất quán giữa các bước xác thực eKYC! Vui lòng giữ chính chủ trong suốt phiên check-in.");
+            }
+        }
+
+        if (peakDiff < MIN_FRAME_MOTION_DIFF) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     String.format(
-                            "Phát hiện khuôn mặt đứng yên (độ biến thiên %.1f%%) — nghi vấn dùng ảnh cũ / ảnh in / màn hình tĩnh! Vui lòng cử động xoay mặt đúng theo hướng dẫn eKYC.",
+                            "Phát hiện khuôn mặt đứng yên (độ biến thiên %.1f%%) — nghi vấn dùng ảnh cũ / ảnh in / màn hình tĩnh! Vui lòng cử động nhẹ đúng theo hướng dẫn.",
                             peakDiff));
         }
 
-        if (diff01 > MAX_SCENE_SWAP_DIFF || diff02 > MAX_SCENE_SWAP_DIFF) {
+        if (diff01 > MAX_SCENE_SWAP_DIFF) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Phát hiện thay đổi khung cảnh bất thường trong lúc xác thực eKYC! Vui lòng giữ khuôn mặt ổn định trong khung hình oval.");
         }
@@ -838,37 +857,27 @@ public class AttendanceServiceImpl implements AttendanceService {
         // Verify directional horizontal shift when head turn was challenged
         double centroid0 = computeHorizontalCentroid(c0, size);
         double centroid1 = computeHorizontalCentroid(c1, size);
-        double centroid2 = computeHorizontalCentroid(c2, size);
-
-        if (actionCodes != null && actionCodes.size() >= 3) {
+        if (actionCodes != null && actionCodes.size() >= 2) {
             String code1 = actionCodes.get(1);
-            String code2 = actionCodes.get(2);
-            if ("TURN_LEFT".equals(code1) || "TURN_RIGHT".equals(code1)) {
-                if (Math.abs(centroid1 - centroid0) < 0.18 && diff01 < 3.5) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "Không nhận diện được thao tác quay mặt bước 2! Vui lòng quay nhẹ khuôn mặt theo hướng dẫn.");
-                }
-            }
-            if ("TURN_LEFT".equals(code2) || "TURN_RIGHT".equals(code2)) {
-                if (Math.abs(centroid2 - centroid0) < 0.18 && diff02 < 3.5) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "Không nhận diện được thao tác quay mặt bước 3! Vui lòng quay nhẹ khuôn mặt theo hướng dẫn.");
-                }
+            if (("TURN_LEFT".equals(code1) || "TURN_RIGHT".equals(code1))
+                    && Math.abs(centroid1 - centroid0) < 0.14 && diff01 < 3.0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Không nhận diện được cử động quay mặt bước 2! Vui lòng quay nhẹ khuôn mặt theo hướng dẫn.");
             }
         }
 
-        // Intra-session continuity: all 3 frames must belong to the same session subject
+        // Intra-session continuity: frames must belong to the same session subject
         double sim01 = computeCenterSimilarityWithMirror(c0, c1, size);
-        double sim02 = computeCenterSimilarityWithMirror(c0, c2, size);
-        if (sim01 < MIN_INTRA_SESSION_SIMILARITY || sim02 < MIN_INTRA_SESSION_SIMILARITY) {
+        if (sim01 < MIN_INTRA_SESSION_SIMILARITY) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Khuôn mặt không nhất quán giữa các bước xác thực eKYC! Vui lòng giữ chính chủ trong suốt 3 bước.");
+                    "Khuôn mặt không nhất quán giữa các bước xác thực eKYC! Vui lòng giữ chính chủ trong suốt phiên check-in.");
         }
     }
 
     /**
      * Thuật toán so khớp tương đồng ảnh khuôn mặt:
-     * Cắt vùng khuôn mặt trung tâm, chuẩn hóa ánh sáng, và hỗ trợ tự động đối chiếu lật gương (camera trước).
+     * Tự động xoay thẳng theo JPEG EXIF, tìm kiếm căn chỉnh đa tỷ lệ/vị trí trên vùng khuôn mặt trung tâm,
+     * chuẩn hóa ánh sáng và hỗ trợ đối chiếu lật gương (camera trước).
      */
     private double computeImageSimilarity(String imgSourceA, String imgSourceB) {
         try {
@@ -881,10 +890,26 @@ public class AttendanceServiceImpl implements AttendanceService {
 
             int size = 32;
             int[][] normA = toNormalizedCenterMatrix(imgA, size);
-            int[][] normB = toNormalizedCenterMatrix(imgB, size);
+            double bestScore = computeCenterSimilarityWithMirror(normA, toNormalizedCenterMatrix(imgB, size), size);
 
-            double score = computeCenterSimilarityWithMirror(normA, normB, size);
-            double finalScore = Math.min(99.9, Math.max(0.0, score));
+            // Search small alignment offsets & scales so slight phone framing shifts still match the real driver
+            double[] scales = {0.90, 1.0, 1.12};
+            double[][] offsets = {
+                    {-0.06, 0.0}, {0.06, 0.0},
+                    {0.0, -0.06}, {0.0, 0.06}
+            };
+            for (double scale : scales) {
+                if (Double.compare(scale, 1.0) != 0) {
+                    int[][] normB = toNormalizedCenterMatrixWithTransform(imgB, size, 0.0, 0.0, scale);
+                    bestScore = Math.max(bestScore, computeCenterSimilarityWithMirror(normA, normB, size));
+                }
+            }
+            for (double[] off : offsets) {
+                int[][] normB = toNormalizedCenterMatrixWithTransform(imgB, size, off[0], off[1], 1.0);
+                bestScore = Math.max(bestScore, computeCenterSimilarityWithMirror(normA, normB, size));
+            }
+
+            double finalScore = Math.min(99.9, Math.max(0.0, bestScore));
             return Math.round(finalScore * 10.0) / 10.0;
         } catch (ResponseStatusException rse) {
             throw rse;
@@ -905,7 +930,48 @@ public class AttendanceServiceImpl implements AttendanceService {
     private double scoreNormalizedMatrices(int[][] grayA, int[][] grayB, int size) {
         double dHashScore = computeDHashScore(grayA, grayB, size);
         double[] centerScores = computeCenterNccAndPixelScores(grayA, grayB);
-        return (0.35 * dHashScore) + (0.45 * centerScores[0]) + (0.20 * centerScores[1]);
+        double edgeNccScore = computeEdgeStructureNcc(grayA, grayB, size);
+        return (0.25 * dHashScore) + (0.45 * centerScores[0]) + (0.20 * edgeNccScore) + (0.10 * centerScores[1]);
+    }
+
+    private double computeEdgeStructureNcc(int[][] grayA, int[][] grayB, int size) {
+        int start = 4;
+        int end = size - 4;
+        int count = (end - start) * (end - start);
+        double[] edgeA = new double[count];
+        double[] edgeB = new double[count];
+        double meanA = 0.0;
+        double meanB = 0.0;
+        int idx = 0;
+        for (int r = start; r < end; r++) {
+            for (int c = start; c < end; c++) {
+                double gxA = Math.abs(grayA[r][c + 1] - grayA[r][c - 1]);
+                double gyA = Math.abs(grayA[r + 1][c] - grayA[r - 1][c]);
+                double gxB = Math.abs(grayB[r][c + 1] - grayB[r][c - 1]);
+                double gyB = Math.abs(grayB[r + 1][c] - grayB[r - 1][c]);
+                double ea = gxA + gyA;
+                double eb = gxB + gyB;
+                edgeA[idx] = ea;
+                edgeB[idx] = eb;
+                meanA += ea;
+                meanB += eb;
+                idx++;
+            }
+        }
+        meanA /= count;
+        meanB /= count;
+        double num = 0.0;
+        double denA = 0.0;
+        double denB = 0.0;
+        for (int i = 0; i < count; i++) {
+            double da = edgeA[i] - meanA;
+            double db = edgeB[i] - meanB;
+            num += da * db;
+            denA += da * da;
+            denB += db * db;
+        }
+        double ncc = (denA > 0 && denB > 0) ? (num / (Math.sqrt(denA) * Math.sqrt(denB))) : 0.0;
+        return Math.max(0.0, Math.min(100.0, ((ncc + 1.0) / 2.0) * 100.0));
     }
 
     private int[][] mirrorHorizontally(int[][] src, int size) {
@@ -919,45 +985,132 @@ public class AttendanceServiceImpl implements AttendanceService {
     }
 
     private BufferedImage extractCenterFaceCrop(BufferedImage src) {
+        return extractCenterFaceCropWithTransform(src, 0.0, 0.0, 1.0);
+    }
+
+    private BufferedImage extractCenterFaceCropWithTransform(
+            BufferedImage src,
+            double shiftXRatio,
+            double shiftYRatio,
+            double scale
+    ) {
         int w = src.getWidth();
         int h = src.getHeight();
-        int cropW = Math.max(40, (int) Math.round(w * 0.64));
-        int cropH = Math.max(40, (int) Math.round(h * 0.72));
-        int startX = Math.max(0, (w - cropW) / 2);
-        int startY = Math.max(0, (int) Math.round((h - cropH) * 0.42));
-        if (startX + cropW > w) cropW = w - startX;
-        if (startY + cropH > h) cropH = h - startY;
+        int cropW = Math.max(40, Math.min(w, (int) Math.round((w * 0.64) / scale)));
+        int cropH = Math.max(40, Math.min(h, (int) Math.round((h * 0.72) / scale)));
+        int startX = (int) Math.round(((w - cropW) / 2.0) + (w * shiftXRatio));
+        int startY = (int) Math.round(((h - cropH) * 0.42) + (h * shiftYRatio));
+        startX = Math.max(0, Math.min(w - cropW, startX));
+        startY = Math.max(0, Math.min(h - cropH, startY));
         return src.getSubimage(startX, startY, cropW, cropH);
     }
 
     private int[][] toNormalizedCenterMatrix(BufferedImage img, int size) {
-        BufferedImage crop = extractCenterFaceCrop(img);
+        return toNormalizedCenterMatrixWithTransform(img, size, 0.0, 0.0, 1.0);
+    }
+
+    private int[][] toNormalizedCenterMatrixWithTransform(
+            BufferedImage img,
+            int size,
+            double shiftXRatio,
+            double shiftYRatio,
+            double scale
+    ) {
+        BufferedImage crop = extractCenterFaceCropWithTransform(img, shiftXRatio, shiftYRatio, scale);
         int[][] raw = toGrayscaleMatrix(crop, size, size);
 
-        // Contrast / illumination stretch per frame so lighting differences don't break real user matches
-        double mean = 0.0;
+        // 1. Khử nhiễu hạt ISO (3x3 Gaussian blur) khi chụp ở điều kiện thiếu sáng
+        int[][] smoothed = new int[size][size];
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size; c++) {
+                if (r == 0 || c == 0 || r == size - 1 || c == size - 1) {
+                    smoothed[r][c] = raw[r][c];
+                } else {
+                    int weighted = raw[r - 1][c - 1] + 2 * raw[r - 1][c] + raw[r - 1][c + 1]
+                            + 2 * raw[r][c - 1] + 4 * raw[r][c] + 2 * raw[r][c + 1]
+                            + raw[r + 1][c - 1] + 2 * raw[r + 1][c] + raw[r + 1][c + 1];
+                    smoothed[r][c] = weighted / 16;
+                }
+            }
+        }
+
+        // 2. Bù sáng Gamma thích ứng khi khuôn mặt hơi tối (mean < 112)
+        double preMean = 0.0;
         int n = size * size;
         for (int r = 0; r < size; r++) {
             for (int c = 0; c < size; c++) {
-                mean += raw[r][c];
+                preMean += smoothed[r][c];
             }
         }
-        mean /= n;
+        preMean /= n;
+        if (preMean < 112.0) {
+            double safeMeanNorm = Math.max(10.0, preMean) / 255.0;
+            double gamma = Math.max(0.42, Math.min(1.0, Math.log(0.48) / Math.log(safeMeanNorm)));
+            for (int r = 0; r < size; r++) {
+                for (int c = 0; c < size; c++) {
+                    double corrected = 255.0 * Math.pow(smoothed[r][c] / 255.0, gamma);
+                    smoothed[r][c] = Math.max(0, Math.min(255, (int) Math.round(corrected)));
+                }
+            }
+        }
 
-        double var = 0.0;
+        // 3. Cân bằng tương phản cục bộ 2x2 (giảm bóng đổ lệch sáng một bên mặt)
+        int half = size / 2;
+        int[][] localNorm = new int[size][size];
+        for (int qR = 0; qR < 2; qR++) {
+            for (int qC = 0; qC < 2; qC++) {
+                int rStart = qR * half;
+                int rEnd = (qR == 1) ? size : half;
+                int cStart = qC * half;
+                int cEnd = (qC == 1) ? size : half;
+                int qCount = (rEnd - rStart) * (cEnd - cStart);
+                double qMean = 0.0;
+                for (int r = rStart; r < rEnd; r++) {
+                    for (int c = cStart; c < cEnd; c++) {
+                        qMean += smoothed[r][c];
+                    }
+                }
+                qMean /= qCount;
+                double qVar = 0.0;
+                for (int r = rStart; r < rEnd; r++) {
+                    for (int c = cStart; c < cEnd; c++) {
+                        double d = smoothed[r][c] - qMean;
+                        qVar += d * d;
+                    }
+                }
+                double qStd = Math.max(10.0, Math.sqrt(qVar / qCount));
+                for (int r = rStart; r < rEnd; r++) {
+                    for (int c = cStart; c < cEnd; c++) {
+                        double z = ((smoothed[r][c] - qMean) / qStd) * 44.0 + 128.0;
+                        localNorm[r][c] = Math.max(0, Math.min(255, (int) Math.round(z)));
+                    }
+                }
+            }
+        }
+
+        // 4. Trộn 50% chuẩn hóa toàn cục + 50% chuẩn hóa cục bộ
+        double gMean = 0.0;
         for (int r = 0; r < size; r++) {
             for (int c = 0; c < size; c++) {
-                double d = raw[r][c] - mean;
-                var += d * d;
+                gMean += smoothed[r][c];
             }
         }
-        double std = Math.max(12.0, Math.sqrt(var / n));
+        gMean /= n;
+        double gVar = 0.0;
+        for (int r = 0; r < size; r++) {
+            for (int c = 0; c < size; c++) {
+                double d = smoothed[r][c] - gMean;
+                gVar += d * d;
+            }
+        }
+        double gStd = Math.max(10.0, Math.sqrt(gVar / n));
 
         int[][] normalized = new int[size][size];
         for (int r = 0; r < size; r++) {
             for (int c = 0; c < size; c++) {
-                double z = ((raw[r][c] - mean) / std) * 48.0 + 128.0;
-                normalized[r][c] = Math.max(0, Math.min(255, (int) Math.round(z)));
+                double gz = ((smoothed[r][c] - gMean) / gStd) * 46.0 + 128.0;
+                double blended = 0.55 * gz + 0.45 * localNorm[r][c];
+                normalized[r][c] = Math.max(0, Math.min(255, (int) Math.round(blended)));
             }
         }
         return normalized;
@@ -1019,10 +1172,133 @@ public class AttendanceServiceImpl implements AttendanceService {
             }
             clean = clean.replaceAll("\\s+", "");
             byte[] bytes = Base64.getMimeDecoder().decode(clean);
-            return ImageIO.read(new ByteArrayInputStream(bytes));
+            BufferedImage raw = ImageIO.read(new ByteArrayInputStream(bytes));
+            return applyJpegExifOrientation(bytes, raw);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * Đọc thẻ EXIF Orientation (0x0112) từ byte JPEG để tự xoay thẳng ảnh chụp dọc từ điện thoại Android/iOS.
+     */
+    private BufferedImage applyJpegExifOrientation(byte[] jpegBytes, BufferedImage image) {
+        if (image == null || jpegBytes == null || jpegBytes.length < 12) {
+            return image;
+        }
+        int orientation = readJpegExifOrientation(jpegBytes);
+        if (orientation <= 1 || orientation > 8) {
+            return image;
+        }
+        int w = image.getWidth();
+        int h = image.getHeight();
+        AffineTransform tx = new AffineTransform();
+        int targetW = w;
+        int targetH = h;
+        switch (orientation) {
+            case 2 -> { // Flip X
+                tx.scale(-1.0, 1.0);
+                tx.translate(-w, 0);
+            }
+            case 3 -> { // Rotate 180
+                tx.translate(w, h);
+                tx.rotate(Math.PI);
+            }
+            case 4 -> { // Flip Y
+                tx.scale(1.0, -1.0);
+                tx.translate(0, -h);
+            }
+            case 5 -> { // Transpose
+                targetW = h;
+                targetH = w;
+                tx.rotate(-Math.PI / 2);
+                tx.scale(-1.0, 1.0);
+            }
+            case 6 -> { // Rotate 90 CW
+                targetW = h;
+                targetH = w;
+                tx.translate(h, 0);
+                tx.rotate(Math.PI / 2);
+            }
+            case 7 -> { // Transverse
+                targetW = h;
+                targetH = w;
+                tx.scale(-1.0, 1.0);
+                tx.translate(-h, 0);
+                tx.translate(0, w);
+                tx.rotate(3 * Math.PI / 2);
+            }
+            case 8 -> { // Rotate 270 CW
+                targetW = h;
+                targetH = w;
+                tx.translate(0, w);
+                tx.rotate(3 * Math.PI / 2);
+            }
+            default -> {
+                return image;
+            }
+        }
+        BufferedImage dest = new BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_RGB);
+        AffineTransformOp op = new AffineTransformOp(tx, AffineTransformOp.TYPE_BILINEAR);
+        return op.filter(image, dest);
+    }
+
+    private int readJpegExifOrientation(byte[] data) {
+        if ((data[0] & 0xFF) != 0xFF || (data[1] & 0xFF) != 0xD8) {
+            return 1;
+        }
+        int offset = 2;
+        while (offset + 4 < data.length) {
+            if ((data[offset] & 0xFF) != 0xFF) break;
+            int marker = data[offset + 1] & 0xFF;
+            offset += 2;
+            if (marker == 0xD9 || marker == 0xDA) break;
+            if (offset + 2 > data.length) break;
+            int len = ((data[offset] & 0xFF) << 8) | (data[offset + 1] & 0xFF);
+            if (len < 2 || offset + len > data.length) break;
+
+            if (marker == 0xE1 && len > 8) {
+                if (data[offset + 2] == 'E' && data[offset + 3] == 'x'
+                        && data[offset + 4] == 'i' && data[offset + 5] == 'f') {
+                    int tiffStart = offset + 8;
+                    if (tiffStart + 8 <= data.length) {
+                        boolean littleEndian = data[tiffStart] == 'I' && data[tiffStart + 1] == 'I';
+                        boolean bigEndian = data[tiffStart] == 'M' && data[tiffStart + 1] == 'M';
+                        if (littleEndian || bigEndian) {
+                            int ifdOffset = readInt32(data, tiffStart + 4, littleEndian);
+                            int dirStart = tiffStart + ifdOffset;
+                            if (dirStart >= tiffStart && dirStart + 2 <= data.length) {
+                                int entries = readUInt16(data, dirStart, littleEndian);
+                                for (int i = 0; i < entries; i++) {
+                                    int entryPos = dirStart + 2 + i * 12;
+                                    if (entryPos + 12 > data.length) break;
+                                    int tag = readUInt16(data, entryPos, littleEndian);
+                                    if (tag == 0x0112) {
+                                        return readUInt16(data, entryPos + 8, littleEndian);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            offset += len;
+        }
+        return 1;
+    }
+
+    private int readUInt16(byte[] buf, int pos, boolean littleEndian) {
+        return littleEndian
+                ? ((buf[pos] & 0xFF) | ((buf[pos + 1] & 0xFF) << 8))
+                : (((buf[pos] & 0xFF) << 8) | (buf[pos + 1] & 0xFF));
+    }
+
+    private int readInt32(byte[] buf, int pos, boolean littleEndian) {
+        return littleEndian
+                ? ((buf[pos] & 0xFF) | ((buf[pos + 1] & 0xFF) << 8)
+                    | ((buf[pos + 2] & 0xFF) << 16) | ((buf[pos + 3] & 0xFF) << 24))
+                : (((buf[pos] & 0xFF) << 24) | ((buf[pos + 1] & 0xFF) << 16)
+                    | ((buf[pos + 2] & 0xFF) << 8) | (buf[pos + 3] & 0xFF));
     }
 
     private BufferedImage decodeBase64ToImage(String base64Data) {

@@ -74,6 +74,43 @@ public class MediaController {
         return ResponseEntity.ok(ApiResponse.success(Map.of("url", url, "category", safeCategory, "queued", "false"), "Tải ảnh thành công"));
     }
 
+    @PostMapping("/upload-base64-async")
+    public ResponseEntity<ApiResponse<Map<String, String>>> uploadBase64Async(
+            @RequestBody Map<String, String> body
+    ) throws IOException {
+        String base64Data = body != null ? body.get("base64Data") : null;
+        String safeCategory = resolveSafeCategory(body != null ? body.get("category") : "mobile");
+        String folder = "rikkei-post/" + safeCategory;
+        if (mediaUploadKafkaProducer != null) {
+            CloudinaryUploadService.PreparedAsyncUpload prepared =
+                    cloudinaryUploadService.prepareAsyncBase64Upload(base64Data, folder);
+            mediaUploadKafkaProducer.enqueueUpload(MediaUploadTaskEvent.builder()
+                    .taskId(prepared.taskId())
+                    .category(safeCategory)
+                    .folder(prepared.folder())
+                    .publicId(prepared.publicId())
+                    .format(prepared.format())
+                    .expectedUrl(prepared.expectedUrl())
+                    .base64Bytes(prepared.base64Bytes())
+                    .createdAt(Instant.now())
+                    .build());
+            return ResponseEntity.ok(ApiResponse.success(
+                    Map.of(
+                            "url", prepared.expectedUrl(),
+                            "category", safeCategory,
+                            "taskId", prepared.taskId(),
+                            "queued", "true"
+                    ),
+                    "Đã tiếp nhận ảnh Base64 và đưa vào hàng đợi Kafka xử lý ngầm"
+            ));
+        }
+        String url = cloudinaryUploadService.uploadBase64Image(base64Data, folder, safeCategory);
+        return ResponseEntity.ok(ApiResponse.success(
+                Map.of("url", url, "category", safeCategory, "queued", "false"),
+                "Tải ảnh thành công"
+        ));
+    }
+
     private ResponseEntity<ApiResponse<Map<String, String>>> enqueueAsyncUpload(
             MultipartFile file, String safeCategory, String folder
     ) throws IOException {

@@ -8,6 +8,7 @@ import {
   CompleteReturnOrderRequest,
   CreatePayOsTopupRequest,
   DispatchRouteResponse,
+  DriverCancelOrderResponse,
   DriverEarningsStatsResponse,
   DriverOrderHistoryItem,
   DriverStatusResponse,
@@ -20,6 +21,7 @@ import {
   PageResponse,
   PayOsTopupResponse,
   RegisterInstantDriverRequest,
+  WaitingOrderSummary,
   WalletResponse,
   WalletTransactionResponse,
   WithdrawWalletRequest,
@@ -313,6 +315,52 @@ export async function updateMyProfile(
 
 // --- Go Dispatch REST Methods ---
 
+export async function getWaitingOrders(
+  lat?: number,
+  lng?: number,
+  radiusKm: number = 50
+): Promise<WaitingOrderSummary[]> {
+  const res = await dispatchApiClient.get<{ orders?: WaitingOrderSummary[] }>(
+    '/api/v1/driver/waiting-orders',
+    {
+      params: {
+        ...(typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : {}),
+        radiusKm,
+      },
+    }
+  );
+  return Array.isArray(res.data?.orders) ? res.data.orders : [];
+}
+
+export async function claimWaitingOrder(orderId: number): Promise<{
+  order?: Record<string, unknown>;
+  offer?: Record<string, unknown>;
+}> {
+  const res = await dispatchApiClient.post<{
+    order?: Record<string, unknown>;
+    offer?: Record<string, unknown>;
+  }>(`/api/v1/driver/orders/${orderId}/claim`);
+  return res.data;
+}
+
+export async function getActiveInstantDriverOrder(): Promise<DriverOrderHistoryItem | null> {
+  const res = await coreApiClient.get<ApiResponse<DriverOrderHistoryItem | null>>(
+    '/orders/instant-driver/active'
+  );
+  return res.data.data ?? null;
+}
+
+export async function cancelDriverOrder(
+  orderId: number,
+  reason: string
+): Promise<DriverCancelOrderResponse> {
+  const res = await dispatchApiClient.post<DriverCancelOrderResponse>(
+    `/api/v1/driver/orders/${orderId}/cancel`,
+    { reason: reason.trim() }
+  );
+  return res.data;
+}
+
 export async function pickupOrder(orderId: number): Promise<unknown> {
   const res = await dispatchApiClient.post(`/api/v1/driver/orders/${orderId}/pickup`);
   return res.data;
@@ -395,12 +443,36 @@ export async function submitInstantDriverFaceCheckIn(payload: {
 export async function uploadMediaImage(
   uri: string,
   category: 'pod' | 'signature' | 'driver-docs' | 'mobile' = 'mobile',
-  isPublicDriverDoc = false
+  isPublicDriverDoc = false,
+  base64Data?: string | null
 ): Promise<string> {
-  const filename = uri.split('/').pop() || `photo_${Date.now()}.jpg`;
-  const match = /\.(\w+)$/.exec(filename);
+  // Prefer JSON base64 async upload for authenticated driver flows (POD / return) to bypass Android FormData/Axios boundary quirks
+  if (base64Data && base64Data.trim().length > 0 && !isPublicDriverDoc) {
+    try {
+      const b64Res = await coreApiClient.post<ApiResponse<{ url: string }>>(
+        '/media/upload-base64-async',
+        { base64Data: base64Data.trim(), category },
+        { timeout: 30000 }
+      );
+      const b64Url = b64Res.data?.data?.url;
+      if (b64Url) {
+        return b64Url;
+      }
+    } catch (b64Err) {
+      const status = (b64Err as { response?: { status?: number } })?.response?.status;
+      if (status && status !== 404 && status !== 405) {
+        throw b64Err;
+      }
+    }
+  }
+
+  const rawTail = uri.split('/').pop()?.split('?')[0] || '';
+  const match = /\.(jpg|jpeg|png|webp|gif)$/i.exec(rawTail);
   const ext = match ? match[1].toLowerCase() : 'jpg';
-  const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  const safeExt = ext === 'jpeg' ? 'jpg' : ext;
+  const filename = match ? rawTail : `photo_${Date.now()}.${safeExt}`;
+  const mimeType =
+    safeExt === 'png' ? 'image/png' : safeExt === 'webp' ? 'image/webp' : 'image/jpeg';
 
   const formData = new FormData();
   formData.append('file', {
@@ -416,26 +488,52 @@ export async function uploadMediaImage(
     ? '/media/upload-driver-doc'
     : `/media/upload?category=${encodeURIComponent(category)}`;
 
-  let res;
-  try {
-    res = await coreApiClient.post<ApiResponse<{ url: string }>>(asyncEndpoint, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+  const baseUrl = resolveApiBaseUrl();
+  const token = await getAccessToken();
+
+  const sendWithNativeFetch = async (endpoint: string) => {
+    const headers: Record<string, string> = {};
+    if (token && !isPublicDriverDoc) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const resp = await fetch(`${baseUrl}${endpoint}`, {
+      method: 'POST',
+      headers,
+      body: formData,
     });
-  } catch (err: unknown) {
-    const status = (err as { response?: { status?: number } })?.response?.status;
+    const text = await resp.text();
+    let parsed: ApiResponse<{ url: string }> | null = null;
+    try {
+      parsed = JSON.parse(text) as ApiResponse<{ url: string }>;
+    } catch {
+      parsed = null;
+    }
+    if (!resp.ok) {
+      const errObj = new Error(parsed?.message || `Upload thất bại (${resp.status})`) as Error & {
+        status?: number;
+      };
+      errObj.status = resp.status;
+      throw errObj;
+    }
+    return parsed?.data?.url;
+  };
+
+  let uploadedUrl: string | undefined;
+  try {
+    uploadedUrl = await sendWithNativeFetch(asyncEndpoint);
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
     if (status === 404 || status === 405) {
-      res = await coreApiClient.post<ApiResponse<{ url: string }>>(syncEndpoint, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      uploadedUrl = await sendWithNativeFetch(syncEndpoint);
     } else {
       throw err;
     }
   }
-  const url = res.data.data?.url;
-  if (!url) {
+
+  if (!uploadedUrl) {
     throw new Error('Không nhận được đường dẫn ảnh Cloudinary từ máy chủ.');
   }
-  return url;
+  return uploadedUrl;
 }
 
 export function extractApiErrorMessage(err: unknown, fallback = 'Đã xảy ra lỗi kết nối'): string {

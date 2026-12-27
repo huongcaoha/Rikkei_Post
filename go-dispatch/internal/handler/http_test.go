@@ -18,6 +18,7 @@ import (
 	"rkp-go-dispatch/internal/dispatch"
 	"rkp-go-dispatch/internal/kafka"
 	"rkp-go-dispatch/internal/routing"
+	"rkp-go-dispatch/internal/ws"
 )
 
 const testJWTSecret = "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970"
@@ -46,6 +47,24 @@ func (s *stubBackend) GetOrder(_ context.Context, orderID int64) (*client.Intern
 	return &client.InternalOrderDto{OrderID: orderID}, nil
 }
 
+func (s *stubBackend) GetSearchingOrders(_ context.Context) ([]client.InternalOrderDto, error) {
+	return nil, nil
+}
+
+func (s *stubBackend) DriverCancelOrder(_ context.Context, orderID int64, req client.DriverCancelOrderRequest) (*client.DriverCancelOrderResponse, error) {
+	return &client.DriverCancelOrderResponse{
+		Order: &client.InternalOrderDto{
+			OrderID:               orderID,
+			CurrentStatus:         "CREATED",
+			InstantDispatchStatus: "SEARCHING",
+		},
+		DriverID:               req.DriverID,
+		DriverDailyCancelCount: 1,
+		DriverDailyCancelLimit: 5,
+		Message:                "Đã hủy nhận đơn (Lần 1/5 trong ngày)",
+	}, nil
+}
+
 type stubDispatcher struct {
 	called       chan client.InternalOrderDto
 	cancelOrder  int64
@@ -64,6 +83,32 @@ func (d *stubDispatcher) CancelOrder(orderID int64, driverID *int64) {
 	d.cancelCalled = true
 	d.cancelOrder = orderID
 	d.cancelDriver = driverID
+}
+
+func (d *stubDispatcher) HandleDriverCancelledOrder(_ int64, _ int64, _ *client.DriverCancelOrderResponse) {
+}
+
+func (d *stubDispatcher) GetWaitingOrdersNearDriver(_ context.Context, _, _, _ float64) ([]dispatch.WaitingOrderSummary, error) {
+	return []dispatch.WaitingOrderSummary{
+		{
+			OrderID:          999,
+			TrackingCode:     "RKPWAIT999",
+			PickupDistanceKm: 4.5,
+			ShippingFee:      45000,
+			DriverNetAmount:  36000,
+		},
+	}, nil
+}
+
+func (d *stubDispatcher) ClaimWaitingOrder(_ context.Context, driverID, orderID int64) (*client.InternalOrderDto, *ws.OrderOfferMessage, error) {
+	return &client.InternalOrderDto{
+			OrderID:               orderID,
+			InstantDriverID:       &driverID,
+			InstantDispatchStatus: "ASSIGNED",
+		}, &ws.OrderOfferMessage{
+			Type:    "OFFER_CONFIRMED",
+			OrderID: orderID,
+		}, nil
 }
 
 type stubPublisher struct {

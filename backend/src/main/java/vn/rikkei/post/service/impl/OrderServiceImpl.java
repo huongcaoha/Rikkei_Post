@@ -345,7 +345,7 @@ public class OrderServiceImpl implements OrderService {
         BigDecimal rawBase = distKm <= 2.0
                 ? BigDecimal.valueOf(10000)
                 : BigDecimal.valueOf(10000).add(BigDecimal.valueOf(distKm - 2.0).multiply(BigDecimal.valueOf(5000)));
-        BigDecimal shipFee = rawBase.setScale(0, RoundingMode.HALF_UP).max(BigDecimal.valueOf(10000));
+        BigDecimal shipFee = rawBase.setScale(0, RoundingMode.HALF_UP).max(BigDecimal.valueOf(17000));
         BigDecimal commission = shipFee.multiply(new BigDecimal("0.20")).setScale(0, RoundingMode.HALF_UP);
         return InstantQuoteResponse.builder()
                 .distanceKm(distKm)
@@ -377,6 +377,8 @@ public class OrderServiceImpl implements OrderService {
                 .receiverAddress(savedOrder.getReceiverAddress())
                 .receiverLat(savedOrder.getReceiverLat())
                 .receiverLng(savedOrder.getReceiverLng())
+                .itemName(savedOrder.getItemName())
+                .actualWeightGram(savedOrder.getActualWeightGram())
                 .distanceKm(savedOrder.getDistanceKm())
                 .shippingFee(savedOrder.getShippingFee())
                 .surgeAmount(savedOrder.getSurgeAmount())
@@ -388,6 +390,8 @@ public class OrderServiceImpl implements OrderService {
                 .instantDriverId(savedOrder.getInstantDriverId())
                 .instantDispatchStatus(savedOrder.getInstantDispatchStatus())
                 .currentStatus(savedOrder.getCurrentStatus())
+                .driverCancelCount(savedOrder.getDriverCancelCount())
+                .driverCancelReasons(savedOrder.getDriverCancelReasons())
                 .build();
     }
 
@@ -791,7 +795,7 @@ public class OrderServiceImpl implements OrderService {
     private Page<Order> queryOrdersByRoleScope(User user, Long userId, boolean hasStatus, String status,
             Pageable pageable) {
         String optionalStatus = hasStatus ? status : null;
-        if (hasAnyRole(user, ROLE_ADMIN)) {
+        if (hasAnyRole(user, ROLE_ADMIN, "ROLE_SUPPORT")) {
             return hasStatus ? orderRepository.findByCurrentStatus(status, pageable)
                     : orderRepository.findAll(pageable);
         }
@@ -1422,6 +1426,8 @@ public class OrderServiceImpl implements OrderService {
                 .instantDriverAvatarUrl(instantDriverAvatarUrl)
                 .instantDriverVehiclePlate(instantDriverVehiclePlate)
                 .instantDriverVehicleBrand(instantDriverVehicleBrand)
+                .driverCancelCount(order.getDriverCancelCount() != null ? order.getDriverCancelCount() : 0)
+                .driverCancelReasons(order.getDriverCancelReasons())
                 .routingCode(order.getRoutingCode())
                 .currentStatus(order.getCurrentStatus())
                 .deliveryAttempts(order.getDeliveryAttempts())
@@ -1669,5 +1675,24 @@ public class OrderServiceImpl implements OrderService {
         };
         Page<Order> page = orderRepository.findAll(spec, pageable);
         return page.map(this::mapToResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public OrderResponse getActiveInstantDriverOrder(Long driverId) {
+        if (driverId == null) {
+            return null;
+        }
+        return orderRepository
+                .findFirstByInstantDriverIdAndServiceTypeAndInstantDispatchStatusInOrderByCreatedAtDesc(
+                        driverId,
+                        "INSTANT",
+                        List.of("ASSIGNED", "PICKED_UP", "RETURNING")
+                )
+                .filter(o -> !"DELIVERED".equalsIgnoreCase(o.getCurrentStatus())
+                        && !"RETURNED".equalsIgnoreCase(o.getCurrentStatus())
+                        && !"CANCELLED".equalsIgnoreCase(o.getCurrentStatus()))
+                .map(this::mapToResponse)
+                .orElse(null);
     }
 }

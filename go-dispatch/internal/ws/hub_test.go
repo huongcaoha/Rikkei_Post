@@ -78,6 +78,18 @@ func (m *mockGeoStore) FindWaitingOrdersNear(_ context.Context, _, _, _ float64,
 	return nil, nil
 }
 
+func (m *mockGeoStore) FindWaitingOrdersNearWithDistance(_ context.Context, _, _, _ float64, _ int) ([]geo.WaitingOrderMatch, error) {
+	return nil, nil
+}
+
+func (m *mockGeoStore) AcquireOrderLock(_ context.Context, _ int64, _ string, _ time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (m *mockGeoStore) ReleaseOrderLock(_ context.Context, _ int64, _ string) error {
+	return nil
+}
+
 func TestHub_HandleGPSPingTriggersLocationUpdateWhenOnlineOnly(t *testing.T) {
 	store := &mockGeoStore{}
 	hub := NewHub(store, nil)

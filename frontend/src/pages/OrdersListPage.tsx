@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm } from 'antd';
-import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle } from 'lucide-react';
+import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle, AlertTriangle } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
 import { shipperApi } from '../api/shipper';
+import { parseDriverCancelReasons } from '../api/complaint';
 import { Order } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from '../components/ContinuousScannerModal';
+import { OrderComplaintModal } from '../components/OrderComplaintModal';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
 
 export const OrdersListPage: React.FC = () => {
@@ -29,6 +31,7 @@ export const OrdersListPage: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState<boolean>(false);
   const [cancellingCode, setCancellingCode] = useState<string | null>(null);
+  const [complaintOrder, setComplaintOrder] = useState<Order | null>(null);
   const [statusForm] = Form.useForm();
 
   const navigate = useNavigate();
@@ -40,6 +43,7 @@ export const OrdersListPage: React.FC = () => {
   const isWarehouseStaff = userRoles.includes('ROLE_WAREHOUSE_STAFF');
   const isShipper = userRoles.includes('ROLE_SHIPPER');
   const isDispatcher = userRoles.includes('ROLE_DISPATCHER');
+  const isSupport = userRoles.includes('ROLE_SUPPORT');
   const isSecurityGuard = userRoles.includes('ROLE_SECURITY_GUARD') || userRoles.includes('ROLE_SECURITY');
   const isStaffOrAdmin = userRoles.some((r) =>
     [
@@ -49,14 +53,15 @@ export const OrdersListPage: React.FC = () => {
       'ROLE_SHIPPER',
       'ROLE_WAREHOUSE_STAFF',
       'ROLE_DISPATCHER',
+      'ROLE_SUPPORT',
       'ROLE_SECURITY_GUARD',
       'ROLE_SECURITY',
     ].includes(r)
   );
   // Chỉ Shop / Khách hàng thuần túy mới được tạo đơn hàng theo chỉ đạo
   const canCreateOrder = (userRoles.includes('ROLE_MERCHANT') || userRoles.includes('ROLE_CUSTOMER')) && !isStaffOrAdmin;
-  // Bưu tá và các cấp quản lý bưu cục/kho có quyền cập nhật trạng thái đơn hàng (trừ bảo vệ)
-  const canUpdateStatus = isStaffOrAdmin && !isSecurityGuard;
+  // Bưu tá và các cấp quản lý bưu cục/kho có quyền cập nhật trạng thái đơn hàng (trừ bảo vệ & hỗ trợ CSKH)
+  const canUpdateStatus = isStaffOrAdmin && !isSecurityGuard && !isSupport;
   // Chỉ nhân viên kho hoặc quản lý mới có quyền xác nhận đơn đã nhập kho (AT_SORTING_HUB)
   const canInboundWarehouse = isAdmin || isBranchManager || isPostOfficeManager || isWarehouseStaff;
 
@@ -179,6 +184,11 @@ export const OrdersListPage: React.FC = () => {
     return isOwnerOrAdmin && order.currentStatus === 'CREATED';
   };
 
+  const canComplainOrderRecord = (order: Order) => {
+    const isOwnerOrAdmin = isAdmin || canCreateOrder || (user?.id != null && order.merchantId === user.id);
+    return isOwnerOrAdmin && ['DELIVERED', 'RETURNED'].includes(order.currentStatus);
+  };
+
   const getStatusTag = (status: string) => {
     const map: Record<string, { color: string; label: string }> = {
       CREATED: { color: 'blue', label: 'Mới tạo' },
@@ -275,6 +285,21 @@ export const OrdersListPage: React.FC = () => {
       render: (_: any, record: Order) => (
         <div className="space-y-1">
           <div>{getStatusTag(record.currentStatus)}</div>
+          {(record.driverCancelCount || 0) > 0 && (
+            <div className="text-[11px] bg-red-50 border border-red-200 text-red-700 rounded-md p-1.5 space-y-0.5 max-w-xs">
+              <div className="font-bold">
+                {(record.driverCancelCount || 0) > 5
+                  ? `Tự động hủy (Quá 5 lần tài xế hủy: ${record.driverCancelCount} lần)`
+                  : `Tài xế đã hủy nhận đơn ${record.driverCancelCount}/5 lần`}
+              </div>
+              {parseDriverCancelReasons(record.driverCancelReasons).map((entry, idx) => (
+                <div key={idx} className="text-[10px] text-red-600 leading-tight">
+                  • Lần {entry.attempt || idx + 1}
+                  {entry.driverName ? ` (${entry.driverName})` : ''}: {entry.reason}
+                </div>
+              ))}
+            </div>
+          )}
           {record.currentStatus === 'DELIVERING' && record.assignedShipperName && (
             <div className="text-xs text-orange-700 font-semibold">
               Bưu tá giao: {record.assignedShipperName} ({record.assignedShipperPhone || ''})
@@ -369,6 +394,17 @@ export const OrdersListPage: React.FC = () => {
           >
             Xem
           </Button>
+          {canComplainOrderRecord(record) && (
+            <Button
+              size="small"
+              danger
+              icon={<AlertTriangle size={13} />}
+              onClick={() => setComplaintOrder(record)}
+              className="flex items-center text-xs font-semibold"
+            >
+              Khiếu nại
+            </Button>
+          )}
         </Space>
       ),
     },
@@ -411,6 +447,16 @@ export const OrdersListPage: React.FC = () => {
               className="bg-amber-600 hover:bg-amber-700 font-bold flex items-center shadow-xs"
             >
               Quét mã lấy hàng
+            </Button>
+          )}
+          {(canCreateOrder || isAdmin || isSupport) && (
+            <Button
+              danger
+              icon={<AlertTriangle size={16} />}
+              onClick={() => navigate('/complaints')}
+              className="flex items-center font-semibold"
+            >
+              {isSupport || isAdmin ? 'Xử lý Khiếu nại' : 'Khiếu nại của Shop'}
             </Button>
           )}
           <Button
@@ -600,9 +646,35 @@ export const OrdersListPage: React.FC = () => {
                       Bưu tá: {order.assignedShipperName} ({order.assignedShipperPhone || ''})
                     </div>
                   )}
+                  {(order.driverCancelCount || 0) > 0 && (
+                    <div className="text-[11px] bg-red-50 border border-red-200 text-red-700 p-2 rounded-lg space-y-0.5">
+                      <div className="font-bold">
+                        {(order.driverCancelCount || 0) > 5
+                          ? `Đơn tự động hủy (${order.driverCancelCount} lần tài xế hủy)`
+                          : `Tài xế đã hủy ${order.driverCancelCount}/5 lần`}
+                      </div>
+                      {parseDriverCancelReasons(order.driverCancelReasons).map((entry, idx) => (
+                        <div key={idx}>
+                          • Lần {entry.attempt || idx + 1}
+                          {entry.driverName ? ` (${entry.driverName})` : ''}: {entry.reason}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-100">
+                <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-100 flex-wrap gap-y-1">
+                  {canComplainOrderRecord(order) && (
+                    <Button
+                      size="small"
+                      danger
+                      icon={<AlertTriangle size={12} />}
+                      onClick={() => setComplaintOrder(order)}
+                      className="text-xs font-semibold"
+                    >
+                      Khiếu nại
+                    </Button>
+                  )}
                   {canCancelOrderRecord(order) && (
                     <Popconfirm
                       title="Xác nhận hủy đơn hàng?"
@@ -765,6 +837,18 @@ export const OrdersListPage: React.FC = () => {
         canPickup={isShipper || isAdmin}
         onOrderUpdated={fetchOrders}
       />
+
+      {complaintOrder && (
+        <OrderComplaintModal
+          open={Boolean(complaintOrder)}
+          trackingCode={complaintOrder.trackingCode}
+          driverName={complaintOrder.instantDriverName || complaintOrder.assignedShipperName}
+          onClose={() => setComplaintOrder(null)}
+          onSubmitted={() => {
+            setComplaintOrder(null);
+          }}
+        />
+      )}
     </div>
   );
 };

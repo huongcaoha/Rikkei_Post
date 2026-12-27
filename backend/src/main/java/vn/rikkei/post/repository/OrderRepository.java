@@ -59,6 +59,9 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     boolean existsByInstantDriverIdAndInstantDispatchStatusIn(Long instantDriverId, Collection<String> statuses);
     boolean existsByInstantDriverIdOrAssignedShipperIdOrMerchantId(Long instantDriverId, Long assignedShipperId, Long merchantId);
     List<Order> findByInstantDriverIdAndServiceTypeAndCurrentStatusIn(Long instantDriverId, String serviceType, Collection<String> statuses);
+
+    Optional<Order> findFirstByInstantDriverIdAndServiceTypeAndInstantDispatchStatusInOrderByCreatedAtDesc(
+            Long instantDriverId, String serviceType, Collection<String> instantDispatchStatuses);
     boolean existsByTrackingCode(String trackingCode);
     long countByMerchantId(Long merchantId);
     long countByAssignedShipperIdAndCurrentStatus(Long shipperId, String status);

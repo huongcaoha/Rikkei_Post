@@ -1,243 +1,130 @@
-# TÀI LIỆU ĐẶC TẢ YÊU CẦU PHẦN MỀM (SRS)
-## HỆ THỐNG QUẢN LÝ BƯU CHÍNH & CHUYỂN PHÁT NHANH THÔNG MINH - RIKKEI_POST
+# TÀI LIỆU ĐẶC TẢ YÊU CẦU PHẦN MỀM (SRS v4.0)
+## HỆ THỐNG BƯU CHÍNH HUB-AND-SPOKE & GIAO HÀNG HỎA TỐC THÔNG MINH — RIKKEI_POST
 
 ---
 
 | **Thuộc tính** | **Nội dung** |
 | :--- | :--- |
-| **Tên dự án** | **Rikkei_Post** - Smart Express Logistics & Supply Chain Platform |
-| **Mô hình nghiên cứu** | Logistics & E-Commerce Express Delivery (Chuẩn Hub-and-Spoke Viettel Post / J&T Express) |
-| **Tác giả & Nhà phát triển** | **Nguyễn Công Hưởng** (Solo Fullstack Lead, Microservices & AI Architect) |
-| **Ngôn ngữ & Nền tảng** | **Java 21 LTS**, **Spring Boot 4.1.x**, **Spring AI 2.0 (GA)**, **ReactJS 18+**, **TypeScript**, **Tailwind CSS**, **Ant Design**, **Leaflet GIS** |
-| **Cơ chế CSDL & ORM** | **Code-First** với **Spring Data JPA & Hibernate 6.x ORM**, **PostgreSQL 15+** |
-| **Real-time & Thanh toán** | **WebSocket (STOMP over SockJS)** sự kiện thời gian thực, **PayOS Open API** (VietQR chuẩn NAPAS 247) |
-| **Phiên bản tài liệu** | **3.0.0** (Tài liệu đặc tả toàn diện sau nghiệm thu các Sprint 1 -> 7) |
-| **Ngày cập nhật** | 27/11/2026 |
-| **Tiêu chuẩn tài liệu** | IEEE Std 830-1998 / ISO/IEC/IEEE 29148:2018 |
+| **Tên dự án** | **Rikkei_Post** — Unified Hub-and-Spoke & On-Demand Instant Delivery Platform |
+| **Mô hình vận hành** | **Hybrid Logistics**: Mạng lưới Bưu cục Hub-and-Spoke 3 chặng (Viettel Post / QCVN 1:2015/BTTTT) kết hợp Điều phối Hỏa tốc Trực tiếp (GrabExpress / ShopeeFood) |
+| **Tác giả & Kiến trúc sư** | **Nguyễn Công Hưởng** (Solo Fullstack Lead, Polyglot Microservices & AI Architect) |
+| **Công nghệ Backend** | **Java 21 LTS (Spring Boot 3.3.5)** + **Go 1.23 (Gin, Gorilla WebSocket, Redis GEO, OSRM)** |
+| **Công nghệ Frontend & Mobile** | **React 18 + TypeScript + Ant Design 5 + Tailwind + Leaflet GIS** (`39` Pages) & **React Native 0.88 + Expo SDK 58** (`11` Screens) |
+| **Dữ liệu & Sự kiện** | **PostgreSQL 15** (`56` JPA Entities), **Redis 7** (GEO + Distributed Pessimistic Lock), **Apache Kafka 3.8 KRaft** |
+| **Thanh toán & Đám mây** | **PayOS VietQR (NAPAS 247)**, **Cloudinary Async Media**, **Cloudflare R2 Disaster Recovery** |
+| **Phiên bản tài liệu** | **4.0.0** (Unified Commercial Release) |
+| **Ngày cập nhật** | **27/12/2026** |
+| **Tiêu chuẩn tham chiếu** | IEEE Std 830 / ISO/IEC/IEEE 29148:2018 & QCVN 1:2015/BTTTT |
 
 ---
 
-## MỤC LỤC TỔNG QUAN
+## 1. GIỚI THIỆU TỔNG QUAN
 
-1. [GIỚI THIỆU TỔNG QUAN (INTRODUCTION)](#1-giới-thiệu-tổng-quan-introduction)
-   - 1.1. Mục đích tài liệu (Purpose)
-   - 1.2. Phạm vi hệ thống (System Scope)
-   - 1.3. Định nghĩa, Thuật ngữ & Từ viết tắt (Definitions & Acronyms)
-   - 1.4. Tài liệu tham chiếu (References)
-2. [MÔ HÌNH VẬN HÀNH LOGISTICS CHUYỂN PHÁT (OPERATIONAL MODEL)](#2-mô-hình-vận-hành-logistics-chuyển-phát-operational-model)
-   - 2.1. Mô hình Hub-and-Spoke 3 chặng (First-Mile, Middle-Mile, Last-Mile)
-   - 2.2. Quy trình xử lý Ngoại lệ Giao thất bại 3 lần & Chuyển hoàn (3-Attempt Return Flow)
-   - 2.3. Các tác nhân và mô hình Đa vai trò (Multiple Roles per User)
-   - 2.4. Ràng buộc và giả định kỹ thuật
-3. [YÊU CẦU CHỨC NĂNG HỆ THỐNG - 7 PHÂN HỆ NGHIỆP VỤ (FUNCTIONAL REQUIREMENTS)](#3-yêu-cầu-chức-năng-hệ-thống---7-phân-hệ-nghiệp-vụ-functional-requirements)
-   - 3.1. Phân hệ 1: Customer Portal & Order Management (Tạo đơn, Tra cứu & Bản đồ lộ trình Leaflet)
-   - 3.2. Phân hệ 2: WMS Hub & Spoke Management (Đóng bao Master Bag, Quét mã vạch/Camera, Niêm phong Seal chì, In tem A6)
-   - 3.3. Phân hệ 3: TMS Vận tải & Điều vận xe tải (Lệnh điều vận Dispatch Order, Nạp bao lên xe, Bàn giao kho đích, WebSocket hoàn thành chuyến)
-   - 3.4. Phân hệ 4: Last-Mile Shipper App & Bằng chứng giao/hoàn hàng (POD GPS Watermark, OTP, VietQR, Hoàn hàng trả Shop)
-   - 3.5. Phân hệ 5: Bảng điều khiển Kế toán & Quản trị Tài chính 100% dữ liệu thực (Treasury, COD, Doanh thu, Chi phí Voucher, Bảng kê)
-   - 3.6. Phân hệ 6: Quản lý Nhân sự & Tính lương 3P Logistics thông minh với AI (FaceID chấm công, Cấu trúc 3P, AI Giải trình Preview)
-   - 3.7. Phân hệ 7: Tối ưu hoá Tuyến đường & Trợ lý ảo AI (Spring AI 2.0, VRP Route Solver, Chatbot CSKH Tool Calling)
-4. [MÔ HÌNH DỮ LIỆU & QUAN HỆ THỰC THỂ (DATA MODEL OVERVIEW)](#4-mô-hình-dữ-liệu--quan-hệ-thực-thể-data-model-overview)
-5. [YÊU CẦU PHI CHỨC NĂNG & TỐI ƯU HÓA HIỆU NĂNG (NON-FUNCTIONAL REQUIREMENTS - NFR)](#5-yêu-cầu-phi-chức-năng--tối-ưu-hóa-hiệu-năng-non-functional-requirements---nfr)
-   - 5.1. Hiệu năng & Tối ưu Frontend (React.lazy, AudioContext Singleton, Camera Scanner Stale-Closure Fix)
-   - 5.2. Hiệu năng Cơ sở dữ liệu & Caching (Composite Indexes, HikariCP, N+1 Optimization)
-   - 5.3. Bảo mật & Kiểm soát truy cập (JWT, BCrypt, RBAC, CORS maxAge, Geofencing)
-6. [KẾT LUẬN & HƯỚNG PHÁT TRIỂN TIẾP THEO](#6-kết-luận--hướng-phát-triển-tiếp-theo)
+### 1.1. Mục đích & Tầm nhìn Hệ thống
+**Rikkei_Post v4.0** giải quyết đồng thời hai nhu cầu vận chuyển cốt lõi của thương mại điện tử và doanh nghiệp hiện đại trên cùng một nền tảng hợp nhất:
+1. **Chuyển phát Bưu chính Liên tỉnh / Nội tỉnh (Hub-and-Spoke)**: tối ưu chi phí theo trọng lượng & vùng địa lý qua chuỗi *Bưu cục Gốc → Đóng bao Master Bag kẹp chì → Xe tải đường trục TMS → Hub Khai thác → Bưu cục Phát → Bưu tá Last-mile*.
+2. **Giao hàng Hỏa tốc Nội đô 1–2 giờ (`INSTANT`)**: bỏ qua hoàn toàn trung chuyển kho bưu cục; động cơ **Go Dispatch** định vị tài xế xe máy gần nhất bằng **Redis GEO**, mời nhận đơn trong **20 giây** (đổ nhạc chuông liên tục & chạy ngầm ngay cả khi tắt màn hình), tài xế tự ứng COD và chịu trách nhiệm xuyên suốt từ lấy hàng đến giao hàng hoặc hoàn hàng.
+
+### 1.2. Hệ thống Phân quyền 13 Vai trò Chuyên biệt (RBAC)
+
+| STT | Mã Role | Vai trò Nghiệp vụ | Phạm vi Tác nghiệp Chính |
+| :---: | :--- | :--- | :--- |
+| 1 | `ROLE_ADMIN` | Quản trị viên Hệ thống | Toàn quyền cấu hình giá/Surge, nhân sự 2 tab, khóa/mở tài khoản, AI/RAG, sao lưu R2 |
+| 2 | `ROLE_BRANCH_MANAGER` | Giám đốc Chi nhánh Tỉnh/TP | Quản lý các bưu cục, đội xe, nhân sự, lương 3P và khiếu nại thuộc tỉnh phụ trách |
+| 3 | `ROLE_POST_OFFICE_MANAGER` | Trưởng Bưu cục | Quản lý nhân sự bưu cục, phân tuyến giao hàng, duyệt vật tư & xử lý khiếu nại |
+| 4 | `ROLE_WAREHOUSE_STAFF` | Nhân viên Khai thác Kho | Quét mã Inbound/Outbound `< 80ms`, đóng bao Master Bag, khóa Seal chì, in tem A6 |
+| 5 | `ROLE_DISPATCHER` | Điều phối viên Vận tải | Lập lệnh điều vận xe tải (DO), điều phối chuyến xe liên Hub & bảng kê Manifest |
+| 6 | `ROLE_TRUCK_DRIVER` | Tài xế Xe tải Đường trục | Quét camera nạp bao tải lên xe, cập nhật hành trình vận chuyển và bàn giao kho đích |
+| 7 | `ROLE_SHIPPER` | Bưu tá Bưu cục | Lấy/phát đơn tiêu chuẩn & nhanh theo tuyến bưu cục, thu COD tiền mặt/VietQR, nộp tiền cuối ca |
+| 8 | `ROLE_INSTANT_DRIVER` | Tài xế Giao hàng Hỏa tốc | Chạy App Mobile riêng: eKYC FaceID vào ca, Radar nhận đơn 20s/vuốt đơn chờ, ứng COD, giao/hoàn/hủy đơn, ví PayOS |
+| 9 | `ROLE_SUPPORT` | Nhân viên Hỗ trợ & CSKH | Trực tổng đài xử lý khiếu nại: xem thông tin Khách hàng & Tài xế, gọi điện xác minh, cập nhật kết quả *Đã xử lý (`RESOLVED`)* |
+| 10 | `ROLE_ACCOUNTANT` | Kế toán Ngân quỹ & Đối soát | Quản trị dòng tiền thực 100% DB, đối soát COD Shop, duyệt phiếu thu/chi & bảng lương 3P |
+| 11 | `ROLE_INVENTORY_MANAGER` | Quản lý Kho Vật tư | Cấp phát bao tải, kẹp chì, cuộn tem nhiệt, thu hồi thiết bị hỏng và thanh lý phế liệu |
+| 12 | `ROLE_SECURITY_GUARD` | Bảo vệ / Kiểm soát Cổng | Giám sát an ninh ra vào kho và đối chiếu phương tiện |
+| 13 | `ROLE_MERCHANT` | Chủ Shop / Khách hàng Gửi | Tạo đơn lẻ/lô Excel, tự động đo khoảng cách bản đồ, in tem, theo dõi Live GPS, đối soát ví & gửi khiếu nại |
 
 ---
 
-## 1. GIỚI THIỆU TỔNG QUAN (INTRODUCTION)
+## 2. ĐẶC TẢ CHI TIẾT 10 PHÂN HỆ CHỨC NĂNG
 
-### 1.1. Mục đích tài liệu (Purpose)
-Tài liệu Đặc tả Yêu cầu Phần mềm (SRS) này xác lập đầy đủ toàn bộ yêu cầu nghiệp vụ, luồng vận hành logistics thực tế, kiến trúc thực thể **Code-First ORM**, giao diện người dùng, cơ chế tương tác thời gian thực **WebSocket STOMP** và tích hợp AI cho nền tảng chuyển phát nhanh **Rikkei_Post**. Toàn bộ dự án được thiết kế, lập trình và hoàn thiện độc lập bởi **Nguyễn Công Hưởng** (Solo Fullstack Lead, Microservices & AI Architect).
+### 2.1. Phân hệ 1: Cổng Khách hàng & Quản lý Đơn hàng Đa dịch vụ (`OMS`)
+- **Tạo đơn thông minh (`CreateOrderPage`)**:
+  - Hỗ trợ 4 gói dịch vụ: `STANDARD` (Tiêu chuẩn), `EXPRESS` (Nhanh), `ROAD_FREIGHT` (Đường bộ nặng) và `INSTANT` (Hỏa tốc 1–2 giờ).
+  - **Tự động đo khoảng cách bản đồ**: khi chọn vị trí lấy và giao trên bản đồ (hoặc định vị GPS hiện tại), hệ thống tự động gọi OSRM tính chính xác số km đường bộ và khóa/ẩn ô nhập khoảng cách thủ công để chống sai lệch cước.
+  - Hỗ trợ tạo đơn hàng loạt bằng file Excel (`BatchOrderPage`) và kết nối 5 Open API tích hợp sàn TMĐT (`EcommerceOpenApiController`).
+- **Định giá Động & Phụ thu Thời tiết / Lễ Tết (`InstantPricingService`)**:
+  - Giá sàn tối thiểu một chuyến Hỏa tốc: **`minFare = 17.000 VNĐ`** (`baseDistanceKm = 2.0 km`, mỗi km tiếp theo `5.000 VNĐ/km`).
+  - Admin cấu hình linh hoạt các quy tắc phụ thu động (`WEATHER`, `HOLIDAY`, `PEAK_HOUR`, `CUSTOM`) theo tỉnh/thành và khung giờ hiệu lực; hệ thống tự động nhân hệ số (`MULTIPLIER`) trước rồi cộng phụ phí cố định (`FIXED_ADD`).
+- **Đồng bộ Trạng thái Thời gian thực & Tra cứu Live GPS (`TrackOrderPage`)**:
+  - Mọi bước chuyển trạng thái của đơn thường lẫn đơn Hỏa tốc đều bắn sự kiện **STOMP WebSocket** tức thì.
+  - Bản đồ hành trình hiển thị trực tiếp vị trí xe máy tài xế Hỏa tốc đang di chuyển (`GET /api/v1/dispatch/live`), kèm ảnh đại diện FaceID, họ tên, SĐT và biển số xe của tài xế.
 
-### 1.2. Phạm vi hệ thống (System Scope)
-- Hệ thống chuẩn hoá theo mô hình **Hub-and-Spoke** tương đương với các tập đoàn chuyển phát hàng đầu (Viettel Post, GHN, J&T Express).
-- Nền tảng công nghệ: **Java 21 LTS**, **Spring Boot 4.1.x**, **Spring AI 2.0 GA**, **Spring Security JWT**, **PostgreSQL 15+**, **ReactJS 18+**, **TypeScript**, **Tailwind CSS**, **Ant Design**, **Leaflet Map GIS**.
-- Vận hành khép kín toàn trình: Từ tiếp nhận đơn từ Shop $\rightarrow$ Gom hàng bưu cục Spoke $\rightarrow$ Đóng bao niêm phong chì $\rightarrow$ Lệnh điều vận xe tải liên Hub $\rightarrow$ Phân loại về bưu cục phát $\rightarrow$ Giao hàng tận tay hoặc Chuyển hoàn khi thất bại 3 lần $\rightarrow$ Đối soát COD & Thanh toán ví điện tử $\rightarrow$ Bảng điều khiển kế toán quản trị ngân quỹ $\rightarrow$ Tính lương 3P Logistics có AI giải trình trực quan.
+### 2.2. Phân hệ 2: Động cơ Điều phối Hỏa tốc & Khóa Bi quan 2 Lớp (`go-dispatch`)
+- **Tìm kiếm Bán kính Mở rộng (`3km → 5km → 10km`)**:
+  - Truy vấn tài xế trực tuyến qua **Redis GEO** và kiểm tra điều kiện đủ tư cách (`checkDriverEligibility`: đã duyệt `APPROVED`, đang kích hoạt, không bận đơn Hỏa tốc khác, không bị khóa hủy đơn trong ngày và số dư ví khả dụng `>= 20%` phí ship).
+- **Xác nhận 20 Giây Bắt buộc (Không tự động ép nhận đơn)**:
+  - Mọi đơn hàng (kể cả đơn trong danh sách chờ khi tài xế di chuyển vào khu vực qua `OnDriverLocationUpdate`) đều gửi bản tin `ORDER_OFFER` với đồng hồ đếm ngược **20 giây**, hiển thị đầy đủ điểm lấy/giao, **tên hàng hóa, khối lượng thực tế (`actualWeightGram`)**, số tiền ứng COD và thu nhập ròng 80%.
+  - Nếu tài xế bấm **Từ chối** hoặc hết 20 giây không phản hồi, hệ thống đặt cooldown cho cặp `(orderId, driverId)` và tự động chào đơn cho tài xế tiếp theo.
+- **Hàng chờ Khu vực & Thanh Đơn chờ Vuốt ngang trên Radar**:
+  - Nếu chưa có tài xế nhận trong bán kính `3km`, đơn tự động đưa vào hàng chờ khu vực (`WAITING_DRIVER`) hiển thị ghim cam 📦 trên bản đồ Radar (tới `50km`) và hiển thị dạng các thẻ nhỏ vuốt trái/phải ở đáy màn hình Radar để tài xế chủ động chọn nhận.
+- **Khóa Bi quan 2 Lớp Chống Nhận trùng Cấp Mili-giây (Double-Layer Pessimistic Locking)**:
+  - **Lớp 1 (Redis Distributed Lock)**: `SET dispatch:lock:order:{id} owner NX PX 5000` kết hợp giải phóng nguyên tử bằng Lua script tại `ClaimWaitingOrder` và `offerWaitingOrder`.
+  - **Lớp 2 (PostgreSQL Row-Level Lock)**: `@Lock(LockModeType.PESSIMISTIC_WRITE)` (`SELECT ... FOR UPDATE`) trong `OrderRepository.findByIdForUpdate`.
+  - Kết quả: nếu 5–10 tài xế bấm **Nhận đơn** trong cùng 1 mili-giây, duy nhất **1 tài xế** đầu tiên thành công; toàn bộ request còn lại nhận `409 Conflict` sạch sẽ.
 
-### 1.3. Định nghĩa, Thuật ngữ & Từ viết tắt
-- **WMS (Warehouse Management System)**: Hệ thống quản lý kho, chia chọn, đóng bao và cân đo bưu gửi.
-- **TMS (Transportation Management System)**: Hệ thống quản lý vận tải, điều phối xe tải đường trục (Linehaul) và phương tiện trung chuyển.
-- **Master Bag**: Bao tải gom hàng tiêu chuẩn, chứa nhiều kiện hàng nhỏ cùng hướng định tuyến, được niêm phong bằng số Seal kẹp chì độc nhất.
-- **Dispatch Order (DO)**: Lệnh điều vận chuyến xe tải, quản lý hành trình di chuyển giữa các kho/hub, nạp bao tải và bàn giao tại kho đích.
-- **POD (Proof of Delivery)**: Bằng chứng giao nhận hàng điện tử (ảnh chụp hiện trường có watermark tọa độ GPS và thời gian, chữ ký điện tử của người nhận, mã OTP).
-- **3P Logistics Salary Structure**: Cơ cấu lương 3P trong ngành logistics (P1: Lương vị trí/ngạch bậc; P2: Lương sản lượng bưu gửi lấy/phát/km/kiện; P3: Thưởng hiệu suất KPI/SLA).
-- **COD (Cash on Delivery)**: Tiền thu hộ giá trị hàng hóa từ người nhận.
+### 2.3. Phân hệ 3: Ứng dụng Di động Tài xế Hỏa tốc (`mobile-driver`)
+- **Đăng ký bằng SĐT & Hồ sơ Số hóa**: dùng trực tiếp số điện thoại làm định danh đăng nhập, chọn ngày sinh qua DatePicker, tải ảnh giấy tờ lên Cloudinary.
+- **Check-in Khuôn mặt eKYC 2 Bước Vào Ca**:
+  - Bắt buộc thực hiện mỗi lần bật nút nhận đơn trên Radar (kèm hiệu ứng loading chuyển trạng thái).
+  - Bước 1 giữ thẳng mặt trong khung Oval + Bước 2 thực hiện thử thách Liveness ngẫu nhiên; hỗ trợ đèn trợ sáng màn hình và thuật toán cân bằng sáng Gamma/khử nhiễu cho môi trường thiếu sáng.
+- **Đổ Nhạc chuông Liên tục & Chạy ngầm khi Tắt màn hình**:
+  - Phát lặp nhạc chuông `order_ringtone.wav` (`expo-audio`, `shouldPlayInBackground: true`, `playsInSilentMode: true`) + rung máy liên tục cho tới khi tài xế bấm nhận, từ chối hoặc hết 20s.
+  - Duy trì **Android Foreground Service** (`expo-location` + `expo-task-manager`), thông báo ưu tiên tối đa (`expo-notifications`) và đồng bộ đồng hồ thực `SYNC_CLOCK`, đảm bảo tắt màn hình vẫn nhận đơn, đổ chuông và tính giờ chính xác.
+- **Xác nhận Chống Bấm nhầm trên Radar**:
+  - Cả nút **Nhận đơn** ở thanh đơn chờ vuốt ngang lẫn nút **Nhận đơn ngay** trong popup 20s đều có bước xác nhận rõ ràng trước khi chốt nhận đơn.
+- **Thực hiện Giao hàng, Ứng COD, Gọi nhanh, Chỉ đường & POD**:
+  - Nút **Chỉ đường Google Maps** mở thẳng ứng dụng Google Maps vạch sẵn lộ trình đến Shop hoặc Khách.
+  - Nút **Gọi Shop** và **Gọi Khách** 1 chạm ngay tại thẻ địa chỉ lấy/giao hàng.
+  - **Cơ chế COD Hỏa tốc**: tài xế ứng trước tiền mặt COD cho Shop khi lấy hàng và thu lại từ Khách khi giao (cộng thêm cước bên nào trả cước).
+  - **Bắt buộc chụp ảnh giao hàng (POD)** + hộp thoại xác nhận đã giao: upload ảnh Base64 qua `/api/v1/media/upload-base64-async` vào Kafka xử lý ngầm lên Cloudinary, tự khôi phục `getPendingResultAsync` trên Android và kèm Camera dự phòng ngay trong app.
+  - **Đồng bộ Radar tức thì**: sau khi hoàn tất giao/hoàn/hủy đơn, màn hình Radar tự đối soát `GET /api/v1/orders/instant-driver/active` để xóa sạch banner đơn cũ.
+- **Quy tắc Hủy đơn Vừa nhận & Giới hạn Khóa Tài khoản Theo ngày**:
+  - Khi đơn đang ở trạng thái `ASSIGNED` (trước khi lấy hàng), tài xế có thể bấm **Hủy nhận đơn** với lý do (*Xe hỏng*, *Hàng to nặng sai kích thước khai báo*, *Không liên hệ được với shop*...).
+  - Đơn bị hủy quay về `CREATED` / `SEARCHING` để bắn cho tài xế khác. Nếu **1 đơn hàng bị tài xế hủy quá 5 lần (`> 5`, từ lần thứ 6)**, hệ thống **tự động hủy đơn (`CANCELLED`)** và hiển thị toàn bộ danh sách lý do các tài xế đã hủy cho Chủ Shop xem.
+  - Mỗi tài xế chỉ được hủy tối đa **5 lần/ngày**; ở **lần hủy thứ 6 trong ngày**, hệ thống tự động **khóa quyền nhận đơn đến hết ngày (`00:00` ngày hôm sau)**, ngắt Radar ngay lập tức và **tự động mở khóa lại** khi bước sang ngày mới.
 
----
+### 2.4. Phân hệ 4: Quản lý Kho `WMS` & Điều vận Xe tải `TMS`
+- Quét mã vạch liên tục tốc độ cao, phân loại theo vùng định tuyến (`AreaSortingScannerPage`).
+- Đóng bao tải tổng (**Master Bag**), khóa **Seal chì an ninh**, in nhãn nhiệt A6 và lập lệnh điều vận xe tải đường trục (**DO**). Cổng tài xế xe tải chỉ cho phép hoàn tất chuyến khi đã bàn giao đủ 100% số bao trên xe.
 
-## 2. MÔ HÌNH VẬN HÀNH LOGISTICS CHUYỂN PHÁT (OPERATIONAL MODEL)
+### 2.5. Phân hệ 5: Bưu tá Chặng cuối (`ROLE_SHIPPER`) & Hoàn hàng 3 Lượt
+- Giao diện tác nghiệp bưu tá 4 tab, chụp POD đính kèm tọa độ GPS/OTP, thu hộ tiền mặt hoặc sinh mã **VietQR PayOS** động, nộp tiền mặt cuối ca và tự động kích hoạt chuyển hoàn sau 3 lượt phát thất bại.
 
-### 2.1. Mô hình Hub-and-Spoke 3 chặng toàn diện
+### 2.6. Phân hệ 6: Ví Điện tử PayOS Tự động, Kế toán Ngân quỹ & Đối soát COD
+- **Ví Tài xế Hỏa tốc**: nạp tiền trực tuyến qua mã QR **PayOS** tự động cộng số dư tức thì; rút tiền và quyết toán cước hoàn toàn tự động (đơn tiền mặt trừ 20% chiết khấu từ ví tài xế cộng thẳng vào ví công ty; đơn online cộng 80% vào ví tài xế và 20% vào ví công ty).
+- **Thống kê Lịch sử & Thu nhập Tài xế**: lọc lịch sử đơn và xem biểu đồ thu nhập ròng theo **Ngày / Tuần / Tháng / Năm**.
+- **Dashboard Kế toán**: 100% truy vấn số liệu thực từ PostgreSQL, tách bạch quỹ tiền thu hộ COD và doanh thu cước thực tế của công ty.
 
-```
-[Shop / Khách gửi]
-       │
-       ▼ (Chặng 1: First-Mile)
-[Bưu cục Gốc (Spoke Origin)] ──(Đóng bao Master Bag)──┐
-                                                      ▼
-                                       [Hub Khai thác Miền Bắc]
-                                                      │
-                                                      ▼ (Chặng 2: Middle-Mile Linehaul / TMS)
-                                       [Lệnh điều vận Xe tải đường trục (DO)]
-                                                      │
-                                                      ▼
-                                       [Hub Khai thác Miền Nam]
-                                                      │
-       ┌──────────────────────────────────────────────┘
-       ▼
-[Bưu cục Phát (Spoke Destination)]
-       │
-       ▼ (Chặng 3: Last-Mile Delivery)
-[Bưu tá (Shipper) phát hàng tận tay] ──► [Người nhận (Consignee)]
-```
+### 2.7. Phân hệ 7: Quản trị Nhân sự 2 Tab, Chấm công FaceID & Lương 3P
+- Trang Quản trị Nhân sự tách riêng **Tab Nhân viên Bưu cục** và **Tab Tài xế Hỏa tốc**: quy trình duyệt hồ sơ 1 chiều chặt chẽ (đã Duyệt hoặc Từ chối sẽ ẩn nút thao tác ngược lại), nút **Khóa / Mở khóa** cho mọi tài khoản trừ Admin, và cập nhật ảnh chuẩn FaceID (đồng thời làm ảnh đại diện hiển thị cho khách hàng & hồ sơ tài xế).
+- Động cơ tính lương **3P Logistics** tự động tổng hợp công chấm công + sản lượng giao nhận + KPI, tích hợp AI sinh bản giải trình chi tiết.
 
-### 2.2. Quy trình Ngoại lệ Giao hàng thất bại 3 lần & Chuyển hoàn (3-Attempt Return Flow)
-1. **Lần giao thất bại 1 và 2**:
-   - Bưu tá ghi nhận lý do (Không liên lạc được, Khách hẹn lại giờ giao...).
-   - Bắt buộc chụp ảnh hiện trường có tọa độ GPS và thời gian thực làm bằng chứng.
-   - Bưu tá mang hàng về bưu cục; nhân viên kho quét mã nhập kho lưu trữ để hôm sau tài xế/bưu tá quét mã xuất kho đi giao lại. Trạng thái đơn chuyển về `AT_POST_OFFICE` hoặc `ARRIVED_DEST_POST_OFFICE`.
-2. **Lần giao thất bại thứ 3 (hoặc Khách từ chối nhận)**:
-   - Hệ thống tự động kích hoạt trạng thái **`RETURNING` (Chuyển hoàn)**.
-   - Bưu kiện được chuyển theo chiều ngược lại qua mạng lưới Hub-and-Spoke về lại bưu cục gốc của người gửi.
-3. **Quy trình Bưu tá hoàn hàng tận tay cho Shop**:
-   - Bưu tá sử dụng giao diện mobile chọn tab **"Lấy đơn trả shop"**, hỗ trợ cả quét mã bằng Camera và nhập mã thủ công.
-   - **Cơ chế thu cước hoàn hàng**:
-     - Hệ thống kiểm tra số dư ví điện tử của Shop (`MerchantWallet.availableBalance`).
-     - *Trường hợp 1 (Ví đủ tiền)*: Hệ thống tự động trừ tiền cước hoàn vào ví của Shop, ghi nhận giao dịch `WalletTransaction` (`FEE_DEDUCTION`), đánh dấu `is_shop_return_fee_collected = true` và `return_fee_paid_method = 'WALLET'`.
-     - *Trường hợp 2 (Ví không đủ tiền)*: Khi bưu tá bấm hoàn tất đơn tại nhà Shop, hệ thống hiển thị hộp thoại cảnh báo: *"Ví shop không đủ số dư. Bạn đã thu đủ [X] đồng cước hoàn hàng bằng tiền mặt từ shop chưa?"*. Chỉ khi bưu tá xác nhận đã thu tiền mặt, hệ thống mới cho phép mở máy ảnh chụp bằng chứng hoàn hàng và hoàn thành đơn hàng sang `RETURN_COMPLETED`.
-   - Bưu tá chụp ảnh xác nhận bàn giao có watermark tọa độ và thời gian làm bằng chứng POD hoàn hàng.
+### 2.8. Phân hệ 8: Khiếu nại Đơn hàng của Shop & Tổng đài Xử lý `ROLE_SUPPORT`
+- Chủ Shop gửi khiếu nại trên các đơn đã hoàn thành (`DELIVERED` / `RETURNED`) theo các chủ đề chuẩn: *Tài xế chưa giao hàng nhưng đã bấm hoàn thành*, *Tài xế bất lịch sự*, *Tài xế thu thêm / thu thừa tiền của khách*, *Hàng hóa hư hỏng*, *Sai lệch COD*, *Khác*.
+- Tài khoản nhân viên **`ROLE_SUPPORT`** đăng nhập vào thẳng **Trung tâm Hỗ trợ & Xử lý Khiếu nại (`/complaints`)**, xem đầy đủ thông tin **Khách hàng (Shop & Người nhận)** và **Tài xế (Họ tên, SĐT bấm gọi ngay, ảnh đại diện, biển số & hãng xe)**, cập nhật nội dung giải quyết và chuyển trạng thái thành **Đã xử lý (`RESOLVED`)** để khách hàng theo dõi trực tiếp kết quả.
 
-### 2.3. Các tác nhân và Mô hình Đa vai trò (Multiple Roles per User)
-Hệ thống sử dụng bảng liên kết `user_role` (Many-to-Many), cho phép một tài khoản kiêm nhiệm nhiều vai trò:
-- `ROLE_MERCHANT`: Chủ shop thương mại điện tử (Tạo đơn, nạp ví, theo dõi đối soát COD).
-- `ROLE_WAREHOUSE_STAFF`: Nhân viên/Quản lý bưu cục và kho trung chuyển Hub (Nhập/xuất kho, đóng/mở bao, niêm phong seal kẹp chì, điều vận).
-- `ROLE_SHIPPER`: Bưu tá giao nhận và tài xế xe tải (Lấy hàng, giao hàng POD, hoàn trả đơn, nộp tiền cuối ca, quét nạp bao lên xe tải).
-- `ROLE_DISPATCHER`: Điều phối viên vận tải (Lập lệnh điều vận xe tải TMS, phân công tuyến đường).
-- `ROLE_ACCOUNTANT`: Kế toán trưởng & Quản trị tài chính (Giám sát ngân quỹ, duyệt phiếu thu chi, bảng kê đối soát COD, duyệt bảng lương 3P).
-- `ROLE_ADMIN`: Quản trị viên tối cao (Quản lý toàn bộ cấu hình hệ thống, người dùng, giá cước, kho bãi).
+### 2.9. Phân hệ 9: Quản lý Kho Vật tư, Thiết bị & Thu hồi Phế liệu
+- Quản lý tồn kho vật tư tại kho tổng và các bưu cục, phiếu xuất cấp phát có xác nhận 2 chiều, phiếu thu hồi thiết bị hỏng và duyệt bán phế liệu tích hợp tài chính.
 
----
-
-## 3. YÊU CẦU CHỨC NĂNG HỆ THỐNG - 7 PHÂN HỆ NGHIỆP VỤ
-
-### 3.1. Phân hệ 1: Customer Portal & Quản lý Đơn hàng (Order Management)
-- **FR1.1**: Đăng ký, đăng nhập JWT, hỗ trợ xác thực OAuth2 (Google, GitHub, Facebook) và phân quyền linh hoạt đa vai trò.
-- **FR1.2**: Tạo đơn bưu gửi lẻ và nhập đơn bưu gửi hàng loạt qua file Excel; tự động chuẩn hóa địa chỉ 3 cấp hành chính Việt Nam (Tỉnh/Thành, Quận/Huyện, Phường/Xã).
-- **FR1.3**: Động cơ tính cước thông minh theo trọng lượng thực và quy đổi thể tích $(D \times R \times C) / 6000$, tính phụ phí bảo hiểm, phí lấy hàng tận nơi và cước liên vùng.
-- **FR1.4**: Sinh mã bưu gửi duy nhất dạng `RKP...`, in tem nhãn nhiệt A6/A7 tiêu chuẩn có mã vạch Code 128 và QR Code dẫn đường bưu chính.
-- **FR1.5**: Tra cứu hành trình bưu gửi trực quan trên **Bản đồ số Leaflet GIS**:
-  - Hiển thị từng mốc định vị của các kho, Hub và bưu cục mà đơn hàng đã đi qua.
-  - Vẽ đường polyline liền mạch nối các mốc từ Điểm gửi (Shop) $\rightarrow$ Bưu cục phát hàng $\rightarrow$ Hub trung chuyển Miền Bắc $\rightarrow$ Hub liên miền Miền Nam $\rightarrow$ Bưu cục phát $\rightarrow$ Điểm nhận (Khách hàng).
-  - Timeline chi tiết thời gian, trạng thái, người thực hiện và thiết bị tác nghiệp.
-
-### 3.2. Phân hệ 2: Quản lý Kho WMS Hub & Spoke
-- **FR2.1**: Quét Inbound nhập kho tốc độ cao ($< 80ms$), hỗ trợ cả súng bắn barcode chuyên dụng lẫn quét mã bằng Camera thời gian thực.
-- **FR2.2**: Tự động tính toán Routing Code và chỉ định cửa xuất (Chute/Gate) cho nhân viên phân loại.
-- **FR2.3**: Quản lý Đóng bao tải gom hàng (Master Bag):
-  - Khởi tạo bao tải bưu chính gắn kho xuất phát và kho đích đến.
-  - Quét nạp từng kiện hàng vào bao; tự động cập nhật tổng số kiện và tổng trọng lượng.
-  - Niêm phong bao tải bằng mã Seal kẹp chì độc nhất. Khi đã niêm phong, bao tải bị khóa không cho thêm/bớt kiện hàng.
-  - In phiếu tem bao tải chuẩn nhiệt khổ A6 chứa mã barcode bao tải và barcode mã seal chì.
-
-### 3.3. Phân hệ 3: Quản lý Vận tải & Điều vận Xe tải (TMS Dispatch Orders)
-- **FR3.1**: Quản lý Đội xe tải (`Truck`), lịch bảo trì, tải trọng xe và danh sách tài xế vận hành.
-- **FR3.2**: Lập Lệnh điều vận chuyến xe tải (`DispatchOrder` - Mã dạng `DO...`) kết nối 2 kho/hub.
-- **FR3.3**: Quét nạp bao tải lên xe tải dành cho Tài xế:
-  - Hỗ trợ tài xế quét mã vạch bao tải bằng cả **súng bắn barcode** và **quét trực tiếp qua Camera điện thoại/máy tính bảng**.
-  - Xử lý UX: Nút quét mã chỉ thực sự ẩn đi khi chuyến đi được đánh dấu hoàn thành; nếu người dùng vô tình đóng cửa sổ quét thì vẫn có thể mở lại để tiếp tục quét các bao tải còn lại.
-- **FR3.4**: Bàn giao và Hoàn thành chuyến xe Real-time:
-  - Nhân viên hoặc thủ kho đích quét mã nhập kho từng bao tải trên chuyến xe.
-  - Trạng thái bàn giao của từng bao tải cập nhật tức thời qua **WebSocket STOMP** trên cả màn hình của tài xế và thủ kho mà không cần tải lại trang.
-  - **Ràng buộc an toàn**: Nút "Hoàn thành chuyến xe" của tài xế chỉ hiển thị khi toàn bộ các bao tải trên lệnh điều vận đã được kho đích quét mã nhập kho thành công. Nếu còn bất kỳ bao tải nào chưa nhập kho, hệ thống ngăn chặn việc hoàn thành chuyến.
-
-### 3.4. Phân hệ 4: Ứng dụng Shipper Last-Mile & Bằng chứng Giao nhận POD
-- **FR4.1**: Giao diện Mobile Web Responsive tối ưu thao tác 1 tay cho bưu tá, phân tab rõ ràng: [Lấy hàng] - [Đang giao] - [Đã xong] - [Lấy đơn trả shop].
-- **FR4.2**: Xác thực giao hàng điện tử POD: Chụp ảnh hiện trường có đóng dấu Watermark (Tọa độ GPS + Thời gian tác nghiệp + Mã vận đơn), chữ ký số cảm ứng của người nhận và xác thực mã OTP giao hàng với các đơn hàng giá trị cao ($> 2.000.000$ VNĐ).
-- **FR4.3**: Thu hộ COD thông minh: Tự động sinh mã **VietQR động** chuẩn VietQR/PayOS để người nhận quét thanh toán không dùng tiền mặt, hoặc ghi nhận tiền mặt bưu tá thu.
-- **FR4.4**: Nộp tiền cuối ca bưu tá: Hỗ trợ nộp tiền mặt tại bưu cục hoặc chuyển khoản thanh toán trực tuyến qua cổng PayOS, tự động cấn trừ công nợ COD bưu tá.
-
-### 3.5. Phân hệ 5: Bảng điều khiển Kế toán & Quản trị Tài chính (100% Real Database)
-- **FR5.1**: **100% dữ liệu thống kê từ cơ sở dữ liệu thực tế**, hoàn toàn không fix cứng dữ liệu mẫu:
-  - **Tổng ngân quỹ công ty từ trước đến nay (All-time Company Treasury & Cash Reserves)**: Thống kê số dư khả dụng thực tế sau khi tổng hợp toàn bộ dòng tiền thu - chi toàn hệ thống.
-  - **Tổng tiền thu hộ (COD) đã thu được**: Tổng số tiền COD từ các đơn hàng đã giao thành công và tiền bưu tá đã nộp.
-  - **Phải chi trả Khách hàng (Shop)**: Tiền COD thực tế còn giữ chờ đối soát và chuyển về ví của Shop sau khi cấn trừ cước phí.
-  - **Tổng Doanh thu Cước vận chuyển**: Doanh thu cước thực tế từ các đơn hàng hoàn tất hoặc đơn hoàn thành công.
-  - **Tổng Chi phí Vận hành & Lương**: Tổng hợp từ toàn bộ các Phiếu chi (`PaymentVoucher`) đã được phê duyệt và chi phí lương 3P đã duyệt chi.
-  - **Lợi nhuận ròng**: Doanh thu cước trừ đi toàn bộ chi phí thực tế.
-- **FR5.2**: Quản lý và phê duyệt Phiếu Thu - Phiếu Chi (`PaymentVoucher`) nhiều cấp độ với đầy đủ bằng chứng chứng từ đính kèm.
-- **FR5.3**: Bảng kê đối soát tự động COD (`ReconciliationSheet`) và quản lý ví điện tử Shop (`MerchantWallet`).
-
-### 3.6. Phân hệ 6: Quản lý Nhân sự & Tính lương 3P Logistics thông minh với AI
-- **FR6.1**: Chấm công tự động tích hợp nhận diện khuôn mặt AI (FaceID) và Geofence GPS tại bưu cục/kho làm việc.
-- **FR6.2**: Động cơ tính lương chuẩn **3P Logistics**:
-  - **P1 (Position)**: Lương cứng theo vị trí công việc và số ngày công thực tế.
-  - **P2 (Production)**: Lương sản lượng thực tế (số đơn lấy thành công $\times$ đơn giá, số đơn giao thành công $\times$ đơn giá, số km xe tải chạy, số kiện phân loại chia chọn).
-  - **P3 (Performance)**: Thưởng hiệu suất KPI, tỷ lệ giao đúng hẹn SLA và các phụ phí xăng xe, điện thoại, khấu trừ.
-- **FR6.3**: **AI 3P Logistics Payroll Explanation Preview**:
-  - Trợ lý AI phân tích và tạo Báo cáo giải trình tính lương tự động.
-  - Hiển thị dưới dạng **hộp thoại xem trước (Modal Preview)** chuyên nghiệp ngay trên màn hình bảng kê lương, giải thích chi tiết từng công thức tính toán và số liệu chứng minh minh bạch cho người lao động và ban giám đốc.
-
-### 3.7. Phân hệ 7: Tối ưu hoá Tuyến đường & Trợ lý ảo AI
-- **FR7.1**: Thuật toán giải bài toán định tuyến phương tiện (VRP Solver) sắp xếp thứ tự các điểm dừng lấy/giao hàng tối ưu, tiết kiệm từ $15-25\%$ quãng đường di chuyển cho bưu tá.
-- **FR7.2**: Trợ lý AI CSKH thông minh xây dựng trên **Spring AI 2.0 (GA)**, sử dụng cơ chế Tool Calling tra cứu trạng thái đơn hàng, giải đáp thắc mắc cước phí và hỗ trợ tạo yêu cầu khiếu nại tự động.
+### 2.10. Phân hệ 10: Hệ sinh thái 6 Ứng dụng AI/RAG & Sao lưu Cloudflare R2
+- 6 luồng AI: Chatbot CSKH Tool-Calling + RAG tri thức nội bộ, Tối ưu lộ trình VRP, Dự báo thời gian giao ETA, Giải trình bảng lương 3P, AI tự động viết bài Blog & Săn Lead Marketing, cùng cơ chế Multi-LLM Fallback & Guardrails chống Prompt Injection.
+- Lưu trữ toàn bộ ảnh nghiệp vụ trên **Cloudinary** (xử lý ngầm qua Kafka) và tự động sao lưu CSDL hàng đêm lên **Cloudflare R2**.
 
 ---
 
-## 4. MÔ HÌNH DỮ LIỆU & QUAN HỆ THỰC THỂ (DATA MODEL OVERVIEW)
+## 3. YÊU CẦU PHI CHỨC NĂNG (NON-FUNCTIONAL REQUIREMENTS)
 
-Hệ thống được thiết kế theo nguyên lý **Code-First ORM** trên **Java 21** với Hibernate 6.x. Toàn bộ schema cơ sở dữ liệu gồm hơn 25 thực thể liên kết chặt chẽ:
-
-```
-[User] ──(Many-to-Many via user_role)──► [Role]
-  │
-  ├──► [MerchantAddress] (Sổ địa chỉ lấy hàng)
-  ├──► [MerchantWallet] (Ví tiền Shop) ──► [WalletTransaction] (Biến động số dư)
-  ├──► [PayrollRecord] (Bảng lương 3P nhân sự)
-  ├──► [AttendanceRecord] (Nhật ký chấm công FaceID & GPS)
-  └──► [PaymentVoucher] (Phiếu thu / chi kế toán)
-
-[Order] (Bưu gửi / Vận đơn RKP...)
-  ├──► [OrderTrackingLog] (Nhật ký hành trình Event Sourcing)
-  ├──► [ShipperAssignment] (Nhiệm vụ phân công bưu tá)
-  ├──► [ShipperCashSubmission] (Biên bản nộp tiền COD/Cước)
-  └──► [ReconciliationItem] ──► [ReconciliationSheet] (Bảng kê đối soát)
-
-[Warehouse] (Kho Hub & Bưu cục Spoke)
-  ├──► [MasterBag] (Bao tải gom hàng) ──► [BagItem] (Kiện hàng trong bao)
-  ├──► [Truck] (Xe tải vận chuyển)
-  └──► [DispatchOrder] (Lệnh điều vận DO...) ──► [DispatchOrderItem]
-```
-
----
-
-## 5. YÊU CẦU PHI CHỨC NĂNG & TỐI ƯU HÓA HIỆU NĂNG (NFR)
-
-### 5.1. Hiệu năng & Tối ưu Frontend
-- **React.lazy & Code Splitting**: Toàn bộ các module quản trị nặng (WMS, TMS, Kế toán, Bảng lương, Cài đặt) được tải bất đồng bộ theo luồng người dùng, giảm kích thước bundle ban đầu từ $2.4\text{ MB}$ xuống còn $< 350\text{ KB}$, giúp thời gian tải trang lần đầu (FCP) dưới $0.8$ giây.
-- **AudioContext Singleton Pattern**: Xử lý triệt để hiện tượng trình duyệt chặn tạo mới nhiều AudioContext khi quét mã liên tục, đảm bảo âm thanh "bíp" phản hồi tức thì mà không gây rò rỉ bộ nhớ.
-- **Camera Scanner Stale-Closure Fix**: Sử dụng React `useRef` lưu trữ trạng thái đơn hàng và cấu hình quét mới nhất, khắc phục hoàn toàn lỗi camera quét mã trả về trạng thái cũ do stale-closure trong React Hook.
-
-### 5.2. Hiệu năng Cơ sở dữ liệu & Caching
-- **Composite Indexes**: Đánh chỉ mục tối ưu trên các trường truy vấn cao độ:
-  - `idx_orders_assigned_po`: Tối ưu lọc đơn hàng theo bưu cục được gán.
-  - `idx_orders_assigned_shipper`: Tối ưu truy vấn danh sách đơn hàng của bưu tá.
-  - `idx_orders_created_at`: Tối ưu lọc đơn theo khoảng thời gian trên Dashboard kế toán.
-  - `idx_orders_tracking_code`, `idx_orders_current_status`, `idx_dispatch_code`, `idx_master_bags_seal`.
-- **HikariCP Pool**: Cấu hình pool kết nối linh hoạt (Max 20, Min Idle 5, Connection Timeout 20s) chịu tải cao trong giờ cao điểm chia chọn.
-
-### 5.3. Bảo mật & Kiểm soát truy cập
-- **Xác thực JWT Stateless**: Token mã hóa HMAC-SHA256 có thời hạn 24 giờ; hỗ trợ kiểm tra phân quyền đa vai trò tại từng endpoint REST.
-- **Mã hóa BCrypt**: Toàn bộ mật khẩu người dùng được băm chuẩn $10$ rounds với salt độc lập.
-- **CORS & HTTP Security**: Cấu hình CORS chặt chẽ, hỗ trợ `maxAge = 3600L` giúp giảm thiểu số lượng preflight request `OPTIONS`.
-
----
-
-## 6. KẾT LUẬN & HƯỚNG PHÁT TRIỂN TIẾP THEO
-
-Hệ thống **Rikkei_Post** đã hoàn thiện toàn bộ các tính năng cốt lõi và các tính năng nâng cao sau 7 chu kỳ Sprint phát triển. Nền tảng đảm bảo tính ổn định cao, luồng dữ liệu chuẩn xác, giao diện hiện đại và sẵn sàng cho việc đưa vào vận hành thực tế cũng như đóng gói triển khai trên hạ tầng Kubernetes / Docker Cloud.
-
----
-*Tác giả và Kiến trúc sư Hệ thống:*
-**Nguyễn Công Hưởng** *(Solo Fullstack Lead, Microservices & AI Architect)*
+1. **Tính nhất quán đồng thời (Concurrency Safety)**: Khóa bi quan 2 lớp (`Redis SET NX` + PostgreSQL `PESSIMISTIC_WRITE`) đảm bảo tuyệt đối `0` trường hợp gán trùng đơn dưới tải cao.
+2. **Tốc độ phản hồi Trải nghiệm Người dùng**: Các tác vụ nặng như upload ảnh POD/giấy tờ và quyết toán ví được tách bất đồng bộ qua **Apache Kafka**, trả kết quả HTTP `< 30ms`.
+3. **Khả năng vận hành Di động Nền**: Ứng dụng tài xế duy trì kết nối định vị & chuông báo đơn mới ngay cả khi màn hình điện thoại tắt.
+4. **An toàn Bảo mật**: JWT HMAC-SHA256 + Refresh Token Rotation, `X-Internal-Secret` so sánh hằng thời gian (`MessageDigest.isEqual`) giữa Go và Spring Boot, phân quyền `@PreAuthorize` chặt chẽ tới từng endpoint, chống DDoS/429 ở màn hình chờ duyệt.

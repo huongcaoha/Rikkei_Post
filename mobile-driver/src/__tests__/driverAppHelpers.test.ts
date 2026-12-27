@@ -7,8 +7,10 @@ import {
   computeOrderNetEarning,
   formatPeriodTitle,
   getOrderHistoryStatusMeta,
+  isDriverCancelLockedNow,
   isHttp404Error,
   isPayOsTerminalStatus,
+  mapHistoryOrderToActiveOrder,
   mapOfferPayloadToActiveOrder,
   resolveApprovalDisplayStatus,
   serializeMapUpdateScript,
@@ -315,5 +317,63 @@ describe('R2/R3/R4 Boundary: transition sequences, validation, malformed coords 
     };
     new Function('window', script)(fakeWindow);
     expect((captured as { driver: { label: string } }).driver.label).toBe("TX'); alert(1); //");
+  });
+
+  it('includes valid waitingOrders markers in buildMapStatePayload and filters invalid ones', () => {
+    const payload = buildMapStatePayload({
+      driverLocation: { lat: 20.9763, lng: 105.7629 },
+      waitingOrders: [
+        { orderId: 10, trackingCode: 'RKP10', lat: 20.99, lng: 105.79, pickupDistanceKm: 3.4 },
+        { orderId: 11, trackingCode: 'BAD', lat: 0, lng: 0, pickupDistanceKm: 99 },
+        { orderId: 12, trackingCode: 'NAN', lat: Number.NaN, lng: 105.7 },
+      ],
+    });
+    expect(payload.waitingOrders).toHaveLength(1);
+    expect(payload.waitingOrders[0].orderId).toBe(10);
+  });
+
+  it('syncs active instant order from server history and clears delivered/returned/cancelled orders', () => {
+    expect(mapHistoryOrderToActiveOrder(null)).toBeNull();
+    expect(
+      mapHistoryOrderToActiveOrder({
+        id: 101,
+        trackingCode: 'RKP101',
+        currentStatus: 'DELIVERED',
+        instantDispatchStatus: 'DELIVERED',
+      })
+    ).toBeNull();
+    expect(
+      mapHistoryOrderToActiveOrder({
+        id: 102,
+        trackingCode: 'RKP102',
+        currentStatus: 'CANCELLED',
+        instantDispatchStatus: 'CANCELLED',
+      })
+    ).toBeNull();
+
+    const active = mapHistoryOrderToActiveOrder({
+      id: 103,
+      trackingCode: 'RKP103',
+      currentStatus: 'CREATED',
+      instantDispatchStatus: 'ASSIGNED',
+      senderAddress: '12 Duy Tân',
+      receiverAddress: '45 Cầu Giấy',
+      itemName: 'Tài liệu',
+      actualWeightGram: 500,
+      shippingFee: 30000,
+    });
+    expect(active).not.toBeNull();
+    expect(active?.orderId).toBe(103);
+    expect(active?.status).toBe('ASSIGNED');
+    expect(active?.driverNetAmount).toBe(24000);
+    expect(active?.itemName).toBe('Tài liệu');
+  });
+
+  it('enforces daily cancel lock until midnight and unlocks automatically after lock timestamp', () => {
+    const now = Date.parse('2026-12-27T18:00:00');
+    expect(isDriverCancelLockedNow('2026-12-28T00:00:00', now)).toBe(true);
+    const nextDay = Date.parse('2026-12-28T00:00:01');
+    expect(isDriverCancelLockedNow('2026-12-28T00:00:00', nextDay)).toBe(false);
+    expect(isDriverCancelLockedNow(null, now)).toBe(false);
   });
 });

@@ -23,6 +23,8 @@ public class InternalOrderDto {
     private String receiverAddress;
     private Double receiverLat;
     private Double receiverLng;
+    private String itemName;
+    private Integer actualWeightGram;
     private Double distanceKm;
     private BigDecimal shippingFee;
     private BigDecimal surgeAmount;
@@ -34,4 +36,6 @@ public class InternalOrderDto {
     private Long instantDriverId;
     private String instantDispatchStatus;
     private String currentStatus;
+    private Integer driverCancelCount;
+    private String driverCancelReasons;
 }

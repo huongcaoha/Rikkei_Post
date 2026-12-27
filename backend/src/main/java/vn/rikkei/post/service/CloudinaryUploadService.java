@@ -148,6 +148,40 @@ public class CloudinaryUploadService {
         return new PreparedAsyncUpload(taskId, targetFolder, publicId, format, expectedUrl, base64Bytes);
     }
 
+    public PreparedAsyncUpload prepareAsyncBase64Upload(String base64Data, String folder) {
+        if (base64Data == null || base64Data.isBlank()) {
+            throw new IllegalArgumentException("Dữ liệu ảnh Base64 không được để trống!");
+        }
+        String raw = base64Data.trim();
+        String contentType = "image/jpeg";
+        int commaIdx = raw.indexOf(',');
+        if (raw.startsWith("data:") && commaIdx > 0) {
+            String header = raw.substring(5, commaIdx).toLowerCase();
+            int semiIdx = header.indexOf(';');
+            contentType = semiIdx > 0 ? header.substring(0, semiIdx) : header;
+            raw = raw.substring(commaIdx + 1);
+        }
+        raw = raw.replaceAll("\\s+", "");
+        byte[] bytes = Base64.getDecoder().decode(raw);
+        if (bytes.length == 0) {
+            throw new IllegalArgumentException("Dữ liệu ảnh trống!");
+        }
+        if (bytes.length > MAX_IMAGE_SIZE_BYTES) {
+            throw new IllegalArgumentException("Dung lượng ảnh vượt quá giới hạn tối đa 10MB!");
+        }
+        String format = detectFormat(bytes, contentType, "jpg");
+        String publicId = buildSafePublicId("pod", format);
+        String targetFolder = (folder != null && !folder.isBlank()) ? folder.trim() : "rikkei-post/pod";
+        String cloudName = resolveCloudName();
+        String expectedUrl = String.format(
+                "https://res.cloudinary.com/%s/image/upload/%s/%s.%s",
+                cloudName, targetFolder, publicId, format
+        );
+        String taskId = UUID.randomUUID().toString();
+        String normalizedBase64 = Base64.getEncoder().encodeToString(bytes);
+        return new PreparedAsyncUpload(taskId, targetFolder, publicId, format, expectedUrl, normalizedBase64);
+    }
+
     /**
      * Upload bytes lên Cloudinary với public_id và format cố định (được gọi bởi Kafka Consumer).
      */

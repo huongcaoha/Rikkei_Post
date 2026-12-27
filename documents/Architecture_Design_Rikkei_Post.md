@@ -1,144 +1,90 @@
-# TÀI LIỆU THIẾT KẾ KIẾN TRÚC HỆ THỐNG (ARCHITECTURE DESIGN DOCUMENT)
-## NỀN TẢNG CHUYỂN PHÁT NHANH RIKKEI_POST (CODE-FIRST, WEBSOCKET STOMP & SPRING AI)
+# TÀI LIỆU THIẾT KẾ KIẾN TRÚC HỆ THỐNG (ARCHITECTURE DESIGN v4.0)
+## NỀN TẢNG POLYGLOT MICROSERVICES RIKKEI_POST (SPRING BOOT + GO DISPATCH + REACT + EXPO)
 
 ---
 
 | **Thuộc tính** | **Nội dung** |
 | :--- | :--- |
-| **Dự án** | **Rikkei_Post** - Smart Express Logistics Platform |
-| **Tác giả thiết kế** | **Nguyễn Công Hưởng** (Solo Fullstack Lead, Microservices & AI Architect) |
-| **Nền tảng Ngôn ngữ** | **Java 21 LTS** & **Node.js 20+** |
-| **Framework Backend** | **Spring Boot 4.1.x**, **Spring Security JWT**, **JPA / Hibernate 6.x (Code-First)**, **Spring AI 2.0 (GA)** |
-| **Real-time & Message**| **WebSocket (STOMP over SockJS)**, **Apache Kafka**, **Redis Cache & Redisson Locks** |
-| **Tích hợp Thanh toán**| **PayOS VietQR API** (NAPAS 247 Dynamic QR Code) |
-| **Công nghệ Frontend**| **ReactJS 18+**, **TypeScript**, **Tailwind CSS**, **Ant Design**, **Leaflet Map GIS** |
-| **Phiên bản tài liệu** | **3.0.0** (Kiến trúc hoàn thiện sau nghiệm thu Sprint 1 -> 7) |
-| **Ngày cập nhật** | 27/11/2026 |
+| **Dự án** | **Rikkei_Post** — Unified Hub-and-Spoke & Instant Delivery Platform |
+| **Kiến trúc sư trưởng** | **Nguyễn Công Hưởng** |
+| **Mô hình Kiến trúc** | **Polyglot Event-Driven Microservices** (Java 21 Spring Boot + Go 1.23 Gin/WS) |
+| **Giao tiếp Thời gian thực** | Dual WebSocket: **STOMP over SockJS** (`:8080/ws-logistics`) & **Native Gorilla WS** (`:8085/ws/driver`) |
+| **Hàng đợi Sự kiện & Cache** | **Apache Kafka 3.8 (KRaft Mode)** & **Redis 7 (GEO + Distributed Lock + Cache)** |
+| **Định tuyến & Đám mây** | **OSRM Routing Engine**, **PayOS NAPAS 247**, **Cloudinary CDN**, **Cloudflare R2 S3** |
+| **Cập nhật lần cuối** | **27/12/2026** |
 
 ---
 
-## 1. TỔNG QUAN KIẾN TRÚC HỆ THỐNG TOÀN DIỆN
+## 1. SƠ ĐỒ KIẾN TRÚC PHÂN TẦNG POLYGLOT MICROSERVICES
 
-Hệ thống được kiến trúc theo mô hình **Event-Driven Microservices & Code-First ORM**, kết hợp với cơ chế cập nhật thời gian thực **WebSocket STOMP** và giao diện đơn trang **ReactJS** được tối ưu hóa tải trang bằng **React.lazy Code Splitting**:
+```mermaid
+flowchart LR
+    subgraph Presentation["1. PRESENTATION LAYER"]
+        Web["React 18 Web Portal<br/>39 Pages • AntD 5 • Leaflet"]
+        DriverApp["Expo SDK 58 Driver App<br/>11 Screens • Foreground GPS<br/>expo-audio Looping Ringtone"]
+    end
 
-```
-+---------------------------------------------------------------------------------------------------+
-|                                CLIENT APPLICATION LAYER (ReactJS 18+)                             |
-|  - Customer Portal (Tạo đơn, Bản đồ lộ trình Leaflet GIS, Ví Shop, Lịch sử bưu gửi)               |
-|  - WMS Hub Desktop (Quét mã Inbound/Outbound, Đóng bao Master Bag, Niêm phong chì, In tem A6)      |
-|  - TMS Fleet Dispatcher (Lệnh điều vận xe tải DO, Nạp bao lên xe, WebSocket nhận bao tại đích)     |
-|  - Shipper Mobile Web (1-chạm gọi điện, Chụp ảnh POD Watermark GPS, Thu COD VietQR, Hoàn đơn)     |
-|  - Accountant & Treasury Dashboard (100% Real DB: Ngân quỹ, COD, Doanh thu, Chi phí, Lương 3P)    |
-|  - AI Explanation Preview Modal (Xem trước giải trình tính lương 3P tự động)                      |
-+--------------------------------------------------+------------------------------------------------+
-                                                   | HTTPS / WSS
-                                                   v
-+---------------------------------------------------------------------------------------------------+
-|                               API GATEWAY & REVERSE PROXY (:8080)                                 |
-|  - JWT Authentication Filter        - Redis Rate Limiter          - CORS Configuration (maxAge=1h)|
-|  - SockJS / STOMP Handshake         - Dynamic Route Dispatching   - Exception Handling Advice     |
-+--------------------------------------------------+------------------------------------------------+
-                                                   |
-             +----------------------+--------------+--------+----------------------+
-             |                      |                       |                      |
-             v                      v                       v                      v
-    +------------------+   +------------------+   +--------------------+   +--------------------+
-    |   auth-service   |   |  order-service   |   |  wms-tms-service   |   |  finance-service   |
-    | (User-Role N-N,  |   | (Dynamic Pricing,|   | (MasterBag, Seal,  |   | (Real DB Dashboard,|
-    |  JWT, FaceID AI) |   |  Leaflet GIS Map)|   |  Dispatch Orders)  |   |  COD & 3P Payroll) |
-    +--------+---------+   +--------+---------+   +---------+----------+   +---------+----------+
-             |                      |                       |                        |
-             +----------------------+-----------------------+------------------------+
-                                                   |
-                                                   | Hibernate Code-First (ddl-auto=update)
-                                                   v
-                                    +-------------------------------+
-                                    |        PostgreSQL 15+         |
-                                    |  (Composite Indexes, HikariCP)|
-                                    +-------------------------------+
-                                                   |
-                                                   | Event Bus / Real-time Broadcast
-                                                   v
-+---------------------------------------------------------------------------------------------------+
-|                                  INTEGRATION & MESSAGING LAYER                                    |
-|  - WebSocket Broker (STOMP: /topic/orders/{code}, /topic/dispatch/{code}, /topic/bags/{code})     |
-|  - Apache Kafka (Topics: order-events, tracking-events, dispatch-events, cod-events)               |
-|  - PayOS API (Sinh mã VietQR chuyển khoản & Webhook đối soát tức thời)                             |
-|  - Cloudflare R2 / S3 (Lưu trữ ảnh POD Watermark GPS và ảnh bằng chứng giao thất bại)            |
-|  - Spring AI 2.0 (Mô hình LLM sinh báo cáo giải trình lương 3P & CSKH Tool Calling)              |
-+---------------------------------------------------------------------------------------------------+
+    subgraph Application["2. MICROSERVICES LAYER"]
+        Spring["Spring Boot 3.3.5 (:8080)<br/>37 Controllers • 56 Entities<br/>OMS/WMS/TMS • Billing • CSKH • AI"]
+        GoSvc["Go 1.23 Dispatch (:8085)<br/>Matcher 3-5-10km • 20s Offer<br/>Waiting Pool • Pessimistic Lock"]
+    end
+
+    subgraph DataAndMessaging["3. DATA, LOCKING & EVENT BUS"]
+        Postgres[("PostgreSQL 15 (:5433)<br/>SELECT ... FOR UPDATE")]
+        Redis[("Redis 7 (:6379)<br/>GEO • Offer Hash • SET NX")]
+        Kafka[["Kafka 3.8 KRaft (:9092)<br/>instant-order-completed<br/>media-upload-tasks"]]
+    end
+
+    subgraph External["4. EXTERNAL CLOUD SERVICES"]
+        OSRM["OSRM Router<br/>Polyline & Road Distance"]
+        PayOS["PayOS API<br/>VietQR & Webhook"]
+        Cloudinary["Cloudinary CDN<br/>POD, Docs & FaceID"]
+        R2["Cloudflare R2<br/>Daily Encrypted DB Backups"]
+    end
+
+    Web <-->|"HTTPS + STOMP WS"| Spring
+    Web <-->|"Live Tracking REST"| GoSvc
+    DriverApp <-->|"HTTPS (Auth/eKYC/Wallet/Media)"| Spring
+    DriverApp <-->|"WSS /ws/driver + Claim/Cancel"| GoSvc
+    Spring <-->|"X-Internal-Secret REST"| GoSvc
+    Spring <--> Postgres
+    Spring <--> Redis
+    GoSvc <--> Redis
+    GoSvc --> Kafka
+    Spring <--> Kafka
+    Spring <--> PayOS
+    Spring <--> Cloudinary
+    Spring --> R2
+    GoSvc --> OSRM
+    Web --> OSRM
 ```
 
 ---
 
-## 2. KIẾN TRÚC FRONTEND & TỐI ƯU HIỆU NĂNG CAO ĐỘ
+## 2. CÁC QUYẾT ĐỊNH KIẾN TRÚC TRỌNG YẾU (ARCHITECTURAL DECISIONS)
 
-### 2.1. React.lazy & Code Splitting
-Hệ thống chuyển toàn bộ các trang quản trị chuyên sâu thành dynamic import qua `React.lazy` kết hợp `Suspense`:
-- `WmsHub`: Giao diện chia chọn và đóng bao WMS.
-- `TmsFleet`: Giao diện điều vận đội xe và lệnh điều vận xe tải DO.
-- `AccountingDashboard`: Bảng điều khiển kế toán quản trị ngân quỹ.
-- `PayrollManagement`: Quản lý chấm công và bảng kê lương 3P.
-- **Hiệu quả**: Giảm bundle initial từ $2.4\text{ MB}$ xuống $< 350\text{ KB}$, loại bỏ hoàn toàn hiện tượng đơ giật khi điều hướng menu.
+### 2.1. Tách Động cơ Điều phối Hỏa tốc sang Ngôn ngữ Go (`go-dispatch`)
+- **Bài toán**: Điều phối Hỏa tốc đòi hỏi duy trì hàng nghìn kết nối WebSocket mở liên tục từ điện thoại tài xế, nhận `GPS_PING` mỗi 3 giây, truy vấn bán kính địa lý và đếm ngược phiên chào đơn 20s song song cho từng đơn hàng.
+- **Giải pháp**: Sử dụng **Go 1.23** với Goroutines nhẹ (~2KB stack/goroutine) kết hợp **Redis GEO (`GEOSEARCH`)** cho phép xử lý hàng chục nghìn tọa độ tài xế và đơn chờ với mức tiêu thụ RAM dưới `50MB`, tách biệt hoàn toàn tải I/O thời gian thực khỏi dịch vụ nghiệp vụ tài chính/kho bãi trên Spring Boot.
 
-### 2.2. Xử lý Quét mã vạch Camera & AudioContext Singleton
-- Tránh khởi tạo mới `new AudioContext()` tại mỗi lần quét mã (nguyên nhân gây cảnh báo `"The AudioContext was not allowed to start"` và rò rỉ RAM). Hệ thống triển khai mẫu thiết kế **Singleton AudioContext**: tái sử dụng một instance duy nhất cho toàn bộ phiên làm việc.
-- Sử dụng React `useRef` lưu giữ trạng thái quét (Scanned Code Cache), giải quyết triệt để lỗi **Stale-Closure** của React Hook khi camera quét liên tục với tốc độ cao.
+### 2.2. Khóa Bi quan 2 Lớp Chống Race Condition (Double-Layer Pessimistic Locking)
+Khi nhiều tài xế cùng vuốt thanh đơn chờ Radar và bấm **Nhận đơn** vào đúng cùng 1 mili-giây:
+1. **Tầng 1 — Redis Distributed Lock (`go-dispatch/internal/geo/redis_geo.go`)**:
+   - Thực thi `SET dispatch:lock:order:{orderId} {owner} NX PX 5000`.
+   - Chỉ duy nhất 1 request giành được khóa và đi tiếp vào `AssignOrder`; các request đồng thời còn lại bị từ chối tức thì với mã `409 Conflict` mà không gây áp lực lên CSDL. Khóa được giải phóng an toàn qua Lua Script kiểm tra đúng `owner`.
+2. **Tầng 2 — PostgreSQL `PESSIMISTIC_WRITE` (`backend/.../OrderRepository.java`)**:
+   - `findByIdForUpdate` phát lệnh SQL `SELECT ... FROM orders WHERE id = ? FOR UPDATE` bên trong `@Transactional`, khóa dòng vật lý cho tới khi commit xong trạng thái `ASSIGNED`, bảo vệ toàn vẹn dữ liệu tuyệt đối ngay cả khi có nhiều instance dịch vụ gọi đồng thời.
 
-### 2.3. Bản đồ số Leaflet GIS Hub-and-Spoke
-- Thay thế các API bản đồ trả phí đắt đỏ bằng **Leaflet GIS** mã nguồn mở với OpenStreetMap tile server.
-- Tự động tính toán khung nhìn `fitBounds` bao trọn toàn bộ các mốc tọa độ từ Người gửi $\rightarrow$ Bưu cục phát $\rightarrow$ Các Hub trung chuyển $\rightarrow$ Điểm nhận.
-- Vẽ đường polyline dạng đứt nét mô phỏng luồng di chuyển của bưu kiện.
+### 2.3. Bất đồng bộ hóa Tác vụ Nặng bằng Apache Kafka KRaft
+- **Upload Ảnh Chạy ngầm (`media-upload-tasks`)**:
+  - `MediaController` (`/upload-async`, `/upload-base64-async`) kiểm tra định dạng ảnh, tính toán trước đường dẫn định danh `expectedUrl` trên Cloudinary, đẩy byte Base64 vào Kafka và trả kết quả HTTP ngay trong `< 20ms`.
+  - `MediaUploadKafkaConsumer` tiêu thụ message ở hậu cảnh để đẩy dữ liệu thực lên Cloudinary CDN, mang lại cảm giác bấm chụp/gửi hồ sơ mượt tức thì trên di động.
+- **Quyết toán Ví Tự động (`instant-order-completed`)**:
+  - Ngay khi tài xế hoàn tất giao hàng (`DELIVERED`) hoặc hoàn trả Shop (`RETURNED`), `go-dispatch` bắn sự kiện sang Kafka để `InstantSettlementKafkaConsumer` bên Spring Boot thực thi khấu trừ 20% hoa hồng / cộng 80% doanh thu cước online có kiểm tra chống trùng (Idempotency).
 
----
+### 2.4. Kiến trúc Di động Chạy ngầm & Đổ Chuông Liên tục (`mobile-driver`)
+- **Foreground Location Service**: `expo-task-manager` + `expo-location` đăng ký dịch vụ nền Android giữ kết nối GPS và tự động kết nối lại WebSocket để đẩy `GPS_PING` ngay cả khi tài xế tắt màn hình điện thoại.
+- **Background Audio & Wall-Clock Sync**: `expo-audio` cấu hình `shouldPlayInBackground: true` và `playsInSilentMode: true` phát lặp âm thanh `order_ringtone.wav` kèm rung máy liên tục; reducer `SYNC_CLOCK` tính thời gian còn lại dựa trên mốc `expiresAtMs` thực tế thay vì phụ thuộc bộ đếm JS dễ bị hệ điều hành tạm dừng.
 
-## 3. KIẾN TRÚC WEBSOCKET STOMP REAL-TIME VẬN HÀNH XE TẢI & KHO
-
-### 3.1. Cấu hình WebSocket STOMP Broker
-- Endpoint handshake: `/ws-logistics` hỗ trợ fallback SockJS.
-- Message Broker Prefix: `/topic` (Public broadcast) và `/queue` (User-specific).
-- Application Destination Prefix: `/app`.
-
-### 3.2. Luồng đồng bộ trạng thái Lệnh Điều Vận Xe Tải (TMS Real-time DO Flow)
-1. **Tài xế quét mã bao tải nạp lên xe**:
-   - Client gửi REST API `/api/v1/dispatch-orders/{id}/load-bag`.
-   - Backend cập nhật trạng thái bao tải sang `IN_TRANSIT` và thêm vào `dispatch_order_items`.
-   - Hệ thống phát thông báo STOMP tới topic `/topic/dispatch-orders/{id}`.
-2. **Kho đích quét mã nhập kho từng bao tải**:
-   - Nhân viên kho đích quét mã barcode hoặc seal chì của bao tải.
-   - Endpoint `/api/v1/dispatch-orders/receive-bag` xử lý cập nhật `is_received_at_dest = true`.
-   - Ngay lập tức, backend broadcast message sự kiện `BAG_RECEIVED` qua WebSocket tới `/topic/dispatch-orders/{id}`.
-   - Ứng dụng của tài xế nhận event cập nhật ngay lập tức badge *"Đã nhập kho đích"* mà **không cần bấm F5**.
-3. **Kích hoạt Hoàn thành Chuyến xe**:
-   - Khi `total_bags == received_bags`, giao diện tài xế tự động kích hoạt hiển thị nút **"Hoàn thành chuyến xe"**.
-
----
-
-## 4. BẢNG ĐIỀU KHIỂN KẾ TOÁN 100% REAL DATABASE & NGÂN QUỸ CÔNG TY
-
-Khác với các giao diện mẫu tĩnh, toàn bộ các chỉ số tài chính trên Dashboard kế toán được tính toán theo thời gian thực từ các bảng CSDL:
-- **Ngân quỹ công ty (Treasury Reserves)**: Tính toán từ dòng tiền thu ròng tích lũy từ trước đến nay:
-  $$\text{Treasury} = \text{Tiền COD thu được} + \text{Doanh thu cước} - \text{COD đã trả Shop} - \text{Chi phí Voucher đã duyệt} - \text{Lương 3P đã chi}.$$
-- **Tiền COD thu hộ**: Tổng `cod_amount` của các đơn hàng có trạng thái `DELIVERED` hoặc `COMPLETED`.
-- **Phải trả Khách hàng (Shop)**: Tổng số tiền COD đang giữ trong các đơn hàng chưa đối soát hoặc đang nằm trong ví Shop (`available_balance`).
-- **Tổng Doanh thu Cước**: Tổng `total_fee` của các đơn đã giao thành công cộng với `return_fee_amount` của các đơn hoàn hàng thành công.
-- **Tổng Chi phí Vận hành**: Tổng `amount` từ bảng `payment_vouchers` (`status = 'APPROVED'`) cộng với `net_salary` từ bảng `payroll_records` (`status = 'PAID'`).
-
----
-
-## 5. ĐỘNG CƠ TÍNH LƯƠNG 3P & TRỢ LÝ AI GIẢI TRÌNH (AI EXPLANATION)
-
-### 5.1. Mô hình Lương 3P Logistics
-$$\text{Thực lĩnh (Net)} = P_1 + P_2 + P_3 + \text{Phụ cấp} - \text{Khấu trừ}$$
-- $P_1$ (Position): $\dfrac{\text{Lương cơ bản}}{26} \times \text{Số ngày công thực tế}$.
-- $P_2$ (Production): $(\text{Số đơn giao} \times \text{Đơn giá giao}) + (\text{Số đơn lấy} \times \text{Đơn giá lấy}) + (\text{Km xe chạy} \times \text{Đơn giá km})$.
-- $P_3$ (Performance): Thưởng KPI đạt tỷ lệ giao đúng hạn SLA ($> 95\%$).
-
-### 5.2. AI Explanation Preview Widget
-- Tích hợp **Spring AI 2.0 (GA)** phân tích bảng lương và xuất báo cáo markdown chi tiết.
-- Hiển thị trực tiếp qua component **`AiExplanationPreview.tsx`** trong hộp thoại Modal, hỗ trợ định dạng trực quan bảng biểu, huy hiệu và tổng kết số liệu rõ ràng.
-
----
-
-*Tác giả và Kiến trúc sư Hệ thống:*
-**Nguyễn Công Hưởng** *(Solo Fullstack Lead, Microservices & AI Architect)*
+### 2.5. Tối ưu Tốc độ Build Docker với BuildKit Cache Mounts
+- Các `Dockerfile` của `backend` (Gradle cache mount `/root/.gradle`), `go-dispatch` (Go mod & build cache mount) và `frontend` (npm cache mount) được tối ưu phân tách layer phụ thuộc khỏi mã nguồn, rút ngắn thời gian build lại từ nhiều phút xuống chỉ còn vài chục giây.

@@ -32,8 +32,10 @@ import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.security.JwtTokenProvider;
 import vn.rikkei.post.service.AuthService;
 import vn.rikkei.post.service.EmailService;
+import vn.rikkei.post.util.DriverCancelLimitUtils;
 
 import java.security.SecureRandom;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -97,8 +99,15 @@ public class AuthServiceImpl implements AuthService {
                     .map(GrantedAuthority::getAuthority)
                     .collect(Collectors.toSet());
 
-            String approvalStatus = userOpt != null && userOpt.getApprovalStatus() != null
-                    ? userOpt.getApprovalStatus()
+            User syncUser = userOpt != null ? userOpt : userRepository.findById(userDetails.getId()).orElse(null);
+            LocalDate today = LocalDate.now();
+            LocalDateTime now = LocalDateTime.now();
+            if (syncUser != null && DriverCancelLimitUtils.syncDailyWindowIfExpired(syncUser, today, now)) {
+                userRepository.save(syncUser);
+            }
+
+            String approvalStatus = syncUser != null && syncUser.getApprovalStatus() != null
+                    ? syncUser.getApprovalStatus()
                     : "APPROVED";
 
             return AuthResponse.builder()
@@ -116,6 +125,9 @@ public class AuthServiceImpl implements AuthService {
                     .postOfficeName(userDetails.getPostOfficeName())
                     .approvalStatus(approvalStatus)
                     .roles(roles)
+                    .driverDailyCancelCount(DriverCancelLimitUtils.getEffectiveDailyCancelCount(syncUser, today, now))
+                    .driverDailyCancelLimit(DriverCancelLimitUtils.MAX_DAILY_DRIVER_CANCELS)
+                    .driverCancelLockedUntil(DriverCancelLimitUtils.isDriverLocked(syncUser, now) ? syncUser.getDriverCancelLockedUntil() : null)
                     .build();
         } catch (DisabledException ex) {
             throw new IllegalArgumentException("Tài khoản chưa được kích hoạt qua mã xác thực OTP. Vui lòng kiểm tra email để kích hoạt!");
@@ -552,6 +564,8 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private AuthResponse buildUserAuthResponse(User user, String accessToken, String refreshToken, Set<String> roles) {
+        LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
         return AuthResponse.builder()
                 .accessToken(accessToken)
                 .refreshToken(refreshToken)
@@ -568,14 +582,23 @@ public class AuthServiceImpl implements AuthService {
                 .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
                 .avatarUrl(user.getAvatarUrl())
                 .roles(roles)
+                .driverDailyCancelCount(DriverCancelLimitUtils.getEffectiveDailyCancelCount(user, today, now))
+                .driverDailyCancelLimit(DriverCancelLimitUtils.MAX_DAILY_DRIVER_CANCELS)
+                .driverCancelLockedUntil(DriverCancelLimitUtils.isDriverLocked(user, now) ? user.getDriverCancelLockedUntil() : null)
                 .build();
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponse getCurrentUser(String username) {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new UsernameNotFoundException("Không tìm thấy user: " + username));
+
+        LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
+        if (DriverCancelLimitUtils.syncDailyWindowIfExpired(user, today, now)) {
+            userRepository.save(user);
+        }
 
         Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
 
@@ -592,6 +615,9 @@ public class AuthServiceImpl implements AuthService {
                 .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
                 .avatarUrl(user.getAvatarUrl())
                 .roles(roles)
+                .driverDailyCancelCount(DriverCancelLimitUtils.getEffectiveDailyCancelCount(user, today, now))
+                .driverDailyCancelLimit(DriverCancelLimitUtils.MAX_DAILY_DRIVER_CANCELS)
+                .driverCancelLockedUntil(DriverCancelLimitUtils.isDriverLocked(user, now) ? user.getDriverCancelLockedUntil() : null)
                 .build();
     }
 }

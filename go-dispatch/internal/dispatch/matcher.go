@@ -21,11 +21,39 @@ var DefaultSearchRadiiKm = []float64{3.0, 5.0, 10.0}
 const (
 	DefaultMaxRetryRounds   = 2
 	DefaultRetryBackoff     = 5 * time.Second
-	DefaultLocationThrottle = 3 * time.Second
+	DefaultLocationThrottle = 2 * time.Second
 	WaitingSearchRadiusKm   = 10.0
 	WaitingSearchLimit      = 10
+	BackendSyncCooldown     = 8 * time.Second
+	DefaultDriverCooldown   = 90 * time.Second
 	cancelledOrderTTL       = 1 * time.Hour
 )
+
+type WaitingOrderSummary struct {
+	OrderID                int64   `json:"orderId"`
+	TrackingCode           string  `json:"trackingCode"`
+	SenderName             string  `json:"senderName"`
+	SenderPhone            string  `json:"senderPhone"`
+	PickupAddress          string  `json:"pickupAddress"`
+	PickupLat              float64 `json:"pickupLat"`
+	PickupLng              float64 `json:"pickupLng"`
+	ReceiverName           string  `json:"receiverName"`
+	ReceiverPhone          string  `json:"receiverPhone"`
+	DropoffAddress         string  `json:"dropoffAddress"`
+	DropoffLat             float64 `json:"dropoffLat"`
+	DropoffLng             float64 `json:"dropoffLng"`
+	ItemName               string  `json:"itemName,omitempty"`
+	ActualWeightGram       int     `json:"actualWeightGram,omitempty"`
+	DistanceKm             float64 `json:"distanceKm"`
+	PickupDistanceKm       float64 `json:"pickupDistanceKm"`
+	ShippingFee            float64 `json:"shippingFee"`
+	CodAmount              float64 `json:"codAmount"`
+	PaymentParty           string  `json:"paymentParty"`
+	DriverCommissionAmount float64 `json:"driverCommissionAmount"`
+	DriverNetAmount        float64 `json:"driverNetAmount"`
+	PaymentMethod          string  `json:"paymentMethod"`
+	InstantDispatchStatus  string  `json:"instantDispatchStatus"`
+}
 
 type DispatchResult struct {
 	OrderID         int64   `json:"orderId"`
@@ -47,15 +75,20 @@ type Matcher struct {
 	maxRetryRounds   int
 	retryBackoff     time.Duration
 	locationThrottle time.Duration
+	driverCooldown   time.Duration
 
-	mu                   sync.Mutex
-	pendingOffers        map[string]chan bool
-	driverPendingCounts  map[int64]int
-	activeOrders         map[int64]bool
-	orderCancels         map[int64]context.CancelFunc
-	cancelledOrders      map[int64]time.Time
-	lastLocationCheck    map[int64]time.Time
-	activeDriverMatching map[int64]bool
+	mu                       sync.Mutex
+	pendingOffers            map[string]chan bool
+	driverPendingCounts      map[int64]int
+	activeOrders             map[int64]bool
+	orderCancels             map[int64]context.CancelFunc
+	cancelledOrders          map[int64]time.Time
+	claimedOrders            map[int64]int64
+	lastLocationCheck        map[int64]time.Time
+	activeDriverMatching     map[int64]bool
+	driverOrderCooldowns     map[string]time.Time
+	driverCancelledCooldowns map[string]time.Time
+	lastBackendSync          time.Time
 }
 
 func NewMatcher(geoStore geo.Store, backend client.BackendClient, hub ws.DriverHub, offerTimeout time.Duration) *Matcher {
@@ -63,21 +96,25 @@ func NewMatcher(geoStore geo.Store, backend client.BackendClient, hub ws.DriverH
 		offerTimeout = 20 * time.Second
 	}
 	return &Matcher{
-		geo:                  geoStore,
-		backend:              backend,
-		hub:                  hub,
-		offerTimeout:         offerTimeout,
-		radiiKm:              DefaultSearchRadiiKm,
-		maxRetryRounds:       DefaultMaxRetryRounds,
-		retryBackoff:         DefaultRetryBackoff,
-		locationThrottle:     DefaultLocationThrottle,
-		pendingOffers:        make(map[string]chan bool),
-		driverPendingCounts:  make(map[int64]int),
-		activeOrders:         make(map[int64]bool),
-		orderCancels:         make(map[int64]context.CancelFunc),
-		cancelledOrders:      make(map[int64]time.Time),
-		lastLocationCheck:    make(map[int64]time.Time),
-		activeDriverMatching: make(map[int64]bool),
+		geo:                      geoStore,
+		backend:                  backend,
+		hub:                      hub,
+		offerTimeout:             offerTimeout,
+		radiiKm:                  DefaultSearchRadiiKm,
+		maxRetryRounds:           DefaultMaxRetryRounds,
+		retryBackoff:             DefaultRetryBackoff,
+		locationThrottle:         DefaultLocationThrottle,
+		driverCooldown:           DefaultDriverCooldown,
+		pendingOffers:            make(map[string]chan bool),
+		driverPendingCounts:      make(map[int64]int),
+		activeOrders:             make(map[int64]bool),
+		orderCancels:             make(map[int64]context.CancelFunc),
+		cancelledOrders:          make(map[int64]time.Time),
+		claimedOrders:            make(map[int64]int64),
+		lastLocationCheck:        make(map[int64]time.Time),
+		activeDriverMatching:     make(map[int64]bool),
+		driverOrderCooldowns:     make(map[string]time.Time),
+		driverCancelledCooldowns: make(map[string]time.Time),
 	}
 }
 
@@ -196,6 +233,7 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 		m.mu.Lock()
 		delete(m.activeOrders, order.OrderID)
 		delete(m.orderCancels, order.OrderID)
+		delete(m.claimedOrders, order.OrderID)
 		m.mu.Unlock()
 	}()
 
@@ -220,6 +258,9 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 	tryDriver := func(driverID int64, radiusKm float64) (assigned bool, conflict bool, cancelled bool) {
 		if dispatchCtx.Err() != nil || m.isOrderCancelled(order.OrderID) {
 			return false, false, true
+		}
+		if m.isDriverCancelledCooldown(order.OrderID, driverID) {
+			return false, false, false
 		}
 		if !m.hub.IsDriverConnected(driverID) {
 			return false, false, false
@@ -283,6 +324,7 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 				TrackingCode: mergedOrder.TrackingCode,
 				Order:        &confirmedOffer,
 			})
+			m.broadcastWaitingOrdersUpdated()
 			result.Assigned = true
 			result.DriverID = driverID
 			result.TriedDriverIDs = triedList
@@ -312,39 +354,65 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 	}
 
 	// Round 1: Cascading search (3km -> 5km -> 10km)
-	for _, radiusKm := range m.radiiKm {
+	// As soon as 3km fails to assign, also surface the order in the public Radar waiting queue
+	// so drivers slightly further away (> 3km) can see it on their Radar map and claim manually.
+	exposedAfter3Km := false
+	for rIdx, radiusKm := range m.radiiKm {
 		if dispatchCtx.Err() != nil || m.isOrderCancelled(order.OrderID) {
-			result.Cancelled = m.isOrderCancelled(order.OrderID)
+			if claimedBy, ok := m.getClaimedDriver(order.OrderID); ok {
+				result.Assigned = true
+				result.DriverID = claimedBy
+			} else {
+				result.Cancelled = m.isOrderCancelled(order.OrderID)
+			}
 			result.TriedDriverIDs = triedList
 			return result
 		}
 
 		candidates, err := m.geo.FindNearestDrivers(dispatchCtx, order.SenderLat, order.SenderLng, radiusKm, 25)
-		if err != nil {
-			continue
+		if err == nil {
+			for _, cand := range candidates {
+				if dispatchCtx.Err() != nil || m.isOrderCancelled(order.OrderID) {
+					if claimedBy, ok := m.getClaimedDriver(order.OrderID); ok {
+						result.Assigned = true
+						result.DriverID = claimedBy
+					} else {
+						result.Cancelled = m.isOrderCancelled(order.OrderID)
+					}
+					result.TriedDriverIDs = triedList
+					return result
+				}
+
+				if triedSet[cand.DriverID] {
+					continue
+				}
+				recordTried(cand.DriverID)
+
+				assigned, conflict, cancelled := tryDriver(cand.DriverID, radiusKm)
+				if assigned || conflict {
+					return result
+				}
+				if cancelled {
+					if claimedBy, ok := m.getClaimedDriver(order.OrderID); ok {
+						result.Assigned = true
+						result.DriverID = claimedBy
+					} else {
+						result.Cancelled = true
+					}
+					result.TriedDriverIDs = triedList
+					return result
+				}
+			}
 		}
 
-		for _, cand := range candidates {
-			if dispatchCtx.Err() != nil || m.isOrderCancelled(order.OrderID) {
-				result.Cancelled = m.isOrderCancelled(order.OrderID)
-				result.TriedDriverIDs = triedList
-				return result
-			}
-
-			if triedSet[cand.DriverID] {
-				continue
-			}
-			recordTried(cand.DriverID)
-
-			assigned, conflict, cancelled := tryDriver(cand.DriverID, radiusKm)
-			if assigned || conflict {
-				return result
-			}
-			if cancelled {
-				result.Cancelled = true
-				result.TriedDriverIDs = triedList
-				return result
-			}
+		if rIdx == 0 && !exposedAfter3Km && !m.isOrderCancelled(order.OrderID) {
+			exposedAfter3Km = true
+			_ = m.geo.AddWaitingOrder(dispatchCtx, order)
+			_ = m.geo.SaveOfferState(dispatchCtx, order.OrderID, "WAITING_DRIVER", 0, triedList, time.Now().UnixMilli())
+			_, _ = m.backend.UpdateOrderStatus(dispatchCtx, order.OrderID, client.UpdateOrderStatusRequest{
+				Status: "WAITING_DRIVER",
+			})
+			m.broadcastWaitingOrdersUpdated()
 		}
 	}
 
@@ -428,15 +496,211 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 	}
 
 	// Still unassigned (or no drivers in area): queue in Redis GEO area waiting list
-	_ = m.geo.AddWaitingOrder(dispatchCtx, order)
 	_ = m.geo.SaveOfferState(dispatchCtx, order.OrderID, "WAITING_DRIVER", 0, triedList, time.Now().UnixMilli())
-	_, _ = m.backend.UpdateOrderStatus(dispatchCtx, order.OrderID, client.UpdateOrderStatusRequest{
-		Status: "WAITING_DRIVER",
-	})
+	if !exposedAfter3Km {
+		_ = m.geo.AddWaitingOrder(dispatchCtx, order)
+		_, _ = m.backend.UpdateOrderStatus(dispatchCtx, order.OrderID, client.UpdateOrderStatusRequest{
+			Status: "WAITING_DRIVER",
+		})
+		m.broadcastWaitingOrdersUpdated()
+	}
 
 	result.WaitingQueued = true
 	result.TriedDriverIDs = triedList
 	return result
+}
+
+func (m *Matcher) getClaimedDriver(orderID int64) (int64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.claimedOrders[orderID]
+	return id, ok && id > 0
+}
+
+func (m *Matcher) broadcastWaitingOrdersUpdated() {
+	if m.hub == nil {
+		return
+	}
+	m.hub.Broadcast(ws.OfferStatusMessage{
+		Type: "WAITING_ORDERS_UPDATED",
+	})
+}
+
+func (m *Matcher) SyncWaitingOrdersFromBackend(ctx context.Context, force bool) {
+	if m.backend == nil || m.geo == nil {
+		return
+	}
+
+	m.mu.Lock()
+	if !force && !m.lastBackendSync.IsZero() && time.Since(m.lastBackendSync) < BackendSyncCooldown {
+		m.mu.Unlock()
+		return
+	}
+	m.lastBackendSync = time.Now()
+	m.mu.Unlock()
+
+	searching, err := m.backend.GetSearchingOrders(ctx)
+	if err != nil {
+		return
+	}
+
+	for _, o := range searching {
+		if o.OrderID <= 0 || m.isOrderCancelled(o.OrderID) || !isWaitingOrderStillEligible(&o) {
+			continue
+		}
+		if o.SenderLat == 0 && o.SenderLng == 0 {
+			continue
+		}
+		_ = m.geo.AddWaitingOrder(ctx, o)
+	}
+}
+
+func (m *Matcher) GetWaitingOrdersNearDriver(ctx context.Context, driverLat, driverLng, radiusKm float64) ([]WaitingOrderSummary, error) {
+	if radiusKm <= 0 {
+		radiusKm = 50.0
+	}
+	m.SyncWaitingOrdersFromBackend(ctx, false)
+
+	matches, err := m.geo.FindWaitingOrdersNearWithDistance(ctx, driverLat, driverLng, radiusKm, 50)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]WaitingOrderSummary, 0, len(matches))
+	for _, match := range matches {
+		o := match.Order
+		if m.isOrderCancelled(o.OrderID) {
+			_ = m.geo.RemoveWaitingOrder(ctx, o.OrderID)
+			continue
+		}
+		commission := o.DriverCommissionAmount
+		if commission <= 0 && o.ShippingFee > 0 {
+			commission = math.Round(o.ShippingFee * 0.20)
+		}
+		netAmount := o.ShippingFee - commission
+		if netAmount < 0 {
+			netAmount = 0
+		}
+		dist := match.DistanceKm
+		if dist == 0 && (driverLat != 0 || driverLng != 0) && (o.SenderLat != 0 || o.SenderLng != 0) {
+			dist = haversineKm(driverLat, driverLng, o.SenderLat, o.SenderLng)
+		}
+		out = append(out, WaitingOrderSummary{
+			OrderID:                o.OrderID,
+			TrackingCode:           o.TrackingCode,
+			SenderName:             o.SenderName,
+			SenderPhone:            o.SenderPhone,
+			PickupAddress:          o.SenderAddress,
+			PickupLat:              o.SenderLat,
+			PickupLng:              o.SenderLng,
+			ReceiverName:           o.ReceiverName,
+			ReceiverPhone:          o.ReceiverPhone,
+			DropoffAddress:         o.ReceiverAddress,
+			DropoffLat:             o.ReceiverLat,
+			DropoffLng:             o.ReceiverLng,
+			ItemName:               o.ItemName,
+			ActualWeightGram:       o.ActualWeightGram,
+			DistanceKm:             o.DistanceKm,
+			PickupDistanceKm:       math.Round(dist*100) / 100,
+			ShippingFee:            o.ShippingFee,
+			CodAmount:              o.CodAmount,
+			PaymentParty:           o.PaymentParty,
+			DriverCommissionAmount: commission,
+			DriverNetAmount:        netAmount,
+			PaymentMethod:          o.PaymentMethod,
+			InstantDispatchStatus:  o.InstantDispatchStatus,
+		})
+	}
+	return out, nil
+}
+
+func (m *Matcher) ClaimWaitingOrder(ctx context.Context, driverID, orderID int64) (*client.InternalOrderDto, *ws.OrderOfferMessage, error) {
+	if driverID <= 0 || orderID <= 0 {
+		return nil, nil, &client.BackendError{StatusCode: http.StatusBadRequest, Message: "driverId và orderId phải hợp lệ"}
+	}
+	if m.isOrderCancelled(orderID) {
+		return nil, nil, &client.BackendError{StatusCode: http.StatusConflict, Message: "Đơn hàng đã bị hủy"}
+	}
+
+	lockOwner := fmt.Sprintf("claim-%d-%d", driverID, time.Now().UnixNano())
+	acquired, lockErr := m.geo.AcquireOrderLock(ctx, orderID, lockOwner, 5*time.Second)
+	if lockErr != nil {
+		return nil, nil, &client.BackendError{StatusCode: http.StatusConflict, Message: "Không thể khóa xử lý đơn hàng, vui lòng thử lại"}
+	}
+	if !acquired {
+		return nil, nil, &client.BackendError{StatusCode: http.StatusConflict, Message: "Đơn hàng đang được tài xế khác xác nhận nhận, vui lòng chọn đơn khác"}
+	}
+	defer func() {
+		_ = m.geo.ReleaseOrderLock(context.Background(), orderID, lockOwner)
+	}()
+
+	fetched, getErr := m.backend.GetOrder(ctx, orderID)
+	if getErr != nil {
+		return nil, nil, getErr
+	}
+	if !isWaitingOrderStillEligible(fetched) {
+		_ = m.geo.RemoveWaitingOrder(ctx, orderID)
+		m.broadcastWaitingOrdersUpdated()
+		return nil, nil, &client.BackendError{StatusCode: http.StatusConflict, Message: "Đơn hàng đã có tài xế khác nhận hoặc không còn ở trạng thái chờ"}
+	}
+
+	elig, eligErr := m.backend.CheckDriverEligibility(ctx, driverID, fetched.ShippingFee)
+	if eligErr != nil {
+		return nil, nil, eligErr
+	}
+	if elig == nil || !elig.Eligible {
+		reason := "Bạn chưa đủ điều kiện nhận đơn Hỏa tốc"
+		if elig != nil && elig.Reason != "" {
+			reason = elig.Reason
+		}
+		return nil, nil, &client.BackendError{StatusCode: http.StatusPaymentRequired, Message: reason}
+	}
+
+	assigned, assignErr := m.backend.AssignOrder(ctx, orderID, driverID)
+	if assignErr != nil {
+		var be *client.BackendError
+		if errors.As(assignErr, &be) && be.StatusCode == http.StatusConflict {
+			_ = m.geo.RemoveWaitingOrder(ctx, orderID)
+			m.broadcastWaitingOrdersUpdated()
+		}
+		return nil, nil, assignErr
+	}
+
+	merged := mergeOrderDetails(*fetched, assigned)
+	m.mu.Lock()
+	m.claimedOrders[orderID] = driverID
+	if cancelFn, ok := m.orderCancels[orderID]; ok && cancelFn != nil {
+		cancelFn()
+	}
+	m.mu.Unlock()
+
+	_ = m.geo.RemoveWaitingOrder(ctx, orderID)
+	_ = m.geo.SaveOfferState(ctx, orderID, "ASSIGNED", driverID, []int64{driverID}, time.Now().UnixMilli())
+
+	confirmedOffer := buildOrderOfferMessage(
+		merged,
+		int(math.Ceil(m.offerTimeout.Seconds())),
+		time.Now().UTC().Format(time.RFC3339),
+	)
+	if m.hub != nil {
+		_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
+			Type:         "OFFER_CONFIRMED",
+			OrderID:      orderID,
+			TrackingCode: merged.TrackingCode,
+			Order:        &confirmedOffer,
+		})
+	}
+	m.broadcastWaitingOrdersUpdated()
+	return &merged, &confirmedOffer, nil
+}
+
+func haversineKm(lat1, lng1, lat2, lng2 float64) float64 {
+	const r = 6371.0
+	dLat := (lat2 - lat1) * math.Pi / 180.0
+	dLng := (lng2 - lng1) * math.Pi / 180.0
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
+		math.Cos(lat1*math.Pi/180.0)*math.Cos(lat2*math.Pi/180.0)*math.Sin(dLng/2)*math.Sin(dLng/2)
+	return 2 * r * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
 func (m *Matcher) OnDriverLocationUpdate(driverID int64, lat, lng float64) {
@@ -472,6 +736,8 @@ func (m *Matcher) OnDriverLocationUpdate(driverID int64, lat, lng float64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	m.SyncWaitingOrdersFromBackend(ctx, false)
+
 	waitingOrders, err := m.geo.FindWaitingOrdersNear(ctx, lat, lng, WaitingSearchRadiusKm, WaitingSearchLimit)
 	if err != nil || len(waitingOrders) == 0 {
 		return
@@ -480,6 +746,9 @@ func (m *Matcher) OnDriverLocationUpdate(driverID int64, lat, lng float64) {
 	for _, waitingOrder := range waitingOrders {
 		if !m.hub.IsDriverConnected(driverID) {
 			return
+		}
+		if m.isDriverOrderInCooldown(waitingOrder.OrderID, driverID) {
+			continue
 		}
 
 		m.mu.Lock()
@@ -494,7 +763,7 @@ func (m *Matcher) OnDriverLocationUpdate(driverID int64, lat, lng float64) {
 		m.activeOrders[waitingOrder.OrderID] = true
 		m.mu.Unlock()
 
-		stopDriver := m.tryAutoAssignWaitingOrder(ctx, driverID, waitingOrder)
+		stopDriver := m.offerWaitingOrder(driverID, waitingOrder)
 
 		m.mu.Lock()
 		delete(m.activeOrders, waitingOrder.OrderID)
@@ -506,34 +775,147 @@ func (m *Matcher) OnDriverLocationUpdate(driverID int64, lat, lng float64) {
 	}
 }
 
-func (m *Matcher) tryAutoAssignWaitingOrder(ctx context.Context, driverID int64, order client.InternalOrderDto) (stopDriver bool) {
-	fetched, getErr := m.backend.GetOrder(ctx, order.OrderID)
+func (m *Matcher) setDriverOrderCooldown(orderID, driverID int64) {
+	if m.driverCooldown <= 0 {
+		return
+	}
+	m.mu.Lock()
+	m.driverOrderCooldowns[offerKey(orderID, driverID)] = time.Now().Add(m.driverCooldown)
+	m.mu.Unlock()
+}
+
+func (m *Matcher) isDriverOrderInCooldown(orderID, driverID int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	exp, ok := m.driverOrderCooldowns[offerKey(orderID, driverID)]
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		delete(m.driverOrderCooldowns, offerKey(orderID, driverID))
+		return false
+	}
+	return true
+}
+
+func (m *Matcher) setDriverCancelledCooldown(orderID, driverID int64) {
+	ttl := m.driverCooldown
+	if ttl <= 0 {
+		ttl = DefaultDriverCooldown
+	}
+	m.mu.Lock()
+	m.driverCancelledCooldowns[offerKey(orderID, driverID)] = time.Now().Add(ttl)
+	m.mu.Unlock()
+}
+
+func (m *Matcher) isDriverCancelledCooldown(orderID, driverID int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	exp, ok := m.driverCancelledCooldowns[offerKey(orderID, driverID)]
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		delete(m.driverCancelledCooldowns, offerKey(orderID, driverID))
+		return false
+	}
+	return true
+}
+
+func (m *Matcher) SetDriverCooldown(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.driverCooldown = d
+}
+
+// offerWaitingOrder sends a 20s confirmation ORDER_OFFER instead of auto-assigning without consent.
+func (m *Matcher) offerWaitingOrder(driverID int64, order client.InternalOrderDto) (stopDriver bool) {
+	offerCtx, cancel := context.WithTimeout(context.Background(), m.offerTimeout+8*time.Second)
+	defer cancel()
+
+	fetched, getErr := m.backend.GetOrder(offerCtx, order.OrderID)
 	if getErr != nil {
 		var be *client.BackendError
 		if errors.As(getErr, &be) && be.StatusCode == http.StatusNotFound {
-			_ = m.geo.RemoveWaitingOrder(ctx, order.OrderID)
+			_ = m.geo.RemoveWaitingOrder(offerCtx, order.OrderID)
+			m.broadcastWaitingOrdersUpdated()
 		}
 		return false
 	}
 	if fetched != nil {
 		if !isWaitingOrderStillEligible(fetched) {
-			_ = m.geo.RemoveWaitingOrder(ctx, order.OrderID)
+			_ = m.geo.RemoveWaitingOrder(offerCtx, order.OrderID)
+			m.broadcastWaitingOrdersUpdated()
 			return false
 		}
 		order = mergeOrderDetails(order, fetched)
 	}
 
 	if m.isOrderCancelled(order.OrderID) {
-		_ = m.geo.RemoveWaitingOrder(ctx, order.OrderID)
+		_ = m.geo.RemoveWaitingOrder(offerCtx, order.OrderID)
+		m.broadcastWaitingOrdersUpdated()
 		return false
 	}
 
-	elig, eligErr := m.backend.CheckDriverEligibility(ctx, driverID, order.ShippingFee)
+	elig, eligErr := m.backend.CheckDriverEligibility(offerCtx, driverID, order.ShippingFee)
 	if eligErr != nil || elig == nil || !elig.Eligible {
 		return false
 	}
 
-	assignedOrder, assignErr := m.backend.AssignOrder(ctx, order.OrderID, driverID)
+	expiresAt := time.Now().Add(m.offerTimeout)
+	_ = m.geo.SaveOfferState(offerCtx, order.OrderID, "OFFERED", driverID, []int64{driverID}, expiresAt.UnixMilli())
+
+	respCh := make(chan bool, 1)
+	key := m.addPendingOffer(order.OrderID, driverID, respCh)
+
+	offerMsg := buildOrderOfferMessage(
+		order,
+		int(math.Ceil(m.offerTimeout.Seconds())),
+		expiresAt.UTC().Format(time.RFC3339),
+	)
+	if sendErr := m.hub.SendToDriver(driverID, offerMsg); sendErr != nil {
+		m.removePendingOffer(key, driverID)
+		return true
+	}
+
+	accepted, timedOut, wasCancelled := m.waitForOfferResponse(offerCtx, respCh, m.offerTimeout)
+	m.removePendingOffer(key, driverID)
+
+	if wasCancelled || m.isOrderCancelled(order.OrderID) {
+		_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
+			Type:    "OFFER_EXPIRED",
+			OrderID: order.OrderID,
+		})
+		return false
+	}
+
+	if timedOut || !accepted {
+		m.setDriverOrderCooldown(order.OrderID, driverID)
+		if timedOut {
+			_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
+				Type:    "OFFER_EXPIRED",
+				OrderID: order.OrderID,
+			})
+		}
+		_ = m.geo.SaveOfferState(offerCtx, order.OrderID, "WAITING_DRIVER", 0, []int64{driverID}, time.Now().UnixMilli())
+		return false
+	}
+
+	lockOwner := fmt.Sprintf("offer-%d-%d", driverID, time.Now().UnixNano())
+	acquired, lockErr := m.geo.AcquireOrderLock(offerCtx, order.OrderID, lockOwner, 5*time.Second)
+	if lockErr != nil || !acquired {
+		_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
+			Type:    "OFFER_FAILED",
+			OrderID: order.OrderID,
+			Reason:  "Đơn hàng vừa được tài xế khác nhận trước",
+		})
+		return false
+	}
+	defer func() {
+		_ = m.geo.ReleaseOrderLock(context.Background(), order.OrderID, lockOwner)
+	}()
+
+	assignedOrder, assignErr := m.backend.AssignOrder(offerCtx, order.OrderID, driverID)
 	if assignErr == nil {
 		mergedOrder := mergeOrderDetails(order, assignedOrder)
 		confirmedOffer := buildOrderOfferMessage(
@@ -541,22 +923,90 @@ func (m *Matcher) tryAutoAssignWaitingOrder(ctx context.Context, driverID int64,
 			int(math.Ceil(m.offerTimeout.Seconds())),
 			time.Now().UTC().Format(time.RFC3339),
 		)
-		_ = m.geo.RemoveWaitingOrder(ctx, order.OrderID)
-		_ = m.geo.SaveOfferState(ctx, order.OrderID, "ASSIGNED", driverID, []int64{driverID}, time.Now().UnixMilli())
+		m.mu.Lock()
+		m.claimedOrders[order.OrderID] = driverID
+		m.mu.Unlock()
+		_ = m.geo.RemoveWaitingOrder(offerCtx, order.OrderID)
+		_ = m.geo.SaveOfferState(offerCtx, order.OrderID, "ASSIGNED", driverID, []int64{driverID}, time.Now().UnixMilli())
 		_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
 			Type:         "OFFER_CONFIRMED",
 			OrderID:      order.OrderID,
 			TrackingCode: mergedOrder.TrackingCode,
 			Order:        &confirmedOffer,
 		})
+		m.broadcastWaitingOrdersUpdated()
 		return true
 	}
 
 	var be *client.BackendError
 	if errors.As(assignErr, &be) && be.StatusCode == http.StatusConflict {
-		_ = m.geo.RemoveWaitingOrder(ctx, order.OrderID)
+		_ = m.geo.RemoveWaitingOrder(offerCtx, order.OrderID)
+		m.broadcastWaitingOrdersUpdated()
 	}
+	_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
+		Type:    "OFFER_FAILED",
+		OrderID: order.OrderID,
+		Reason:  assignErr.Error(),
+	})
 	return false
+}
+
+func (m *Matcher) HandleDriverCancelledOrder(orderID, driverID int64, resp *client.DriverCancelOrderResponse) {
+	if orderID <= 0 || resp == nil {
+		return
+	}
+	m.setDriverCancelledCooldown(orderID, driverID)
+	m.setDriverOrderCooldown(orderID, driverID)
+
+	m.mu.Lock()
+	delete(m.claimedOrders, orderID)
+	var leftoverCancel context.CancelFunc
+	if !resp.OrderAutoCancelled {
+		delete(m.cancelledOrders, orderID)
+		if fn, ok := m.orderCancels[orderID]; ok && fn != nil {
+			leftoverCancel = fn
+		}
+	}
+	m.mu.Unlock()
+	if leftoverCancel != nil {
+		leftoverCancel()
+	}
+
+	if resp.DriverLocked {
+		_ = m.geo.RemoveDriver(context.Background(), driverID)
+		if m.hub != nil {
+			_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
+				Type:    "DRIVER_LOCKED",
+				OrderID: orderID,
+				Reason:  resp.Message,
+			})
+		}
+	}
+
+	if resp.OrderAutoCancelled {
+		m.CancelOrder(orderID, nil)
+		return
+	}
+
+	if resp.Order != nil {
+		orderCopy := *resp.Order
+		if orderCopy.SenderLat != 0 || orderCopy.SenderLng != 0 {
+			_ = m.geo.AddWaitingOrder(context.Background(), orderCopy)
+			m.broadcastWaitingOrdersUpdated()
+		}
+		go func() {
+			for i := 0; i < 20; i++ {
+				m.mu.Lock()
+				busy := m.activeOrders[orderID]
+				m.mu.Unlock()
+				if !busy {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			m.DispatchOrder(context.Background(), orderCopy)
+		}()
+	}
 }
 
 func (m *Matcher) CancelOrder(orderID int64, driverID *int64) {
@@ -720,6 +1170,8 @@ func buildOrderOfferMessage(order client.InternalOrderDto, timeoutSeconds int, e
 		DropoffAddress:         order.ReceiverAddress,
 		DropoffLat:             order.ReceiverLat,
 		DropoffLng:             order.ReceiverLng,
+		ItemName:               order.ItemName,
+		ActualWeightGram:       order.ActualWeightGram,
 		DistanceKm:             order.DistanceKm,
 		ShippingFee:            order.ShippingFee,
 		CodAmount:              order.CodAmount,

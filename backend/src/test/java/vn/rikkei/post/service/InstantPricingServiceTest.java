@@ -45,7 +45,7 @@ class InstantPricingServiceTest {
                 .baseFare(BigDecimal.valueOf(10000))
                 .baseDistanceKm(2.0)
                 .pricePerKm(BigDecimal.valueOf(5000))
-                .minFare(BigDecimal.valueOf(10000))
+                .minFare(BigDecimal.valueOf(17000))
                 .driverCommissionRate(new BigDecimal("0.2000"))
                 .isActive(true)
                 .build();
@@ -54,15 +54,20 @@ class InstantPricingServiceTest {
     }
 
     @Test
-    @DisplayName("Tính giá cơ bản Hỏa tốc: <= 2km là 10,000đ; 6km = 10,000 + 4*5,000 = 30,000đ (20% chiết khấu, 80% tài xế)")
+    @DisplayName("Tính giá cơ bản Hỏa tốc: min tối thiểu 17,000đ; 6km = 30,000đ (20% chiết khấu, 80% tài xế)")
     void calculateInstantQuote_BaseAndPerKmFare() {
         InstantQuoteResponse shortTrip = instantPricingService.calculateInstantQuote(
                 InstantQuoteRequest.builder().distanceKm(1.5).build());
-        assertEquals(0, BigDecimal.valueOf(10000).compareTo(shortTrip.getBaseAmount()));
-        assertEquals(0, BigDecimal.valueOf(10000).compareTo(shortTrip.getShippingFee()));
-        assertEquals(0, BigDecimal.valueOf(2000).compareTo(shortTrip.getDriverCommissionAmount()));
-        assertEquals(0, BigDecimal.valueOf(8000).compareTo(shortTrip.getDriverNetAmount()));
-        assertEquals(0, BigDecimal.valueOf(2000).compareTo(shortTrip.getRequiredDriverWalletBalance()));
+        assertEquals(0, BigDecimal.valueOf(17000).compareTo(shortTrip.getBaseAmount()));
+        assertEquals(0, BigDecimal.valueOf(17000).compareTo(shortTrip.getShippingFee()));
+        assertEquals(0, BigDecimal.valueOf(3400).compareTo(shortTrip.getDriverCommissionAmount()));
+        assertEquals(0, BigDecimal.valueOf(13600).compareTo(shortTrip.getDriverNetAmount()));
+        assertEquals(0, BigDecimal.valueOf(3400).compareTo(shortTrip.getRequiredDriverWalletBalance()));
+
+        InstantQuoteResponse threeKmTrip = instantPricingService.calculateInstantQuote(
+                InstantQuoteRequest.builder().distanceKm(3.0).build());
+        assertEquals(0, BigDecimal.valueOf(17000).compareTo(threeKmTrip.getBaseAmount()));
+        assertEquals(0, BigDecimal.valueOf(17000).compareTo(threeKmTrip.getShippingFee()));
 
         InstantQuoteResponse sixKmTrip = instantPricingService.calculateInstantQuote(
                 InstantQuoteRequest.builder().distanceKm(6.0).build());
@@ -134,10 +139,10 @@ class InstantPricingServiceTest {
         InstantQuoteResponse quote = instantPricingService.calculateInstantQuote(
                 InstantQuoteRequest.builder().distanceKm(2.0).provinceName("Thành phố Hà Nội").build(), now);
 
-        // base = 10,000 + matchingProvince (8,000) + nationwide (2,000) = 20,000
-        assertEquals(0, BigDecimal.valueOf(10000).compareTo(quote.getBaseAmount()));
+        // base = max(10,000, minFare 17,000) = 17,000 + matchingProvince (8,000) + nationwide (2,000) = 27,000
+        assertEquals(0, BigDecimal.valueOf(17000).compareTo(quote.getBaseAmount()));
         assertEquals(0, BigDecimal.valueOf(10000).compareTo(quote.getSurgeAmount()));
-        assertEquals(0, BigDecimal.valueOf(20000).compareTo(quote.getShippingFee()));
+        assertEquals(0, BigDecimal.valueOf(27000).compareTo(quote.getShippingFee()));
         assertEquals(2, quote.getAppliedRules().size());
     }
 

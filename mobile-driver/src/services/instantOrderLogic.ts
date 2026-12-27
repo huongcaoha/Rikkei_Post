@@ -138,13 +138,15 @@ export interface OfferState {
   status: OfferStatus;
   offer: OrderOfferPayload | null;
   remainingSeconds: number;
+  expiresAtMs?: number | null;
   errorMessage: string | null;
   confirmedTrackingCode: string | null;
 }
 
 export type OfferAction =
-  | { type: 'OFFER_RECEIVED'; payload: OrderOfferPayload }
+  | { type: 'OFFER_RECEIVED'; payload: OrderOfferPayload; nowMs?: number }
   | { type: 'TICK' }
+  | { type: 'SYNC_CLOCK'; nowMs?: number }
   | { type: 'EXPIRE'; orderId?: number }
   | { type: 'ACCEPT' }
   | { type: 'REJECT' }
@@ -156,9 +158,24 @@ export const initialOfferState: OfferState = {
   status: 'IDLE',
   offer: null,
   remainingSeconds: 0,
+  expiresAtMs: null,
   errorMessage: null,
   confirmedTrackingCode: null,
 };
+
+export function resolveOfferDeadlineMs(
+  timeoutSeconds: number,
+  expiresAt?: string,
+  nowMs: number = Date.now()
+): number {
+  if (expiresAt) {
+    const parsed = Date.parse(expiresAt);
+    if (Number.isFinite(parsed) && parsed > nowMs && parsed - nowMs <= timeoutSeconds * 1000 + 5000) {
+      return parsed;
+    }
+  }
+  return nowMs + timeoutSeconds * 1000;
+}
 
 export function offerReducer(state: OfferState, action: OfferAction): OfferState {
   switch (action.type) {
@@ -167,12 +184,36 @@ export function offerReducer(state: OfferState, action: OfferAction): OfferState
         action.payload.timeoutSeconds && action.payload.timeoutSeconds > 0
           ? Math.round(action.payload.timeoutSeconds)
           : DEFAULT_OFFER_TIMEOUT_SECONDS;
+      const nowMs = action.nowMs ?? Date.now();
       return {
         status: 'OFFERING',
         offer: action.payload,
         remainingSeconds: timeout,
+        expiresAtMs: resolveOfferDeadlineMs(timeout, action.payload.expiresAt, nowMs),
         errorMessage: null,
         confirmedTrackingCode: null,
+      };
+    }
+
+    case 'SYNC_CLOCK': {
+      if (state.status !== 'OFFERING' || !state.expiresAtMs) {
+        return state;
+      }
+      const nowMs = action.nowMs ?? Date.now();
+      const nextRemaining = Math.max(0, Math.ceil((state.expiresAtMs - nowMs) / 1000));
+      if (nextRemaining <= 0) {
+        return {
+          ...state,
+          status: 'EXPIRED',
+          remainingSeconds: 0,
+        };
+      }
+      if (nextRemaining === state.remainingSeconds) {
+        return state;
+      }
+      return {
+        ...state,
+        remainingSeconds: nextRemaining,
       };
     }
 

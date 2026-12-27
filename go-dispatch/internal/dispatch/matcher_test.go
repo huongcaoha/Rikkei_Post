@@ -23,9 +23,11 @@ type mockBackendClient struct {
 	assignErr    map[int64]error
 	assignCalls  []int64
 	statusCalls  []client.UpdateOrderStatusRequest
-	getOrderResp *client.InternalOrderDto
-	getOrderErr  error
-	getOrderFn   func(orderID int64) (*client.InternalOrderDto, error)
+	getOrderResp       *client.InternalOrderDto
+	getOrderErr        error
+	getOrderFn         func(orderID int64) (*client.InternalOrderDto, error)
+	searchingOrders    []client.InternalOrderDto
+	searchingOrdersErr error
 }
 
 func (m *mockBackendClient) CheckDriverEligibility(_ context.Context, driverID int64, shippingFee float64) (*client.DriverEligibilityResponse, error) {
@@ -88,6 +90,28 @@ func (m *mockBackendClient) GetOrder(_ context.Context, orderID int64) (*client.
 	}, nil
 }
 
+func (m *mockBackendClient) GetSearchingOrders(_ context.Context) ([]client.InternalOrderDto, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.searchingOrdersErr != nil {
+		return nil, m.searchingOrdersErr
+	}
+	return append([]client.InternalOrderDto(nil), m.searchingOrders...), nil
+}
+
+func (m *mockBackendClient) DriverCancelOrder(_ context.Context, orderID int64, req client.DriverCancelOrderRequest) (*client.DriverCancelOrderResponse, error) {
+	return &client.DriverCancelOrderResponse{
+		Order: &client.InternalOrderDto{
+			OrderID:               orderID,
+			CurrentStatus:         "CREATED",
+			InstantDispatchStatus: "SEARCHING",
+		},
+		DriverID:               req.DriverID,
+		DriverDailyCancelCount: 1,
+		DriverDailyCancelLimit: 5,
+	}, nil
+}
+
 type sentMsg struct {
 	driverID int64
 	payload  any
@@ -116,6 +140,16 @@ func (h *mockHub) SendToDriver(driverID int64, payload any) error {
 		go cb(driverID, offer)
 	}
 	return nil
+}
+
+func (h *mockHub) Broadcast(payload any) {
+	h.mu.Lock()
+	for id, ok := range h.connected {
+		if ok {
+			h.sent = append(h.sent, sentMsg{driverID: id, payload: payload})
+		}
+	}
+	h.mu.Unlock()
 }
 
 func newTestStore(t *testing.T) *geo.RedisGeoStore {
@@ -384,6 +418,7 @@ func TestMatcher_RetryExhaustedFallsBackToWaitingAndAutoAssignsOnLocationUpdate(
 	}
 
 	var offerCount1 atomic.Int32
+	var offerCount9 atomic.Int32
 	var matcherPtr atomic.Pointer[Matcher]
 	hub := &mockHub{
 		connected: map[int64]bool{1: true, 9: true},
@@ -391,6 +426,9 @@ func TestMatcher_RetryExhaustedFallsBackToWaitingAndAutoAssignsOnLocationUpdate(
 			if driverID == 1 {
 				offerCount1.Add(1)
 				matcherPtr.Load().HandleOfferResponse(1, offer.OrderID, false)
+			} else if driverID == 9 {
+				offerCount9.Add(1)
+				matcherPtr.Load().HandleOfferResponse(9, offer.OrderID, true)
 			}
 		},
 	}
@@ -408,8 +446,11 @@ func TestMatcher_RetryExhaustedFallsBackToWaitingAndAutoAssignsOnLocationUpdate(
 		t.Fatalf("expected driver 1 offered 3 times (1 initial + 2 retries), got %d", offerCount1.Load())
 	}
 
-	// Driver 9 enters the area -> auto-assign!
+	// Driver 9 enters the area -> receives ORDER_OFFER and accepts in confirmation modal!
 	matcher.OnDriverLocationUpdate(9, 21.0310, 105.8542)
+	if offerCount9.Load() != 1 {
+		t.Fatalf("expected driver 9 offered waiting order once before assign, got %d", offerCount9.Load())
+	}
 
 	if len(backend.assignCalls) != 1 || backend.assignCalls[0] != 9 {
 		t.Fatalf("expected AssignOrder called for driver 9, got %v", backend.assignCalls)
@@ -491,7 +532,7 @@ func TestMatcher_OnDriverLocationUpdate_Handles409AndCancelledStaleOrder(t *test
 	ctx := context.Background()
 	store := newTestStore(t)
 
-	// Case A: Backend returns 409 Conflict on AssignOrder -> remove from waiting queue & do NOT send OFFER_CONFIRMED
+	// Case A: Driver accepts waiting offer -> Backend returns 409 Conflict on AssignOrder -> remove from waiting queue & do NOT send OFFER_CONFIRMED
 	staleOrder := sampleOrder()
 	staleOrder.OrderID = 401
 	staleOrder.CurrentStatus = "CREATED"
@@ -505,9 +546,18 @@ func TestMatcher_OnDriverLocationUpdate_Handles409AndCancelledStaleOrder(t *test
 		},
 		getOrderResp: &staleOrder,
 	}
-	hub := &mockHub{connected: map[int64]bool{10: true}}
+	var mPtr409 atomic.Pointer[Matcher]
+	hub := &mockHub{
+		connected: map[int64]bool{10: true},
+		onOffer: func(driverID int64, offer ws.OrderOfferMessage) {
+			if m := mPtr409.Load(); m != nil {
+				m.HandleOfferResponse(driverID, offer.OrderID, true)
+			}
+		},
+	}
 	matcher := NewMatcher(store, backend, hub, 50*time.Millisecond)
 	matcher.SetLocationThrottle(0)
+	mPtr409.Store(matcher)
 
 	matcher.OnDriverLocationUpdate(10, 21.0285, 105.8542)
 
@@ -671,12 +721,19 @@ func TestMatcher_ConcurrentTwoDriversPassingThroughForOneWaitingOrder(t *testing
 		wins:    &successCount,
 	}
 
+	var mPtr601 atomic.Pointer[Matcher]
 	hub := &mockHub{
 		connected: map[int64]bool{21: true, 22: true},
+		onOffer: func(driverID int64, offer ws.OrderOfferMessage) {
+			if m := mPtr601.Load(); m != nil {
+				m.HandleOfferResponse(driverID, offer.OrderID, true)
+			}
+		},
 	}
 
 	matcher := NewMatcher(store, atomicBackend, hub, 100*time.Millisecond)
 	matcher.SetLocationThrottle(0)
+	mPtr601.Store(matcher)
 
 	startGate := make(chan struct{})
 	var wg sync.WaitGroup
@@ -747,6 +804,14 @@ func (s *singleWinnerBackend) UpdateOrderStatus(ctx context.Context, orderID int
 
 func (s *singleWinnerBackend) GetOrder(ctx context.Context, orderID int64) (*client.InternalOrderDto, error) {
 	return s.inner.GetOrder(ctx, orderID)
+}
+
+func (s *singleWinnerBackend) GetSearchingOrders(ctx context.Context) ([]client.InternalOrderDto, error) {
+	return s.inner.GetSearchingOrders(ctx)
+}
+
+func (s *singleWinnerBackend) DriverCancelOrder(ctx context.Context, orderID int64, req client.DriverCancelOrderRequest) (*client.DriverCancelOrderResponse, error) {
+	return s.inner.DriverCancelOrder(ctx, orderID, req)
 }
 
 func TestMatcher_ConcurrentLocationUpdateRacingWithCancelOrder(t *testing.T) {
@@ -841,4 +906,255 @@ func (b *cancelRaceBackend) GetOrder(_ context.Context, orderID int64) (*client.
 		return &client.InternalOrderDto{OrderID: orderID, CurrentStatus: "CANCELLED", InstantDispatchStatus: "CANCELLED"}, nil
 	}
 	return &client.InternalOrderDto{OrderID: orderID, CurrentStatus: "CREATED", InstantDispatchStatus: "WAITING_DRIVER"}, nil
+}
+
+func (b *cancelRaceBackend) GetSearchingOrders(_ context.Context) ([]client.InternalOrderDto, error) {
+	return nil, nil
+}
+
+func (b *cancelRaceBackend) DriverCancelOrder(_ context.Context, orderID int64, req client.DriverCancelOrderRequest) (*client.DriverCancelOrderResponse, error) {
+	return &client.DriverCancelOrderResponse{Order: &client.InternalOrderDto{OrderID: orderID}, DriverID: req.DriverID}, nil
+}
+
+func TestMatcher_SyncsWaitingOrdersFromBackendAndSupportsFarManualClaim(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	waitingOrder := sampleOrder()
+	waitingOrder.OrderID = 801
+	waitingOrder.TrackingCode = "RKPWAIT801"
+	waitingOrder.CurrentStatus = "CREATED"
+	waitingOrder.InstantDispatchStatus = "WAITING_DRIVER"
+
+	backend := &mockBackendClient{
+		eligMap:         map[int64]bool{55: true},
+		searchingOrders: []client.InternalOrderDto{waitingOrder},
+		getOrderFn: func(orderID int64) (*client.InternalOrderDto, error) {
+			copyOrder := waitingOrder
+			return &copyOrder, nil
+		},
+	}
+	hub := &mockHub{connected: map[int64]bool{55: true}}
+	matcher := NewMatcher(store, backend, hub, 40*time.Millisecond)
+	matcher.SetLocationThrottle(0)
+
+	// Driver 55 is ~12 km away (outside 3km, visible on Radar map up to 50km)
+	list, err := matcher.GetWaitingOrdersNearDriver(ctx, 20.9300, 105.7800, 50.0)
+	if err != nil {
+		t.Fatalf("GetWaitingOrdersNearDriver failed: %v", err)
+	}
+	if len(list) != 1 || list[0].OrderID != 801 || list[0].PickupDistanceKm <= 5.0 {
+		t.Fatalf("expected 1 synced waiting order > 5km away, got %+v", list)
+	}
+
+	claimed, offer, err := matcher.ClaimWaitingOrder(ctx, 55, 801)
+	if err != nil {
+		t.Fatalf("ClaimWaitingOrder failed: %v", err)
+	}
+	if claimed == nil || offer == nil || offer.OrderID != 801 {
+		t.Fatalf("unexpected claimed result: %+v %+v", claimed, offer)
+	}
+
+	afterClaim, err := store.FindWaitingOrdersNear(ctx, 21.0285, 105.8542, 50.0, 10)
+	if err != nil || len(afterClaim) != 0 {
+		t.Fatalf("expected waiting order removed after manual claim, got %+v", afterClaim)
+	}
+}
+
+func TestMatcher_WaitingOrderDeclinedDoesNotAutoAssignAndReoffersOtherDriver(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	waitingOrder := sampleOrder()
+	waitingOrder.OrderID = 810
+	waitingOrder.ItemName = "Laptop Gaming"
+	waitingOrder.ActualWeightGram = 3500
+	waitingOrder.CurrentStatus = "CREATED"
+	waitingOrder.InstantDispatchStatus = "WAITING_DRIVER"
+	if err := store.AddWaitingOrder(ctx, waitingOrder); err != nil {
+		t.Fatalf("AddWaitingOrder failed: %v", err)
+	}
+
+	backend := &mockBackendClient{
+		eligMap:      map[int64]bool{61: true, 62: true},
+		getOrderResp: &waitingOrder,
+	}
+	var mPtr atomic.Pointer[Matcher]
+	hub := &mockHub{
+		connected: map[int64]bool{61: true, 62: true},
+		onOffer: func(driverID int64, offer ws.OrderOfferMessage) {
+			if m := mPtr.Load(); m != nil {
+				// Driver 61 declines heavy package; driver 62 accepts!
+				m.HandleOfferResponse(driverID, offer.OrderID, driverID == 62)
+			}
+		},
+	}
+	matcher := NewMatcher(store, backend, hub, 100*time.Millisecond)
+	matcher.SetLocationThrottle(0)
+	mPtr.Store(matcher)
+
+	// Driver 61 enters first and declines -> must NOT assign
+	matcher.OnDriverLocationUpdate(61, 21.0285, 105.8542)
+	if len(backend.assignCalls) != 0 {
+		t.Fatalf("expected 0 AssignOrder calls after driver 61 declined, got %v", backend.assignCalls)
+	}
+	// Driver 61 moves again during cooldown -> skipped, order remains waiting
+	matcher.OnDriverLocationUpdate(61, 21.0286, 105.8543)
+	if len(backend.assignCalls) != 0 {
+		t.Fatalf("expected driver 61 skipped during cooldown after declining, got %v", backend.assignCalls)
+	}
+
+	// Driver 62 enters -> offered and accepts -> assigned to 62
+	matcher.OnDriverLocationUpdate(62, 21.0285, 105.8542)
+	if len(backend.assignCalls) != 1 || backend.assignCalls[0] != 62 {
+		t.Fatalf("expected order assigned to driver 62 after acceptance, got %v", backend.assignCalls)
+	}
+}
+
+func TestMatcher_ConcurrentSameMillisecondManualClaimPessimisticLock(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	waitingOrder := sampleOrder()
+	waitingOrder.OrderID = 820
+	waitingOrder.CurrentStatus = "CREATED"
+	waitingOrder.InstantDispatchStatus = "WAITING_DRIVER"
+	if err := store.AddWaitingOrder(ctx, waitingOrder); err != nil {
+		t.Fatalf("AddWaitingOrder failed: %v", err)
+	}
+
+	var assignMu sync.Mutex
+	var assignedDriver int64
+	var assignAttempts int
+	backend := &mockBackendClient{
+		eligMap: map[int64]bool{71: true, 72: true, 73: true, 74: true, 75: true},
+		getOrderFn: func(orderID int64) (*client.InternalOrderDto, error) {
+			assignMu.Lock()
+			d := assignedDriver
+			assignMu.Unlock()
+			copyOrder := waitingOrder
+			if d != 0 {
+				copyOrder.InstantDriverID = &d
+				copyOrder.InstantDispatchStatus = "ASSIGNED"
+			}
+			return &copyOrder, nil
+		},
+	}
+	raceBackend := &singleWinnerBackend{
+		inner:   backend,
+		orderID: 820,
+		mu:      &assignMu,
+		winner:  &assignedDriver,
+		wins:    &assignAttempts,
+	}
+	hub := &mockHub{connected: map[int64]bool{71: true, 72: true, 73: true, 74: true, 75: true}}
+	matcher := NewMatcher(store, raceBackend, hub, time.Second)
+
+	gate := make(chan struct{})
+	var wg sync.WaitGroup
+	var winCount atomic.Int32
+	var conflictCount atomic.Int32
+
+	for _, id := range []int64{71, 72, 73, 74, 75} {
+		wg.Add(1)
+		go func(driverID int64) {
+			defer wg.Done()
+			<-gate
+			claimed, _, err := matcher.ClaimWaitingOrder(ctx, driverID, 820)
+			if err == nil && claimed != nil {
+				winCount.Add(1)
+				return
+			}
+			conflictCount.Add(1)
+		}(id)
+	}
+	close(gate)
+	wg.Wait()
+
+	if winCount.Load() != 1 {
+		t.Fatalf("expected strictly 1 winner under same-ms pessimistic lock, got %d", winCount.Load())
+	}
+	if conflictCount.Load() != 4 {
+		t.Fatalf("expected 4 drivers rejected with conflict, got %d", conflictCount.Load())
+	}
+}
+
+func TestMatcher_HandleDriverCancelledOrder_RequeuesAndLocksSixthCancel(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	// Driver 81 and Driver 82 both near pickup
+	_ = store.UpdateDriverLocation(ctx, 81, 21.0285, 105.8542)
+	_ = store.UpdateDriverLocation(ctx, 82, 21.0290, 105.8545)
+
+	order := sampleOrder()
+	order.OrderID = 830
+	order.CurrentStatus = "CREATED"
+	order.InstantDispatchStatus = "SEARCHING"
+
+	backend := &mockBackendClient{
+		eligMap:      map[int64]bool{81: true, 82: true},
+		getOrderResp: &order,
+	}
+	var offeredDrivers []int64
+	var offerMu sync.Mutex
+	var mPtr atomic.Pointer[Matcher]
+	assignedCh := make(chan int64, 1)
+	hub := &mockHub{
+		connected: map[int64]bool{81: true, 82: true},
+		onOffer: func(driverID int64, offer ws.OrderOfferMessage) {
+			offerMu.Lock()
+			offeredDrivers = append(offeredDrivers, driverID)
+			offerMu.Unlock()
+			if m := mPtr.Load(); m != nil {
+				if driverID == 82 {
+					m.HandleOfferResponse(driverID, offer.OrderID, true)
+					select {
+					case assignedCh <- driverID:
+					default:
+					}
+				}
+			}
+		},
+	}
+
+	matcher := NewMatcher(store, backend, hub, 100*time.Millisecond)
+	matcher.SetRetryConfig(0, 5*time.Millisecond)
+	mPtr.Store(matcher)
+
+	// Driver 81 cancelled and was locked (6th cancel) -> removed from GEO, gets DRIVER_LOCKED, order requeued to Driver 82!
+	matcher.HandleDriverCancelledOrder(830, 81, &client.DriverCancelOrderResponse{
+		Order:                  &order,
+		DriverID:               81,
+		DriverDailyCancelCount: 6,
+		DriverDailyCancelLimit: 5,
+		DriverLocked:           true,
+		OrderAutoCancelled:     false,
+		Message:                "Tài khoản tạm khóa đến hết ngày",
+	})
+
+	select {
+	case winner := <-assignedCh:
+		if winner != 82 {
+			t.Fatalf("expected driver 82 to receive and accept requeued order, got %d", winner)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for requeued order to offer driver 82")
+	}
+
+	if _, ok, _ := store.GetDriverLocation(ctx, 81); ok {
+		t.Fatalf("expected locked driver 81 removed from online GEO")
+	}
+
+	hub.mu.Lock()
+	var lockedNotified bool
+	for _, m := range hub.sent {
+		if st, ok := m.payload.(ws.OfferStatusMessage); ok && m.driverID == 81 && st.Type == "DRIVER_LOCKED" {
+			lockedNotified = true
+		}
+	}
+	hub.mu.Unlock()
+	if !lockedNotified {
+		t.Fatalf("expected DRIVER_LOCKED WS notification sent to driver 81")
+	}
 }

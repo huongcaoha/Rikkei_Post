@@ -43,6 +43,7 @@ const AdminLlmConfigPage = lazy(() => import('./pages/admin/AdminLlmConfigPage')
 const AdminKnowledgeBasePage = lazy(() => import('./pages/admin/AdminKnowledgeBasePage').then(m => ({ default: m.AdminKnowledgeBasePage })));
 const AdminAiMarketingPage = lazy(() => import('./pages/admin/AdminAiMarketingPage').then(m => ({ default: m.AdminAiMarketingPage })));
 const AdminBackupManagementPage = lazy(() => import('./pages/admin/AdminBackupManagementPage').then(m => ({ default: m.AdminBackupManagementPage })));
+const OrderComplaintsPage = lazy(() => import('./pages/OrderComplaintsPage').then(m => ({ default: m.OrderComplaintsPage })));
 
 const PageLoadingFallback: React.FC = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center space-y-3 py-12">
@@ -130,12 +131,16 @@ const HomeRedirect: React.FC = () => {
   const { user } = useAuth();
   const isAccountant = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ACCOUNTANT');
   const isInventoryManager = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_INVENTORY_MANAGER');
+  const isSupport = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_SUPPORT');
   const isAdmin = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ADMIN');
   if (isAccountant && !isAdmin) {
     return <Navigate to="/accountant/dashboard" replace />;
   }
   if (isInventoryManager && !isAdmin) {
     return <Navigate to="/inventory/dashboard" replace />;
+  }
+  if (isSupport && !isAdmin) {
+    return <Navigate to="/complaints" replace />;
   }
   return <Navigate to="/dashboard" replace />;
 };
@@ -177,6 +182,14 @@ export const App: React.FC = () => {
                 <Route path="/orders/create" element={<CreateOrderPage />} />
                 <Route path="/orders/batch" element={<BatchOrderPage />} />
                 <Route path="/orders/print/:trackingCode" element={<PrintLabelPage />} />
+                <Route
+                  path="/complaints"
+                  element={
+                    <RoleRoute allowedRoles={['ROLE_MERCHANT', 'ROLE_CUSTOMER', 'ROLE_ADMIN', 'ROLE_BRANCH_MANAGER', 'ROLE_POST_OFFICE_MANAGER', 'ROLE_SUPPORT']}>
+                      <OrderComplaintsPage />
+                    </RoleRoute>
+                  }
+                />
 
                 {/* Chỉ duy nhất Quản trị viên (ADMIN) mới có quyền truy cập và quản lý Hệ thống Sàn TMĐT & Quản lý bài viết CMS */}
                 <Route element={<AdminRoute />}>

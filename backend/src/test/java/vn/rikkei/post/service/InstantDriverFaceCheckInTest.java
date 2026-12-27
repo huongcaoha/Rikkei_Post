@@ -9,6 +9,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.dto.attendance.AttendanceResponse;
 import vn.rikkei.post.dto.attendance.CheckInRequest;
+import vn.rikkei.post.dto.attendance.LivenessChallengeResponse;
 import vn.rikkei.post.entity.AttendanceRecord;
 import vn.rikkei.post.entity.EmployeeFaceProfile;
 import vn.rikkei.post.entity.Role;
@@ -25,6 +26,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -47,14 +49,51 @@ class InstantDriverFaceCheckInTest {
     @InjectMocks
     private AttendanceServiceImpl attendanceService;
 
-    private static String createSolidImageBase64(Color color) throws Exception {
-        BufferedImage img = new BufferedImage(80, 80, BufferedImage.TYPE_INT_RGB);
+    private static String createSyntheticFaceBase64(int headOffsetX, double scale, int brightnessShift, boolean mirror) throws Exception {
+        int w = 160;
+        int h = 160;
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
-        g.setColor(color);
-        g.fillRect(0, 0, 80, 80);
-        g.setColor(Color.WHITE);
-        g.fillOval(20, 20, 40, 40);
+        // Neutral indoor background with natural subtle gradient
+        g.setPaint(new GradientPaint(0, 0, new Color(190, 196, 205), w, h, new Color(135, 142, 152)));
+        g.fillRect(0, 0, w, h);
+
+        int cx = (w / 2) + headOffsetX;
+        int cy = (h / 2) - 4;
+        int faceW = (int) Math.round(74 * scale);
+        int faceH = (int) Math.round(92 * scale);
+
+        // Hair top
+        g.setColor(new Color(42, 34, 30));
+        g.fillOval(cx - faceW / 2 - 4, cy - faceH / 2 - 6, faceW + 8, faceH / 2 + 16);
+
+        // Skin face oval
+        int r = Math.min(230, Math.max(90, 204 + brightnessShift));
+        int gr = Math.min(210, Math.max(70, 162 + brightnessShift));
+        int b = Math.min(195, Math.max(60, 138 + brightnessShift));
+        g.setColor(new Color(r, gr, b));
+        g.fillOval(cx - faceW / 2, cy - faceH / 2, faceW, faceH);
+
+        // Eyes & eyebrows & nose & mouth for genuine structural contrast
+        g.setColor(new Color(48, 36, 30));
+        int eyeY = cy - (int) (10 * scale);
+        int eyeOffset = (int) (15 * scale);
+        g.fillOval(cx - eyeOffset - 5, eyeY, 10, 6);
+        g.fillOval(cx + eyeOffset - 5, eyeY, 10, 6);
+        g.setColor(new Color(145, 95, 82));
+        g.fillRect(cx - 3, cy - 2, 6, (int) (16 * scale));
+        g.setColor(new Color(150, 72, 72));
+        g.fillOval(cx - (int) (12 * scale), cy + (int) (20 * scale), (int) (24 * scale), 7);
         g.dispose();
+
+        if (mirror) {
+            BufferedImage flipped = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+            Graphics2D fg = flipped.createGraphics();
+            fg.drawImage(img, w, 0, 0, h, 0, 0, w, h, null);
+            fg.dispose();
+            img = flipped;
+        }
+
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(img, "png", baos);
         return "data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
@@ -71,21 +110,29 @@ class InstantDriverFaceCheckInTest {
     }
 
     @Test
-    @DisplayName("Check-in khuôn mặt thành công cho Tài xế Hỏa tốc mà không cần bưu cục")
-    void instantDriverCheckIn_MatchedFace_SucceedsWithoutWarehouse() throws Exception {
-        String img = createSolidImageBase64(new Color(30, 80, 160));
+    @DisplayName("Check-in eKYC khuôn mặt thành công (kể cả camera trước lật gương) mà không cần bưu cục")
+    void instantDriverCheckIn_LiveEkycWithMirror_SucceedsWithoutWarehouse() throws Exception {
+        String baseline = createSyntheticFaceBase64(0, 1.0, 0, false);
+        String frame0 = createSyntheticFaceBase64(0, 1.0, 6, true);
+        String frame1 = createSyntheticFaceBase64(-10, 1.0, 5, true);
+        String frame2 = createSyntheticFaceBase64(10, 1.08, 4, true);
+
+        LivenessChallengeResponse challenge = attendanceService.issueLivenessChallenge(101L);
+
         when(userRepository.findById(101L)).thenReturn(Optional.of(instantDriverUser(101L)));
         when(attendanceRepository.findByUserIdAndWorkDate(eq(101L), any(LocalDate.class)))
                 .thenReturn(Optional.empty());
         when(faceProfileRepository.findByUserId(101L)).thenReturn(Optional.of(
-                EmployeeFaceProfile.builder().userId(101L).facePhotoUrl(img).build()
+                EmployeeFaceProfile.builder().userId(101L).facePhotoUrl(baseline).build()
         ));
         when(attendanceRepository.save(any(AttendanceRecord.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CheckInRequest req = new CheckInRequest();
-        req.setLat(21.0285);
-        req.setLng(105.8542);
-        req.setPhotoBase64(img);
+        req.setLat(20.9763);
+        req.setLng(105.7629);
+        req.setPhotoBase64(frame0);
+        req.setLivenessChallengeId(challenge.getChallengeId());
+        req.setLivenessFrames(List.of(frame0, frame1, frame2));
 
         AttendanceResponse res = attendanceService.instantDriverCheckIn(req, 101L);
 
@@ -97,17 +144,130 @@ class InstantDriverFaceCheckInTest {
     }
 
     @Test
+    @DisplayName("Check-in Shopee 2 bước thành công ngay cả khi góc khung hình lệch nhẹ")
+    void instantDriverCheckIn_ShopeeTwoStepShiftedFraming_Succeeds() throws Exception {
+        String baseline = createSyntheticFaceBase64(0, 1.0, 0, false);
+        String frame0 = createSyntheticFaceBase64(6, 1.08, 8, true);
+        String frame1 = createSyntheticFaceBase64(-10, 1.05, 6, true);
+
+        LivenessChallengeResponse challenge = attendanceService.issueLivenessChallenge(105L);
+        assertEquals(2, challenge.getSteps().size());
+
+        when(userRepository.findById(105L)).thenReturn(Optional.of(instantDriverUser(105L)));
+        when(attendanceRepository.findByUserIdAndWorkDate(eq(105L), any(LocalDate.class)))
+                .thenReturn(Optional.empty());
+        when(faceProfileRepository.findByUserId(105L)).thenReturn(Optional.of(
+                EmployeeFaceProfile.builder().userId(105L).facePhotoUrl(baseline).build()
+        ));
+        when(attendanceRepository.save(any(AttendanceRecord.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CheckInRequest req = new CheckInRequest();
+        req.setLat(20.9763);
+        req.setLng(105.7629);
+        req.setPhotoBase64(frame0);
+        req.setLivenessChallengeId(challenge.getChallengeId());
+        req.setLivenessFrames(List.of(frame0, frame1));
+
+        AttendanceResponse res = attendanceService.instantDriverCheckIn(req, 105L);
+        assertNotNull(res);
+        assertTrue(Boolean.TRUE.equals(res.getIsFaceMatched()));
+        assertEquals("CHECKED_IN", res.getStatus());
+    }
+
+    @Test
+    @DisplayName("Check-in khuôn mặt trong điều kiện hơi thiếu sáng vẫn khớp chính chủ nhờ bù sáng Gamma")
+    void instantDriverCheckIn_DimLowLightCondition_MatchesBaselineFace() throws Exception {
+        String baseline = createSyntheticFaceBase64(0, 1.0, 10, false);
+        String dimFrame0 = createSyntheticFaceBase64(2, 1.02, -108, true);
+        String dimFrame1 = createSyntheticFaceBase64(-10, 1.02, -105, true);
+
+        LivenessChallengeResponse challenge = attendanceService.issueLivenessChallenge(106L);
+
+        when(userRepository.findById(106L)).thenReturn(Optional.of(instantDriverUser(106L)));
+        when(attendanceRepository.findByUserIdAndWorkDate(eq(106L), any(LocalDate.class)))
+                .thenReturn(Optional.empty());
+        when(faceProfileRepository.findByUserId(106L)).thenReturn(Optional.of(
+                EmployeeFaceProfile.builder().userId(106L).facePhotoUrl(baseline).build()
+        ));
+        when(attendanceRepository.save(any(AttendanceRecord.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CheckInRequest req = new CheckInRequest();
+        req.setLat(20.9763);
+        req.setLng(105.7629);
+        req.setPhotoBase64(dimFrame0);
+        req.setLivenessChallengeId(challenge.getChallengeId());
+        req.setLivenessFrames(List.of(dimFrame0, dimFrame1));
+
+        AttendanceResponse res = attendanceService.instantDriverCheckIn(req, 106L);
+        assertNotNull(res);
+        assertTrue(Boolean.TRUE.equals(res.getIsFaceMatched()));
+        assertEquals("CHECKED_IN", res.getStatus());
+    }
+
+    @Test
+    @DisplayName("Từ chối Check-in nếu gửi ảnh đơn lẻ không qua thử thách eKYC 3 bước")
+    void instantDriverCheckIn_SingleStaticPhotoWithoutLiveness_ThrowsBadRequest() throws Exception {
+        String img = createSyntheticFaceBase64(0, 1.0, 0, false);
+        when(userRepository.findById(101L)).thenReturn(Optional.of(instantDriverUser(101L)));
+        when(attendanceRepository.findByUserIdAndWorkDate(eq(101L), any(LocalDate.class)))
+                .thenReturn(Optional.empty());
+        when(faceProfileRepository.findByUserId(101L)).thenReturn(Optional.of(
+                EmployeeFaceProfile.builder().userId(101L).facePhotoUrl(img).build()
+        ));
+
+        CheckInRequest req = new CheckInRequest();
+        req.setLat(20.9763);
+        req.setLng(105.7629);
+        req.setPhotoBase64(img);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> attendanceService.instantDriverCheckIn(req, 101L));
+        assertTrue(ex.getReason().contains("eKYC"));
+        verify(attendanceRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Từ chối Check-in khi giữ ảnh tĩnh / ảnh cũ trước camera (không có cử động giữa 3 bước)")
+    void instantDriverCheckIn_StaticPhotoStillAcrossFrames_RejectedAsSpoof() throws Exception {
+        String baseline = createSyntheticFaceBase64(0, 1.0, 0, false);
+        String still0 = createSyntheticFaceBase64(0, 1.0, 2, false);
+        String still1 = createSyntheticFaceBase64(0, 1.0, 4, false);
+        String still2 = createSyntheticFaceBase64(0, 1.0, 6, false);
+
+        LivenessChallengeResponse challenge = attendanceService.issueLivenessChallenge(104L);
+
+        when(userRepository.findById(104L)).thenReturn(Optional.of(instantDriverUser(104L)));
+        when(attendanceRepository.findByUserIdAndWorkDate(eq(104L), any(LocalDate.class)))
+                .thenReturn(Optional.empty());
+        when(faceProfileRepository.findByUserId(104L)).thenReturn(Optional.of(
+                EmployeeFaceProfile.builder().userId(104L).facePhotoUrl(baseline).build()
+        ));
+
+        CheckInRequest req = new CheckInRequest();
+        req.setLat(20.9763);
+        req.setLng(105.7629);
+        req.setPhotoBase64(still0);
+        req.setLivenessChallengeId(challenge.getChallengeId());
+        req.setLivenessFrames(List.of(still0, still1, still2));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> attendanceService.instantDriverCheckIn(req, 104L));
+        assertTrue(ex.getReason().contains("đứng yên") || ex.getReason().contains("quay mặt"));
+        verify(attendanceRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Từ chối Check-in khi tài xế chưa được Admin đăng ký ảnh FaceID mẫu")
     void instantDriverCheckIn_MissingFaceProfile_ThrowsBadRequest() throws Exception {
-        String img = createSolidImageBase64(new Color(30, 80, 160));
+        String img = createSyntheticFaceBase64(0, 1.0, 0, false);
         when(userRepository.findById(102L)).thenReturn(Optional.of(instantDriverUser(102L)));
         when(attendanceRepository.findByUserIdAndWorkDate(eq(102L), any(LocalDate.class)))
                 .thenReturn(Optional.empty());
         when(faceProfileRepository.findByUserId(102L)).thenReturn(Optional.empty());
 
         CheckInRequest req = new CheckInRequest();
-        req.setLat(21.0285);
-        req.setLng(105.8542);
+        req.setLat(20.9763);
+        req.setLng(105.7629);
         req.setPhotoBase64(img);
 
         assertThrows(ResponseStatusException.class, () -> attendanceService.instantDriverCheckIn(req, 102L));
@@ -117,22 +277,22 @@ class InstantDriverFaceCheckInTest {
     @Test
     @DisplayName("Bắt buộc xác thực lại khuôn mặt mỗi lần bật nhận đơn dù đã check-in trước đó trong ngày")
     void instantDriverCheckIn_RepeatedSameDay_StillVerifiesFaceAndRejectsMismatch() throws Exception {
-        String sampleFace = createSolidImageBase64(new Color(20, 40, 120));
+        String sampleFace = createSyntheticFaceBase64(0, 1.0, 0, false);
 
-        // Create an inverted dark-center / bright-checker pattern so similarity is well below threshold
-        BufferedImage diffImg = new BufferedImage(80, 80, BufferedImage.TYPE_INT_RGB);
+        BufferedImage diffImg = new BufferedImage(160, 160, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = diffImg.createGraphics();
-        g.setColor(Color.WHITE);
-        g.fillRect(0, 0, 80, 80);
-        g.setColor(Color.BLACK);
-        g.fillRect(20, 20, 40, 40);
-        for (int y = 0; y < 80; y += 8) {
-            g.fillRect(y % 16, y, 40, 4);
-        }
+        g.setColor(new Color(45, 50, 60));
+        g.fillRect(0, 0, 160, 160);
+        g.setColor(new Color(220, 210, 190));
+        g.fillRect(20, 20, 50, 110);
         g.dispose();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(diffImg, "png", baos);
-        String differentFace = "data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
+        String different0 = "data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
+        String different1 = createSyntheticFaceBase64(-10, 1.0, -25, false);
+        String different2 = createSyntheticFaceBase64(10, 1.1, -25, false);
+
+        LivenessChallengeResponse challenge = attendanceService.issueLivenessChallenge(103L);
 
         AttendanceRecord earlierRecord = AttendanceRecord.builder()
                 .id(50L)
@@ -150,9 +310,11 @@ class InstantDriverFaceCheckInTest {
         ));
 
         CheckInRequest req = new CheckInRequest();
-        req.setLat(21.0285);
-        req.setLng(105.8542);
-        req.setPhotoBase64(differentFace);
+        req.setLat(20.9763);
+        req.setLng(105.7629);
+        req.setPhotoBase64(different0);
+        req.setLivenessChallengeId(challenge.getChallengeId());
+        req.setLivenessFrames(List.of(different0, different1, different2));
 
         assertThrows(ResponseStatusException.class, () -> attendanceService.instantDriverCheckIn(req, 103L));
         verify(attendanceRepository, never()).save(any());

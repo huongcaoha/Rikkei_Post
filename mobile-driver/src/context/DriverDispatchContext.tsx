@@ -7,22 +7,41 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { router } from 'expo-router';
 import * as Location from 'expo-location';
-import { applyWsEventToActiveOrder } from '../services/driverAppHelpers';
+import * as Notifications from 'expo-notifications';
+import {
+  claimWaitingOrder,
+  extractApiErrorMessage,
+  getActiveInstantDriverOrder,
+  getWaitingOrders,
+} from '../services/api';
+import {
+  dismissIncomingOrderNotification,
+  setupOrderNotificationsChannel,
+  showIncomingOrderNotification,
+  startBackgroundDispatchTracking,
+  stopBackgroundDispatchTracking,
+} from '../services/backgroundDispatchTask';
+import {
+  applyWsEventToActiveOrder,
+  isDriverCancelLockedNow,
+  mapHistoryOrderToActiveOrder,
+} from '../services/driverAppHelpers';
 import {
   initialOfferState,
   offerReducer,
   OfferState,
 } from '../services/instantOrderLogic';
+import { startOrderRingtone, stopOrderRingtone } from '../services/orderRingtone';
 import {
   getAccessToken,
   getActiveOrder,
   saveActiveOrder,
 } from '../services/tokenStorage';
 import { driverWsClient, WsConnectionStatus } from '../services/wsClient';
-import { ActiveInstantOrder, DriverLocation, OrderOfferPayload } from '../types';
+import { ActiveInstantOrder, DriverLocation, OrderOfferPayload, WaitingOrderSummary } from '../types';
 import { useAuth } from './AuthContext';
 
 const DEFAULT_FALLBACK_LOCATION: DriverLocation = {
@@ -38,12 +57,19 @@ interface DriverDispatchContextValue {
   location: DriverLocation;
   offerState: OfferState;
   activeOrder: ActiveInstantOrder | null;
+  waitingOrders: WaitingOrderSummary[];
+  loadingWaitingOrders: boolean;
+  claimingOrderId: number | null;
   toggleOnline: () => Promise<void>;
   acceptCurrentOffer: () => void;
   rejectCurrentOffer: () => void;
   dismissOfferResult: () => void;
   setActiveOrderState: (order: ActiveInstantOrder | null) => Promise<void>;
   refreshLocationOnce: () => Promise<DriverLocation>;
+  refreshWaitingOrders: (locOverride?: DriverLocation) => Promise<void>;
+  syncActiveOrder: () => Promise<void>;
+  forceOffline: () => void;
+  claimOrder: (orderId: number) => Promise<boolean>;
 }
 
 const DriverDispatchContext = createContext<DriverDispatchContextValue | null>(null);
@@ -51,7 +77,7 @@ const DriverDispatchContext = createContext<DriverDispatchContextValue | null>(n
 export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { isApprovedDriver } = useAuth();
+  const { user, isApprovedDriver, refreshUser } = useAuth();
   const [isOnline, setIsOnline] = useState(false);
   const [isTogglingOnline, setIsTogglingOnline] = useState(false);
   const [hasRealGps, setHasRealGps] = useState(false);
@@ -60,6 +86,9 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
   const [location, setLocation] = useState<DriverLocation>(DEFAULT_FALLBACK_LOCATION);
   const [offerState, dispatchOffer] = useReducer(offerReducer, initialOfferState);
   const [activeOrder, setActiveOrder] = useState<ActiveInstantOrder | null>(null);
+  const [waitingOrders, setWaitingOrders] = useState<WaitingOrderSummary[]>([]);
+  const [loadingWaitingOrders, setLoadingWaitingOrders] = useState(false);
+  const [claimingOrderId, setClaimingOrderId] = useState<number | null>(null);
 
   const lastOfferRef = useRef<OrderOfferPayload | null>(null);
   lastOfferRef.current = offerState.offer;
@@ -87,6 +116,10 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
       setIsTogglingOnline(false);
       setIsOnline(false);
       setHasRealGps(false);
+      setWaitingOrders([]);
+      stopOrderRingtone();
+      void dismissIncomingOrderNotification();
+      void stopBackgroundDispatchTracking();
       driverWsClient.disconnect();
       dispatchOffer({ type: 'RESET' });
       setActiveOrder(null);
@@ -97,6 +130,106 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
     setActiveOrder(order);
     await saveActiveOrder(order);
   }, []);
+
+  const forceOffline = useCallback(() => {
+    if (toggleTimeoutRef.current) {
+      clearTimeout(toggleTimeoutRef.current);
+      toggleTimeoutRef.current = null;
+    }
+    const cur = locationRef.current;
+    driverWsClient.sendGpsPing(cur.lat, cur.lng, false);
+    setIsOnline(false);
+    setIsTogglingOnline(false);
+    stopOrderRingtone();
+    void dismissIncomingOrderNotification();
+    void stopBackgroundDispatchTracking();
+    driverWsClient.disconnect();
+  }, []);
+
+  const syncActiveOrder = useCallback(async () => {
+    if (!isApprovedDriver) return;
+    try {
+      const serverOrder = await getActiveInstantDriverOrder();
+      const mapped = mapHistoryOrderToActiveOrder(serverOrder);
+      await setActiveOrderState(mapped);
+    } catch {
+      // Keep local activeOrder on transient offline error
+    }
+  }, [isApprovedDriver, setActiveOrderState]);
+
+  useEffect(() => {
+    if (isApprovedDriver) {
+      void syncActiveOrder();
+    }
+  }, [isApprovedDriver, syncActiveOrder]);
+
+  const refreshWaitingOrders = useCallback(
+    async (locOverride?: DriverLocation) => {
+      if (!isApprovedDriver) return;
+      const targetLoc = locOverride || locationRef.current;
+      setLoadingWaitingOrders(true);
+      try {
+        const list = await getWaitingOrders(targetLoc.lat, targetLoc.lng, 50);
+        setWaitingOrders(list);
+      } catch {
+        // Keep previous list on transient network failure
+      } finally {
+        setLoadingWaitingOrders(false);
+      }
+    },
+    [isApprovedDriver]
+  );
+
+  const claimOrder = useCallback(
+    async (orderId: number): Promise<boolean> => {
+      if (!isApprovedDriver || claimingOrderId !== null) return false;
+      setClaimingOrderId(orderId);
+      try {
+        const res = await claimWaitingOrder(orderId);
+        const raw = (res.offer || res.order) as Record<string, unknown> | undefined;
+        if (raw) {
+          const picked: ActiveInstantOrder = {
+            orderId: Number(raw.orderId || orderId),
+            trackingCode: String(raw.trackingCode || ''),
+            pickupAddress: String(raw.pickupAddress || raw.senderAddress || ''),
+            pickupLat: Number(raw.pickupLat || raw.senderLat || 0),
+            pickupLng: Number(raw.pickupLng || raw.senderLng || 0),
+            dropoffAddress: String(raw.dropoffAddress || raw.receiverAddress || ''),
+            dropoffLat: Number(raw.dropoffLat || raw.receiverLat || 0),
+            dropoffLng: Number(raw.dropoffLng || raw.receiverLng || 0),
+            senderName: raw.senderName ? String(raw.senderName) : undefined,
+            senderPhone: raw.senderPhone ? String(raw.senderPhone) : undefined,
+            receiverName: raw.receiverName ? String(raw.receiverName) : undefined,
+            receiverPhone: raw.receiverPhone ? String(raw.receiverPhone) : undefined,
+            itemName: raw.itemName ? String(raw.itemName) : undefined,
+            actualWeightGram: raw.actualWeightGram ? Number(raw.actualWeightGram) : undefined,
+            distanceKm: Number(raw.distanceKm || 0),
+            shippingFee: Number(raw.shippingFee || 0),
+            codAmount: Number(raw.codAmount || 0),
+            paymentParty: raw.paymentParty ? String(raw.paymentParty) : 'RECEIVER',
+            driverCommissionAmount: Number(raw.driverCommissionAmount || 0),
+            driverNetAmount: Number(raw.driverNetAmount || 0),
+            paymentMethod: String(raw.paymentMethod || 'CASH'),
+            status: 'ASSIGNED',
+            assignedAt: new Date().toISOString(),
+          };
+          await setActiveOrderState(picked);
+        }
+        setWaitingOrders((prev) => prev.filter((o) => o.orderId !== orderId));
+        return true;
+      } catch (err) {
+        Alert.alert(
+          'Không thể nhận đơn chờ',
+          extractApiErrorMessage(err, 'Đơn hàng đã được tài xế khác nhận hoặc số dư ví không đủ.')
+        );
+        void refreshWaitingOrders();
+        return false;
+      } finally {
+        setClaimingOrderId(null);
+      }
+    },
+    [isApprovedDriver, claimingOrderId, setActiveOrderState, refreshWaitingOrders]
+  );
 
   const applyNewGpsPosition = useCallback((lat: number, lng: number) => {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
@@ -223,7 +356,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
   useEffect(() => {
     const unsubStatus = driverWsClient.onStatusChange((status) => {
       setWsStatus(status);
-      if (status === 'CONNECTED' && isOnline) {
+      if (status === 'CONNECTED' && isOnlineRef.current) {
         if (toggleTimeoutRef.current) {
           clearTimeout(toggleTimeoutRef.current);
           toggleTimeoutRef.current = null;
@@ -231,7 +364,13 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         setIsTogglingOnline(false);
         const cur = locationRef.current;
         driverWsClient.sendGpsPing(cur.lat, cur.lng, true);
-      } else if (status === 'DISCONNECTED' && !isOnline) {
+        void refreshLocationOnce().then((fresh) => {
+          if (isOnlineRef.current && driverWsClient.getStatus() === 'CONNECTED') {
+            driverWsClient.sendGpsPing(fresh.lat, fresh.lng, true);
+            void refreshWaitingOrders(fresh);
+          }
+        });
+      } else if (status === 'DISCONNECTED' && !isOnlineRef.current) {
         if (toggleTimeoutRef.current) {
           clearTimeout(toggleTimeoutRef.current);
           toggleTimeoutRef.current = null;
@@ -241,10 +380,20 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
     });
 
     const unsubMsg = driverWsClient.onMessage((msg) => {
-      if (msg.type === 'ORDER_OFFER') {
-        dispatchOffer({ type: 'OFFER_RECEIVED', payload: msg.payload });
+      if (msg.type === 'WAITING_ORDERS_UPDATED') {
+        void refreshWaitingOrders();
+      } else if (msg.type === 'ORDER_OFFER') {
+        dispatchOffer({ type: 'OFFER_RECEIVED', payload: msg.payload, nowMs: Date.now() });
+        if (AppState.currentState === 'active') {
+          try {
+            router.push('/(tabs)/radar');
+          } catch {
+            // Ignore navigation race during boot
+          }
+        }
       } else if (msg.type === 'OFFER_EXPIRED') {
         dispatchOffer({ type: 'EXPIRE', orderId: msg.orderId });
+        void refreshWaitingOrders();
       } else if (msg.type === 'OFFER_CONFIRMED') {
         const result = applyWsEventToActiveOrder(
           activeOrderRef.current,
@@ -260,20 +409,16 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         }
         if (result.changed && result.nextOrder) {
           setActiveOrderState(result.nextOrder);
-          if (result.autoAssigned) {
-            Alert.alert(
-              'Đã nhận đơn Hỏa tốc tự động',
-              `Đơn #${result.nextOrder.trackingCode} trong khu vực vừa được gán cho bạn.`,
-              [
-                {
-                  text: 'Xem đơn ngay',
-                  onPress: () => router.push('/(tabs)/active-order'),
-                },
-                { text: 'Đóng', style: 'cancel' },
-              ]
-            );
-          }
+          setWaitingOrders((prev) => prev.filter((o) => o.orderId !== msg.orderId));
         }
+      } else if (msg.type === 'DRIVER_LOCKED') {
+        forceOffline();
+        void setActiveOrderState(null);
+        void refreshUser();
+        Alert.alert(
+          'Tài khoản tạm khóa đến hết ngày',
+          msg.reason || 'Bạn đã hủy đơn lần thứ 6 trong ngày. Hệ thống sẽ tự động mở lại vào ngày mai.'
+        );
       } else if (msg.type === 'OFFER_FAILED') {
         dispatchOffer({
           type: 'FAILED',
@@ -296,6 +441,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
             result.cancelReason || 'Shop đã hủy đơn hàng này.'
           );
         }
+        void refreshWaitingOrders();
       }
     });
 
@@ -303,39 +449,109 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
       unsubStatus();
       unsubMsg();
     };
-  }, [isOnline, setActiveOrderState]);
+  }, [setActiveOrderState, refreshLocationOnce, refreshWaitingOrders, forceOffline, refreshUser]);
 
-  // 1s countdown ticker while an offer is open
+  // Ringtone + high-priority notification loop while an incoming ORDER_OFFER is active
+  useEffect(() => {
+    if (offerState.status === 'OFFERING' && offerState.offer) {
+      void startOrderRingtone();
+      void showIncomingOrderNotification(offerState.offer);
+    } else {
+      stopOrderRingtone();
+      void dismissIncomingOrderNotification();
+    }
+  }, [offerState.status, offerState.offer?.orderId]);
+
+  useEffect(() => {
+    return () => {
+      stopOrderRingtone();
+    };
+  }, []);
+
+  // Route to Radar when tapping an incoming order notification
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response?.notification?.request?.content?.data as { orderId?: unknown } | undefined;
+      if (data?.orderId) {
+        try {
+          router.push('/(tabs)/radar');
+        } catch {
+          // Ignore
+        }
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
+  // Re-sync countdown clock & WebSocket when waking from screen-off / background
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        dispatchOffer({ type: 'SYNC_CLOCK', nowMs: Date.now() });
+        if (isOnlineRef.current && isApprovedDriver) {
+          void getAccessToken().then((token) => {
+            if (token && driverWsClient.getStatus() !== 'CONNECTED') {
+              driverWsClient.connect(token);
+            }
+          });
+          void refreshLocationOnce().then((loc) => {
+            driverWsClient.sendGpsPing(loc.lat, loc.lng, true);
+            void refreshWaitingOrders(loc);
+          });
+        }
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [isApprovedDriver, refreshLocationOnce, refreshWaitingOrders]);
+
+  // Accurate 1s countdown ticker (auto-catches up via wall-clock if backgrounded/screen-off)
   useEffect(() => {
     if (offerState.status !== 'OFFERING') return;
+    let lastTickMs = Date.now();
     const timer = setInterval(() => {
-      dispatchOffer({ type: 'TICK' });
+      const nowMs = Date.now();
+      if (nowMs - lastTickMs >= 1500) {
+        dispatchOffer({ type: 'SYNC_CLOCK', nowMs });
+      } else {
+        dispatchOffer({ type: 'TICK' });
+      }
+      lastTickMs = nowMs;
     }, 1000);
     return () => clearInterval(timer);
   }, [offerState.status]);
 
-  // Send GPS_PING every 5 seconds while driver is online
+  // Send GPS_PING continuously every 3s and refresh waiting orders every 9s while online
   useEffect(() => {
     if (!isOnline || !isApprovedDriver) return;
 
     let cancelled = false;
+    let tickCount = 0;
     const sendPing = async () => {
       const loc = await refreshLocationOnce();
       if (!cancelled) {
         driverWsClient.sendGpsPing(loc.lat, loc.lng, true);
+        if (tickCount % 3 === 0) {
+          void refreshWaitingOrders(loc);
+        }
+        tickCount += 1;
       }
     };
 
-    sendPing();
+    void sendPing();
     const interval = setInterval(() => {
-      sendPing();
-    }, 5000);
+      void sendPing();
+    }, 3000);
 
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [isOnline, isApprovedDriver, refreshLocationOnce]);
+  }, [isOnline, isApprovedDriver, refreshLocationOnce, refreshWaitingOrders]);
 
   const toggleOnline = useCallback(async () => {
     if (!isApprovedDriver) return;
@@ -350,8 +566,20 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         const cur = locationRef.current;
         driverWsClient.sendGpsPing(cur.lat, cur.lng, false);
         setIsOnline(false);
+        stopOrderRingtone();
+        void dismissIncomingOrderNotification();
+        void stopBackgroundDispatchTracking();
         driverWsClient.disconnect();
         setIsTogglingOnline(false);
+        return;
+      }
+
+      if (isDriverCancelLockedNow(user?.driverCancelLockedUntil)) {
+        setIsTogglingOnline(false);
+        Alert.alert(
+          'Tài khoản đang tạm khóa nhận đơn',
+          'Bạn đã hủy quá 5 đơn trong ngày. Tài khoản sẽ tự mở khóa lại vào 00:00 ngày mai.'
+        );
         return;
       }
 
@@ -361,6 +589,8 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         return;
       }
       await refreshLocationOnce();
+      await setupOrderNotificationsChannel();
+      await startBackgroundDispatchTracking();
       setIsOnline(true);
       driverWsClient.connect(token);
 
@@ -406,12 +636,19 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         location,
         offerState,
         activeOrder,
+        waitingOrders,
+        loadingWaitingOrders,
+        claimingOrderId,
         toggleOnline,
         acceptCurrentOffer,
         rejectCurrentOffer,
         dismissOfferResult,
         setActiveOrderState,
         refreshLocationOnce,
+        refreshWaitingOrders,
+        syncActiveOrder,
+        forceOffline,
+        claimOrder,
       }}
     >
       {children}

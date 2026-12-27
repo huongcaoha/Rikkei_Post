@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """
 Script sinh tài liệu Đặc tả Yêu cầu Phần mềm (SRS) chuyên nghiệp cho dự án Rikkei Post.
-Tạo ra file Tai_Lieu_Dac_Ta_SRS.docx chuẩn nhận diện Rikkei Education / Doanh nghiệp Logistics.
-Phiên bản 3.5.0 Enterprise Comprehensive Release
+Tạo đồng bộ file Tai_Lieu_Dac_Ta_SRS.docx tại thư mục gốc và documents/Tai_Lieu_Dac_Ta_SRS.docx.
+Phiên bản 4.0.0 Enterprise Unified Release (Hub-and-Spoke & On-Demand Instant Delivery Platform)
 Tác giả: Nguyễn Công Hưởng
 """
 
 import os
 import re
-import sys
+import shutil
 import docx
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -16,10 +16,12 @@ from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
+
 def set_cell_background(cell, fill_hex):
     tcPr = cell._tc.get_or_add_tcPr()
     shd = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>')
     tcPr.append(shd)
+
 
 def set_cell_margins(cell, top=120, bottom=120, left=160, right=160):
     tcPr = cell._tc.get_or_add_tcPr()
@@ -30,6 +32,7 @@ def set_cell_margins(cell, top=120, bottom=120, left=160, right=160):
         node.set(qn('w:type'), 'dxa')
         tcMar.append(node)
     tcPr.append(tcMar)
+
 
 def set_table_borders(table, color="D3D3D3", sz="4", val="single"):
     tblPr = table._tbl.tblPr
@@ -45,6 +48,7 @@ def set_table_borders(table, color="D3D3D3", sz="4", val="single"):
     ''')
     tblPr.append(borders)
 
+
 def set_callout_borders(table, border_color="1F4E78"):
     tblPr = table._tbl.tblPr
     borders = parse_xml(f'''
@@ -58,6 +62,7 @@ def set_callout_borders(table, border_color="1F4E78"):
         </w:tblBorders>
     ''')
     tblPr.append(borders)
+
 
 def add_styled_inline(paragraph, text):
     pattern = re.compile(r'(\*\*.*?\*\*|`.*?`|\*.*?\*)')
@@ -86,6 +91,7 @@ def add_styled_inline(paragraph, text):
             run.font.name = 'Calibri'
             run.font.color.rgb = RGBColor(0x26, 0x26, 0x26)
 
+
 def add_h1(doc, text):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(18)
@@ -95,8 +101,9 @@ def add_h1(doc, text):
     run.font.name = 'Calibri'
     run.font.size = Pt(15)
     run.font.bold = True
-    run.font.color.rgb = RGBColor(0x1F, 0x4E, 0x78) # Navy Blue
+    run.font.color.rgb = RGBColor(0x1F, 0x4E, 0x78)
     return p
+
 
 def add_h2(doc, text):
     p = doc.add_paragraph()
@@ -107,8 +114,9 @@ def add_h2(doc, text):
     run.font.name = 'Calibri'
     run.font.size = Pt(13)
     run.font.bold = True
-    run.font.color.rgb = RGBColor(0x2E, 0x75, 0xB6) # Steel Blue
+    run.font.color.rgb = RGBColor(0x2E, 0x75, 0xB6)
     return p
+
 
 def add_h3(doc, text):
     p = doc.add_paragraph()
@@ -122,6 +130,7 @@ def add_h3(doc, text):
     run.font.color.rgb = RGBColor(0x1F, 0x4E, 0x78)
     return p
 
+
 def add_para(doc, text):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(0)
@@ -129,6 +138,7 @@ def add_para(doc, text):
     p.paragraph_format.line_spacing = 1.15
     add_styled_inline(p, text)
     return p
+
 
 def add_bullet(doc, text, level=0):
     p = doc.add_paragraph(style='List Bullet')
@@ -139,11 +149,12 @@ def add_bullet(doc, text, level=0):
     add_styled_inline(p, text)
     return p
 
+
 def add_callout(doc, title, text, kind="INFO"):
     table = doc.add_table(rows=1, cols=1)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
-    
+
     color_map = {
         "INFO": ("1F4E78", "F0F4F8"),
         "WARNING": ("D97706", "FFFBEB"),
@@ -151,12 +162,12 @@ def add_callout(doc, title, text, kind="INFO"):
         "SUCCESS": ("16A34A", "F0FDF4"),
     }
     border_col, bg_col = color_map.get(kind, ("1F4E78", "F0F4F8"))
-    
+
     set_callout_borders(table, border_col)
     cell = table.cell(0, 0)
     set_cell_background(cell, bg_col)
     set_cell_margins(cell, top=140, bottom=140, left=180, right=180)
-    
+
     p = cell.paragraphs[0]
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(3)
@@ -172,12 +183,13 @@ def add_callout(doc, title, text, kind="INFO"):
         r_title.font.color.rgb = RGBColor(0x16, 0xA3, 0x4A)
     else:
         r_title.font.color.rgb = RGBColor(0x1F, 0x4E, 0x78)
-        
+
     add_styled_inline(p, text)
-    
+
     p_after = doc.add_paragraph()
     p_after.paragraph_format.space_before = Pt(0)
     p_after.paragraph_format.space_after = Pt(3)
+
 
 def add_code_block(doc, code_str):
     table = doc.add_table(rows=1, cols=1)
@@ -186,7 +198,7 @@ def add_code_block(doc, code_str):
     cell = table.cell(0, 0)
     set_cell_background(cell, "F8F9FA")
     set_cell_margins(cell, top=120, bottom=120, left=180, right=180)
-    
+
     p = cell.paragraphs[0]
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(0)
@@ -195,18 +207,18 @@ def add_code_block(doc, code_str):
     run.font.name = 'Consolas'
     run.font.size = Pt(9.0)
     run.font.color.rgb = RGBColor(0x24, 0x29, 0x2E)
-    
+
     p_after = doc.add_paragraph()
     p_after.paragraph_format.space_before = Pt(0)
     p_after.paragraph_format.space_after = Pt(3)
+
 
 def add_table(doc, headers, data, col_widths=None):
     table = doc.add_table(rows=len(data) + 1, cols=len(headers))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
     set_table_borders(table, color="D3D3D3", sz="4", val="single")
-    
-    # Header Row
+
     hdr_cells = table.rows[0].cells
     for i, h in enumerate(headers):
         hdr_cells[i].text = ""
@@ -223,7 +235,6 @@ def add_table(doc, headers, data, col_widths=None):
         set_cell_margins(hdr_cells[i], top=120, bottom=120, left=140, right=140)
         hdr_cells[i].vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
-    # Data Rows
     for r_idx, row in enumerate(data):
         row_cells = table.rows[r_idx + 1].cells
         bg_col = "F8F9FA" if r_idx % 2 == 1 else "FFFFFF"
@@ -250,30 +261,29 @@ def add_table(doc, headers, data, col_widths=None):
     p_after.paragraph_format.space_before = Pt(0)
     p_after.paragraph_format.space_after = Pt(4)
 
+
 def build_srs_document():
     doc = docx.Document()
-    
+
     # 1. Page Setup - Margins 2cm (0.78 Inches)
     for section in doc.sections:
         section.top_margin = Inches(0.78)
         section.bottom_margin = Inches(0.78)
         section.left_margin = Inches(0.78)
         section.right_margin = Inches(0.78)
-        
-        # Header
+
         header = section.header
         hp = header.paragraphs[0]
         hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        hrun = hp.add_run("RIKKEI POST — HỆ THỐNG QUẢN LÝ BƯU CHÍNH & CHUYỂN PHÁT NHANH | SRS v3.5.0")
+        hrun = hp.add_run("RIKKEI POST — HỆ THỐNG BƯU CHÍNH HUB-AND-SPOKE & GIAO HÀNG HỎA TỐC | SRS v4.0.0")
         hrun.font.name = 'Calibri'
         hrun.font.size = Pt(8.5)
         hrun.font.color.rgb = RGBColor(0x88, 0x88, 0x88)
-        
-        # Footer
+
         footer = section.footer
         fp = footer.paragraphs[0]
         fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        frun = fp.add_run("Tài liệu Đặc tả Yêu cầu Phần mềm (SRS) — Bảo mật Nội bộ | Rikkei Education © 2026")
+        frun = fp.add_run("Tài liệu Đặc tả Yêu cầu Phần mềm (SRS v4.0.0) — Bảo mật Nội bộ | Rikkei Education © 2026")
         frun.font.name = 'Calibri'
         frun.font.size = Pt(8.5)
         frun.font.color.rgb = RGBColor(0x77, 0x77, 0x77)
@@ -295,15 +305,17 @@ def build_srs_document():
     p_proj.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_proj.paragraph_format.space_before = Pt(12)
     p_proj.paragraph_format.space_after = Pt(8)
-    r_proj = p_proj.add_run("DỰ ÁN NỀN TẢNG CHUỖI CUNG ỨNG VÀ BƯU CHÍNH THÔNG MINH\nRIKKEI POST (SMART EXPRESS LOGISTICS)")
+    r_proj = p_proj.add_run(
+        "NỀN TẢNG BƯU CHÍNH LIÊN TỈNH HUB-AND-SPOKE &\nGIAO HÀNG HỎA TỐC NỘI ĐÔ THỜI GIAN THỰC\nRIKKEI POST v4.0 (UNIFIED LOGISTICS PLATFORM)"
+    )
     r_proj.font.name = 'Calibri'
-    r_proj.font.size = Pt(17)
+    r_proj.font.size = Pt(16.5)
     r_proj.font.bold = True
-    r_proj.font.color.rgb = RGBColor(0xC0, 0x00, 0x00) # Brand Red
+    r_proj.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
 
     p_title = doc.add_paragraph()
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.space_before = Pt(16)
+    p_title.paragraph_format.space_before = Pt(14)
     p_title.paragraph_format.space_after = Pt(8)
     r_title = p_title.add_run("TÀI LIỆU ĐẶC TẢ YÊU CẦU PHẦN MỀM\n(SOFTWARE REQUIREMENTS SPECIFICATION - SRS)")
     r_title.font.name = 'Calibri'
@@ -313,26 +325,30 @@ def build_srs_document():
 
     p_sub = doc.add_paragraph()
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub.paragraph_format.space_after = Pt(28)
-    r_sub = p_sub.add_run("Đặc tả kiến trúc Hub-and-Spoke 3 chặng, Master Bagging, Kẹp chì Seal, Điều vận xe tải, Cổng tác nghiệp Bưu tá, Đối soát PayOS VietQR, Máy trạng thái Giao hàng & Chấm công FaceID AI")
+    p_sub.paragraph_format.space_after = Pt(22)
+    r_sub = p_sub.add_run(
+        "Đặc tả toàn diện Kiến trúc Polyglot Microservices (Java Spring Boot 4.1 + Go 1.23 Redis GEO + React 18 + React Native Expo SDK 58), "
+        "Điều phối Hỏa tốc Khóa bi quan 2 lớp, Đổ chuông nền 20s, Min cước 17.000đ & Surge Pricing, eKYC FaceID Liveness 2 bước, "
+        "Khiếu nại CSKH ROLE_SUPPORT, Hub-and-Spoke Master Bag/Seal, 3P Payroll, PayOS VietQR, 6 luồng AI/RAG, Cloudinary CDN & Cloudflare R2 DR"
+    )
     r_sub.font.name = 'Calibri'
-    r_sub.font.size = Pt(11)
+    r_sub.font.size = Pt(10.5)
     r_sub.font.italic = True
     r_sub.font.color.rgb = RGBColor(0x59, 0x59, 0x59)
 
-    # Metadata Box on Cover
     meta_table_headers = ["Thuộc tính thông tin", "Giá trị đặc tả"]
     meta_table_data = [
-        ["Tên dự án chính thức", "Rikkei Post - Smart Express Logistics & Supply Chain Platform"],
-        ["Mã định danh dự án", "RKP-LOGISTICS-ENTERPRISE-2026"],
-        ["Phiên bản tài liệu", "3.5.0 (Enterprise Comprehensive Release - Full Flow Verified)"],
+        ["Tên dự án chính thức", "Rikkei Post v4.0 — Unified Hub-and-Spoke & On-Demand Instant Delivery Platform"],
+        ["Mã định danh dự án", "RKP-LOGISTICS-UNIFIED-V4-2026"],
+        ["Phiên bản tài liệu", "4.0.0 (Enterprise Unified Release — Production Ready)"],
         ["Tiêu chuẩn kỹ thuật", "Tuân thủ IEEE Std 830-1998 & ISO/IEC/IEEE 29148:2018"],
-        ["Tác giả & Kiến trúc sư trưởng", "Nguyễn Công Hưởng (Lead Fullstack, Cloud & AI Architect)"],
-        ["Công nghệ chủ đạo", "Java 21 LTS, Spring Boot 4.1.x, Spring Data JPA (Code-First), React 18, Tailwind, AntD, PostgreSQL, Redis, Kafka"],
-        ["Ngày phát hành tài liệu", "27/11/2026"],
-        ["Tình trạng phê duyệt", "APPROVED & OFFICIALLY BASELINED FOR DEPLOYMENT"]
+        ["Tác giả & Kiến trúc sư trưởng", "Nguyễn Công Hưởng (Lead Fullstack, Mobile, Cloud & AI Architect)"],
+        ["Kiến trúc & Công nghệ", "Java 21 + Spring Boot 4.1, Go 1.23 (Redis GEO Dispatch), React 18 (39 pages), React Native Expo SDK 58 (11 screens), PostgreSQL 16 (56 Entities), Redis 7, Kafka 3.8 KRaft, Spring AI 2.0 RAG, Cloudinary & Cloudflare R2"],
+        ["Quy mô kiểm chứng mã nguồn", "56 JPA Entities | 37 REST Controllers | 54 Repositories | 13 RBAC Roles | 16 Go Files | 150+ JUnit + Go + 39 Jest Tests PASS"],
+        ["Ngày phát hành tài liệu", "27/12/2026"],
+        ["Tình trạng phê duyệt", "APPROVED & OFFICIALLY BASELINED FOR PRODUCTION & CUSTOMER SHOWCASE"]
     ]
-    add_table(doc, meta_table_headers, meta_table_data, [2.5, 4.3])
+    add_table(doc, meta_table_headers, meta_table_data, [2.4, 4.4])
 
     doc.add_page_break()
 
@@ -342,12 +358,13 @@ def build_srs_document():
     add_h1(doc, "LỊCH SỬ THAY ĐỔI TÀI LIỆU (DOCUMENT REVISION HISTORY)")
     rev_headers = ["Phiên bản", "Ngày", "Tác giả", "Mô tả thay đổi chi tiết"]
     rev_data = [
-        ["1.0.0", "20/11/2026", "Nguyễn Công Hưởng", "Khởi tạo tài liệu đặc tả SRS ban đầu cho 5 phân hệ MVP."],
-        ["2.0.0", "22/11/2026", "Nguyễn Công Hưởng", "Bổ sung phân hệ TMS Vận tải đường trục, Shipper App PWA và bằng chứng giao hàng điện tử POD."],
+        ["1.0.0", "20/11/2026", "Nguyễn Công Hưởng", "Khởi tạo tài liệu đặc tả SRS ban đầu cho 5 phân hệ bưu chính MVP."],
+        ["2.0.0", "22/11/2026", "Nguyễn Công Hưởng", "Bổ sung phân hệ TMS Vận tải đường trục, Shipper Portal và bằng chứng giao hàng điện tử POD."],
         ["3.0.0", "25/11/2026", "Nguyễn Công Hưởng", "Tích hợp quy trình Đóng bao Master Bag, Kẹp chì an ninh Seal, Tem nhãn nhiệt A6 và bộ quét mã vạch."],
-        ["3.5.0", "27/11/2026", "Nguyễn Công Hưởng", "Nâng cấp toàn diện: Quy tắc giao thất bại 3 lần (3-Strike Rule), quét nhập lại kho bưu cục AT_SORTING_HUB, khóa công nợ COD PayOS, cổng tác nghiệp tài xế quét Camera HTML5-QRCode, chấm công FaceID AI và quản lý kho vật tư."]
+        ["3.5.0", "27/11/2026", "Nguyễn Công Hưởng", "Bổ sung Quy tắc giao thất bại 3 lần (3-Strike Rule), khóa công nợ COD PayOS, chấm công FaceID AI, tính lương 3P và quản lý kho vật tư."],
+        ["4.0.0", "27/12/2026", "Nguyễn Công Hưởng", "Hợp nhất nền tảng Giao hàng Hỏa tốc Nội đô (Instant On-Demand Delivery): Vi dịch vụ Go Dispatch + Redis GEO, App Mobile Tài xế React Native Expo, Min cước 17.000đ + Surge Pricing, eKYC & FaceID Liveness 2 bước kiểu Shopee, Đổ chuông 20s & chạy ngầm tắt màn hình, Khóa bi quan 2 lớp (Redis SET NX + Postgres PESSIMISTIC_WRITE), Quy tắc hủy đơn 5 lần/đơn & khóa tài xế hủy >5 lần/ngày, Gọi 1 chạm Shop/Khách, Upload ảnh POD qua Base64 Kafka -> Cloudinary CDN, Khiếu nại Shop & Trung tâm CSKH ROLE_SUPPORT, 6 luồng AI/RAG."]
     ]
-    add_table(doc, rev_headers, rev_data, [0.9, 1.1, 1.7, 3.1])
+    add_table(doc, rev_headers, rev_data, [0.85, 1.05, 1.5, 3.4])
 
     # --------------------------------------------------------------------------
     # BẢNG THUẬT NGỮ & TỪ VIẾT TẮT (GLOSSARY & ACRONYMS)
@@ -355,22 +372,19 @@ def build_srs_document():
     add_h1(doc, "DANH MỤC THUẬT NGỮ & TỪ VIẾT TẮT (GLOSSARY & ACRONYMS)")
     glossary_headers = ["Thuật ngữ", "Tên đầy đủ (Tiếng Anh)", "Ý nghĩa và Định nghĩa nghiệp vụ"]
     glossary_data = [
-        ["SRS", "Software Requirements Specification", "Tài liệu đặc tả yêu cầu phần mềm xác lập tiêu chuẩn chức năng và kỹ thuật."],
-        ["Hub", "Central Sorting Hub", "Trung tâm khai thác và chia chọn bưu gửi quy mô lớn cấp vùng hoặc liên miền."],
-        ["Spoke", "Post Office / Transaction Point", "Bưu cục giao dịch cấp quận/huyện, điểm đầu tiếp nhận và điểm cuối phát hàng."],
-        ["Master Bag", "Consolidated Master Bag", "Bao tải tổng gom nhiều kiện hàng nhỏ lẻ cùng hướng đích để chống thất lạc và tối ưu bốc dỡ."],
-        ["Security Seal", "Tamper-Evident Security Seal", "Dây kẹp chì niêm phong có số hiệu độc nhất khóa miệng bao tải Master Bag."],
-        ["POD", "Proof of Delivery", "Bằng chứng giao hàng điện tử gồm chữ ký cảm ứng, ảnh hiện trường có GPS/giờ và mã OTP."],
-        ["COD", "Cash On Delivery", "Dịch vụ thu tiền hộ người bán khi phát hàng thành công cho người nhận."],
-        ["Routing Code", "Sorting Routing Code", "Mã định tuyến 3 cấp (Vùng-Tỉnh-Bưu cục, VD: `RKP-79-001`) để phân luồng hàng hóa tự động."],
-        ["Chute / Gate", "Sorting Chute / Gate ID", "Máng trượt hoặc cửa xuất hàng tương ứng với xe tải hoặc tuyến vận chuyển."],
-        ["Dispatch Order", "Linehaul Dispatch Order", "Lệnh điều vận chuyến xe tải vận chuyển các bao tải giữa bưu cục và kho Hub."],
-        ["TMS", "Transportation Management System", "Hệ thống quản lý và điều phối vận tải đường trục và chặng cuối."],
-        ["WMS", "Warehouse Management System", "Hệ thống quản lý kho bãi, chia chọn, đóng bao và lưu kho bưu gửi."],
-        ["Code-First ORM", "Code-First Object Relational Mapping", "Mô hình định nghĩa thực thể Java Class, Hibernate tự động sinh cấu trúc bảng PostgreSQL."],
-        ["PayOS VietQR", "Dynamic VietQR Payment Gateway", "Cổng thanh toán tạo mã QR ngân hàng động giúp người nhận chuyển khoản COD tức thì."]
+        ["Hub-and-Spoke", "Hub-and-Spoke Logistics Network", "Mô hình vận tải bưu chính gom hàng từ Bưu cục (Spoke) về Trung tâm chia chọn (Hub) để luân chuyển liên tỉnh."],
+        ["Instant Delivery", "On-Demand Point-to-Point Delivery", "Dịch vụ giao hàng hỏa tốc nội đô 1-2 giờ; gán trực tiếp từ Shop đến Tài xế xe máy hỏa tốc, bỏ qua trung chuyển bưu cục."],
+        ["Go Dispatch", "Go Spatial Dispatch Microservice", "Vi dịch vụ viết bằng Go 1.23 (`:8085`) sử dụng Redis GEO để tìm tài xế bán kính 3km, đẩy WebSocket và đếm ngược 20 giây."],
+        ["Pessimistic Lock", "Two-Layer Pessimistic Locking", "Cơ chế khóa bi quan 2 tầng (`Redis SET NX EX 30` + PostgreSQL `PESSIMISTIC_WRITE`) chống 2 tài xế nhận trùng 1 đơn trong cùng mili-giây."],
+        ["Surge Pricing", "Dynamic Weather/Holiday Pricing", "Cơ chế nhân hệ số phụ thu tự động theo khung giờ cao điểm, mưa bão, lễ Tết với mức cước sàn tối thiểu 17.000 VNĐ."],
+        ["Liveness FaceID", "2-Step Anti-Spoofing Face Check-in", "Xác thực sinh trắc học 2 bước (nhìn thẳng + quay nghiêng/nháy mắt) chống gian lận dùng ảnh tĩnh hoặc nhiều người chạy chung 1 tài khoản."],
+        ["Master Bag & Seal", "Consolidated Master Bag & Seal", "Bao tải tổng gom nhiều kiện con cùng kho đích, khóa miệng bao bằng dây chì niêm phong có mã `SEAL` độc nhất."],
+        ["POD", "Electronic Proof of Delivery", "Bằng chứng giao hàng điện tử (ảnh chụp thực tế upload qua Kafka lên Cloudinary CDN, chữ ký số, tọa độ GPS, OTP)."],
+        ["Instant COD", "Driver Cash-Advance COD", "Cơ chế COD hỏa tốc: Tài xế tự ứng tiền mặt cho Shop khi lấy hàng và thu lại của Khách nhận (cộng cước tùy bên trả cước)."],
+        ["PayOS VietQR", "NAPAS 24/7 Dynamic VietQR", "Cổng thanh toán tạo mã QR ngân hàng động và đối soát Webhook tự động cho nạp ví tài xế, thanh toán cước và nộp quỹ COD."],
+        ["3P Payroll", "Position - Person - Performance", "Cơ chế tính lương nhân sự bưu cục kết hợp Lương vị trí (P1), Thâm niên/Chứng chỉ (P2) và KPI sản lượng thực tế (P3)."]
     ]
-    add_table(doc, glossary_headers, glossary_data, [1.2, 2.2, 3.4])
+    add_table(doc, glossary_headers, glossary_data, [1.3, 2.1, 3.4])
 
     doc.add_page_break()
 
@@ -378,341 +392,243 @@ def build_srs_document():
     # CHƯƠNG 1: GIỚI THIỆU TỔNG QUAN (INTRODUCTION)
     # --------------------------------------------------------------------------
     add_h1(doc, "CHƯƠNG 1: GIỚI THIỆU TỔNG QUAN (INTRODUCTION)")
-    
+
     add_h2(doc, "1.1. Mục đích tài liệu (Purpose)")
-    add_para(doc, "Tài liệu Đặc tả Yêu cầu Phần mềm (SRS) này mô tả toàn diện, chi tiết và có hệ thống toàn bộ các yêu cầu nghiệp vụ, luồng tác nghiệp, yêu cầu chức năng, phi chức năng, kiến trúc kỹ thuật và cấu trúc cơ sở dữ liệu của nền tảng **Rikkei Post (Smart Express Logistics)**. Tài liệu đóng vai trò là kim chỉ nam kỹ thuật chuẩn mực cho các giai đoạn lập trình, kiểm thử nghiệm thu (UAT), bàn giao và triển khai vận hành thực tế.")
+    add_para(doc, "Tài liệu Đặc tả Yêu cầu Phần mềm (SRS v4.0.0) này quy định chuẩn mực, đầy đủ và chính xác 100% kiến trúc kỹ thuật, phân quyền 13 vai trò, quy trình nghiệp vụ toàn trình, cấu trúc 56 bảng thực thể cơ sở dữ liệu và tiêu chuẩn vận hành của nền tảng **Rikkei Post v4.0**. Tài liệu được đồng bộ trực tiếp với mã nguồn thực tế phục vụ công tác triển khai Production, kiểm thử tự động, đào tạo vận hành và trình bày giới thiệu sản phẩm cho khách hàng doanh nghiệp.")
 
-    add_h2(doc, "1.2. Phạm vi sản phẩm (Product Scope)")
-    add_para(doc, "**Rikkei Post** là hệ sinh thái phần mềm quản lý bưu chính và chuyển phát nhanh thông minh thế hệ mới, được thiết kế theo mô hình vận hành **Hub-and-Spoke** chuẩn mực của các tập đoàn chuyển phát hàng đầu (Viettel Post, J&T Express, Kerry Express). Hệ thống bao quát 100% các chặng trong chuỗi cung ứng logistics:")
-    add_bullet(doc, "**Chặng gom hàng (First-Mile):** Chủ shop khởi tạo đơn hàng qua Cổng Portal hoặc API mở; bưu tá tuyến sử dụng ứng dụng di động quét mã vạch bằng camera đến lấy hàng tận nơi hoặc khách gửi trực tiếp tại quầy bưu cục.")
-    add_bullet(doc, "**Chặng trung chuyển & Khai thác (Middle-Mile):** Tiếp nhận bưu gửi tại bưu cục gốc, cân đo tự động, phân loại theo Routing Code, đóng bao tải Master Bag, kẹp chì an ninh niêm phong Seal, in tem nhiệt chuẩn A6, lập lệnh điều vận xe tải và quét nạp bao lên xe bằng camera điện thoại của tài xế.")
-    add_bullet(doc, "**Chặng giao hàng chặng cuối (Last-Mile):** Tiếp nhận hàng tại bưu cục phát, phân tuyến xe máy cho bưu tá, xuất kho đi giao, xác thực giao hàng điện tử POD (chữ ký số, ảnh hiện trường có watermark GPS + mốc thời gian, mã OTP xác minh đơn giá trị cao), thu tiền COD qua mã VietQR động.")
-    add_bullet(doc, "**Quản lý ngoại lệ & Hoàn hàng:** Quy định nghiêm ngặt giao thất bại tối đa 3 lần; đơn không giao được phải mang về kho bưu cục để nhân viên kho quét nhập kho (`AT_SORTING_HUB`) lưu trữ, chỉ khi thất bại đủ 3 lần mới kích hoạt chuyển hoàn về Shop (`RETURNING`).")
-    add_bullet(doc, "**Đối soát tài chính & Quyết toán COD:** Tự động cấn trừ cước phí, quản lý công nợ bưu tá, khóa quyền xuất kho nếu nợ COD cũ chưa nộp, thanh toán chuyển khoản tự động về ví chủ shop.")
-    add_bullet(doc, "**Ứng dụng AI & Quản trị phụ trợ:** Chấm công nhận diện khuôn mặt FaceID AI, cấp phát & thu hồi vật tư thiết bị bưu chính, tối ưu hóa tuyến đường đa điểm dừng (VRP/TSP Solver) và Trợ lý ảo CSKH AI ứng dụng Spring AI 2.0.")
+    add_h2(doc, "1.2. Phạm vi sản phẩm hợp nhất 2 mô hình vận tải (Dual-Engine Product Scope)")
+    add_para(doc, "Khác với các hệ thống đơn lẻ chỉ phục vụ bưu chính truyền thống hoặc chỉ gọi xe nội đô, **Rikkei Post v4.0** hợp nhất trọn vẹn **hai động cơ vận chuyển** trên cùng một nền tảng lõi duy nhất:")
+    add_bullet(doc, "**Động cơ 1 — Bưu chính Chuyển phát Liên tỉnh Hub-and-Spoke (Tiết kiệm & Nhanh):** Bao quát khép kín 3 chặng First-Mile (Bưu tá quét lấy hàng tại Shop) -> Middle-Mile (Quét nhập kho Inbound, định tuyến Routing Code, đóng bao tải Master Bag, kẹp chì an ninh Seal, in tem nhiệt A6, lập lệnh điều vận xe tải đường trục, tài xế quét camera nạp bao lên xe) -> Last-Mile (Phân tuyến bưu tá phát hàng, POD chữ ký/ảnh/OTP, quy tắc giao thất bại tối đa 3 lần phải nhập lại kho `AT_SORTING_HUB`, khóa xuất kho nếu nợ COD ca cũ).")
+    add_bullet(doc, "**Động cơ 2 — Giao hàng Hỏa tốc Nội đô Thời gian thực (Instant Point-to-Point 1-2h):** Khi Shop chọn gói **Hỏa tốc (INSTANT)**, đơn hàng **tuyệt đối không đẩy về bưu cục** mà kích hoạt luồng điều phối thời gian thực qua vi dịch vụ **Go Dispatch (`:8085`) + Redis GEO**. Hệ thống tìm tài xế xe máy hỏa tốc đang bật trực tuyến trong bán kính 3km, đổ nhạc chuông liên tục trong 20 giây (kể cả khi tắt màn hình điện thoại), hoặc đưa vào Dải đơn chờ vuốt ngang trên bản đồ Radar với khóa bi quan 2 lớp chống nhận trùng đơn.")
+    add_bullet(doc, "**Hệ sinh thái Tài chính, CSKH & AI Quản trị Doanh nghiệp:** Ví điện tử nạp tiền tự động qua **PayOS VietQR** (khấu trừ chiết khấu 20% tự động vào quỹ công ty), Trung tâm tiếp nhận & giải quyết khiếu nại **CSKH (`ROLE_SUPPORT`)**, Chấm công **FaceID Liveness AI** & Tính lương **3P**, Quản lý vật tư thiết bị, **6 luồng AI & RAG Spring AI 2.0**, lưu trữ ảnh đám mây **Cloudinary CDN** và sao lưu thảm họa **Cloudflare R2**.")
 
-    add_h2(doc, "1.3. Bối cảnh Logistics & Giá trị cốt lõi (Business Context)")
-    add_para(doc, "Thương mại điện tử Việt Nam đang tăng trưởng bùng nổ, kéo theo áp lực cực lớn lên hạ tầng chuyển phát nhanh. Các hệ thống truyền thống thường gặp phải các nút thắt:")
-    add_bullet(doc, "*Thất lạc kiện nhỏ lẻ:* Quá trình bốc dỡ hàng nghìn kiện đơn chiếc giữa các kho trung chuyển dẫn đến tỷ lệ thất thoát, rơi vỡ cao.")
-    add_bullet(doc, "*Gian lận & Thất thoát công nợ COD:* Bưu tá ôm tiền mặt COD không nộp cuối ca, đối soát tài chính với chủ shop chậm trễ (tốn từ 5 - 7 ngày).")
-    add_bullet(doc, "*Tắc nghẽn tại bưu cục phát:* Tài xế xe tải không nắm rõ số lượng bao hàng, dỡ hàng thiếu kiểm soát, không có cơ chế ràng buộc nghiệm thu 100% bao trước khi kết thúc chuyến đi.")
-    add_para(doc, "**Rikkei Post** giải quyết triệt để các vấn đề trên nhờ áp dụng cơ chế đóng bao Master Bag niêm phong kẹp chì, khóa logic nghiệm thu chuyến xe tải, kiểm soát giao thất bại 3 lần chặt chẽ và số hóa 100% bằng chứng giao hàng POD.")
+    add_h2(doc, "1.3. Giá trị thương mại cốt lõi (Key Business Value Propositions)")
+    add_bullet(doc, "**Một tài khoản Shop — Mọi nhu cầu vận chuyển:** Chủ Shop thương mại điện tử vừa gửi hàng sỉ/liên tỉnh giá rẻ, vừa gọi ship hỏa tốc đồ ăn/hàng gấp nội đô trong 1-2 giờ với bản đồ theo dõi GPS tài xế di chuyển trực tuyến như Grab/ShopeeFood.")
+    add_bullet(doc, "**Không thất thoát dòng tiền & Không tranh chấp đơn hàng:** Khóa bi quan 2 tầng triệt tiêu 100% lỗi 2 tài xế nhận chung 1 đơn; đối soát PayOS tự động 24/7 không cần kế toán duyệt nạp ví thủ công; ảnh POD đẩy bất đồng bộ qua Kafka trong < 150ms.")
+    add_bullet(doc, "**Chống gian lận vận hành cấp độ ngân hàng:** Tài xế hỏa tốc bắt buộc vượt qua eKYC CCCD/GPLX và quét khuôn mặt Liveness 2 bước mỗi lần bật Radar nhận đơn; giới hạn hủy đơn tối đa 5 lần/ngày tự động khóa tài khoản đến hết ngày.")
 
     # --------------------------------------------------------------------------
-    # CHƯƠNG 2: MÔ TẢ TỔNG QUAN HỆ THỐNG (OVERALL SYSTEM DESCRIPTION)
+    # CHƯƠNG 2: KIẾN TRÚC TỔNG QUAN & PHÂN QUYỀN 13 VAI TRÒ
     # --------------------------------------------------------------------------
-    add_h1(doc, "CHƯƠNG 2: MÔ TẢ TỔNG QUAN HỆ THỐNG (OVERALL SYSTEM DESCRIPTION)")
+    add_h1(doc, "CHƯƠNG 2: KIẾN TRÚC POLYGLOT MICROSERVICES & MA TRẬN 13 VAI TRÒ")
 
-    add_h2(doc, "2.1. Phối cảnh kiến trúc hệ thống (System Perspective)")
-    add_para(doc, "Hệ thống Rikkei Post được xây dựng theo kiến trúc phân tầng chuyên nghiệp (3-Tier Layered Architecture), tối ưu hóa cho khả năng mở rộng (Scalability) và bảo trì cao:")
-    add_bullet(doc, "**Tầng Trình Diễn (Presentation Tier):** Xây dựng bằng React 18, Tailwind CSS và Ant Design. Tích hợp thư viện quét mã vạch trực tiếp bằng Camera qua HTML5-QRCode, hỗ trợ cả giao diện Desktop màn hình rộng cho thủ kho và giao diện Mobile Web / PWA tối ưu cảm ứng cho bưu tá và tài xế xe tải.")
-    add_bullet(doc, "**Tầng Xử Lý Nghiệp Vụ (Application Tier):** Phát triển trên nền tảng Java 21 LTS và Spring Boot 4.1.x, áp dụng cơ chế kiến trúc Clean Code và Domain-Driven Design (DDD). Toàn bộ nghiệp vụ kiểm tra trạng thái (State Transition), phân quyền tác nghiệp và đối soát tài chính được đóng gói chặt chẽ tại tầng Service.")
-    add_bullet(doc, "**Tầng Dữ Liệu & Hàng Đợi (Data & Messaging Tier):** Sử dụng CSDL quan hệ PostgreSQL kết hợp cơ chế Code-First với Spring Data JPA / Hibernate; bộ nhớ đệm phân tán Redis Caching; hàng đợi sự kiện Apache Kafka phục vụ truyền phát thông điệp điều vận; WebSocket STOMP cập nhật trạng thái thời gian thực và Cloudflare R2 lưu trữ bằng chứng POD.")
-
-    add_h2(doc, "2.2. Ma trận phân quyền tác nhân người dùng (Actors & RBAC Matrix)")
-    add_para(doc, "Hệ thống hỗ trợ cơ chế **Đa vai trò (Multiple Roles per User)**, cho phép một người dùng có thể sở hữu nhiều quyền hạn khác nhau. Dưới đây là ma trận phân quyền chi tiết của 8 nhóm người dùng cốt lõi:")
-
-    rbac_headers = ["Nhóm Người Dùng (Role)", "Mã Quyền", "Phạm Vi Trách Nhiệm & Quyền Hạn Tác Nghiệp"]
-    rbac_data = [
-        ["Quản trị viên Hệ thống", "ROLE_ADMIN", "Toàn quyền cấu hình hệ thống, quản lý mạng lưới bưu cục/kho Hub, phân quyền người dùng, giám sát toàn trình, cấu hình bảng cước phí và xem toàn bộ báo cáo doanh thu."],
-        ["Quản lý Chi nhánh Tỉnh/TP", "ROLE_BRANCH_MANAGER", "Quản lý toàn bộ mạng lưới kho bưu cục trực thuộc một tỉnh/thành phố, phê duyệt hạn mức công nợ, phân bổ xe tải tuyến tỉnh."],
-        ["Quản lý Bưu cục / Kho Spoke", "ROLE_POST_OFFICE_MANAGER", "Quản lý hoạt động tại một bưu cục cụ thể: lập lệnh điều vận xe tải, phân công tuyến bưu tá lấy/giao, quyết toán quỹ COD cuối ca, phê duyệt cấp phát vật tư."],
-        ["Nhân viên Khai thác Kho", "ROLE_WAREHOUSE_STAFF", "Quét nhập kho bưu gửi (Inbound), phân loại bưu phẩm, đóng bao tải Master Bag, kẹp chì an ninh Seal, in tem nhiệt A6, dỡ bao và quét nhập lại kho sau giao thất bại."],
-        ["Bưu tá Tuyến Xe Máy", "ROLE_SHIPPER", "Sử dụng app di động: quét lấy hàng tại Shop, quét xuất kho đi giao, xác thực giao hàng POD (chữ ký, ảnh GPS, OTP), cập nhật giao thất bại, nộp tiền mặt COD."],
-        ["Tài xế Xe tải Đường trục", "ROLE_TRUCK_DRIVER", "Cổng tác nghiệp tài xế: tiếp nhận lệnh điều vận được gán đích danh, mở camera điện thoại quét nạp bao Master Bag lên xe, cập nhật trạng thái chuyến đi IN_TRANSIT, COMPLETED."],
-        ["Chủ Shop / Khách hàng", "ROLE_MERCHANT", "Tạo đơn hàng lẻ/lô, nạp tiền ví, tra cứu hành trình thời gian thực, xem biên bản đối soát COD định kỳ, yêu cầu rút tiền về tài khoản ngân hàng."],
-        ["Kế toán Đối soát", "ROLE_ACCOUNTANT", "Kiểm tra đối chiếu dòng tiền COD thu hộ, cấn trừ cước phí vận chuyển, duyệt chi lệnh rút tiền của chủ shop, quản lý thanh toán cổng PayOS VietQR."]
+    add_h2(doc, "2.1. Kiến trúc kỹ thuật đa ngôn ngữ (Polyglot Microservices Architecture)")
+    arch_headers = ["Thành phần / Dịch vụ", "Công nghệ & Cổng mạng", "Trách nhiệm Kỹ thuật Cốt lõi"]
+    arch_data = [
+        ["Core Enterprise Backend (`backend/`)", "Java 21 LTS, Spring Boot 4.1.x, JPA/Hibernate, Spring AI 2.0 (`:8080`)", "Quản lý 56 JPA Entities, 37 REST Controllers, JWT RBAC 13 roles, Hub-and-Spoke WMS/TMS, Định giá Hỏa tốc, Khóa DB `PESSIMISTIC_WRITE`, PayOS Webhook, Khiếu nại CSKH, 3P Payroll, RAG AI, Kafka Producer/Consumer, Cloudinary & Cloudflare R2."],
+        ["Instant Spatial Dispatch (`go-dispatch/`)", "Go 1.23, Gorilla WebSocket, go-redis v9, Kafka-go (`:8085`)", "Lưu định vị GPS tài xế thời gian thực bằng Redis GEO (`GEOADD`/`GEORADIUS` 3km), đẩy thông báo mời nhận đơn 20s qua WebSocket, đồng bộ `SYNC_CLOCK` khi tắt màn hình, khóa `Redis SET NX EX 30`, phát sóng danh sách đơn chờ (`WAITING_LIST`)."],
+        ["Unified Web Portal (`frontend/`)", "React 18, TypeScript, Vite, Tailwind CSS, Ant Design, MapLibre (`:3000` / `:80`)", "39 trang giao diện phục vụ Chủ Shop, Admin, Quản lý Chi nhánh/Bưu cục, Thủ kho, Tài xế xe tải đường trục, Bưu tá bưu cục, Kế toán, Kho vật tư và Tổng đài viên CSKH (`ROLE_SUPPORT`)."],
+        ["Instant Driver App (`mobile-driver/`)", "React Native, Expo SDK 58, Expo Router, MapLibre/OpenFreeMap, Expo Audio & Location", "11 màn hình di động cho Tài xế Hỏa tốc: Đăng ký SĐT + DatePicker + eKYC, Check-in FaceID Liveness 2 bước, Bản đồ Radar xe máy + Dải đơn chờ vuốt ngang, Đổ chuông nền 20s khi tắt màn hình, Chỉ đường Google Maps, Gọi 1 chạm Shop/Khách, Chụp POD Base64 Kafka, Ví PayOS & Thống kê thu nhập."],
+        ["Hạ tầng Dữ liệu & Đám mây", "PostgreSQL 16 (`:5433`), Redis 7 (`:6379`), Kafka 3.8 KRaft (`:9092`), Cloudinary, Cloudflare R2", "CSDL giao dịch ACID; bộ nhớ đệm không gian GEO & Distributed Lock; hàng đợi sự kiện bất đồng bộ (`instant-order-dispatch`, `media-upload-events`); lưu trữ ảnh CDN toàn cầu và sao lưu `.sql.gz` an toàn."]
     ]
-    add_table(doc, rbac_headers, rbac_data, [1.5, 1.5, 3.8])
+    add_table(doc, arch_headers, arch_data, [1.6, 1.9, 3.3])
 
-    add_h2(doc, "2.3. Môi trường vận hành (Operating Environment)")
-    add_bullet(doc, "**Hệ điều hành Server:** Ubuntu Linux 22.04 LTS / Debian 12 / Docker Containerization.")
-    add_bullet(doc, "**Cơ sở dữ liệu:** PostgreSQL 15+ (kèm extension PostGIS tính toán khoảng cách địa lý).")
-    add_bullet(doc, "**Bộ nhớ đệm & Phiên:** Redis Server 7.0+ (lưu trữ token blacklist, session, geofence caching).")
-    add_bullet(doc, "**Message Broker:** Apache Kafka 3.6+ / RabbitMQ cho luồng sự kiện phân tán.")
-    add_bullet(doc, "**Trình duyệt Client:** Google Chrome, Safari, Microsoft Edge trên Desktop & Thiết bị di động Android/iOS.")
-
-    doc.add_page_break()
-
-    # --------------------------------------------------------------------------
-    # CHƯƠNG 3: MÔ HÌNH NGHIỆP VỤ & QUY TRÌNH TOÀN TRÌNH
-    # --------------------------------------------------------------------------
-    add_h1(doc, "CHƯƠNG 3: MÔ HÌNH NGHIỆP VỤ & QUY TRÌNH TOÀN TRÌNH")
-
-    add_h2(doc, "3.1. Luồng chuỗi cung ứng toàn trình 10 bước (End-to-End Supply Chain Flow)")
-    add_para(doc, "Quy trình vận hành logistics của Rikkei Post kết nối khép kín từ khâu tiếp nhận bưu gửi đến khi phát tận tay người nhận và dòng tiền COD được đối soát hoàn tất:")
-    add_bullet(doc, "**Bước 1 — Tạo đơn hàng:** Chủ Shop truy cập Cổng Khách hàng hoặc gửi dữ liệu qua API. Hệ thống thẩm định thông tin địa chỉ 3 cấp hành chính, tự động tính cước động theo cân nặng thực tế và quy đổi thể tích `(D x R x C)/6000`, sinh mã vận đơn duy nhất dạng `RKP...` và mã vạch Code-128.")
-    add_bullet(doc, "**Bước 2 — Điều phối thu gom:** Hệ thống phân tích địa chỉ người gửi, tự động định tuyến đơn hàng về Bưu cục gốc gần nhất và chỉ định Bưu tá phụ trách tuyến đường đó.")
-    add_bullet(doc, "**Bước 3 — Bưu tá quét lấy hàng tại Shop:** Bưu tá mở app điện thoại, chọn tab Lấy hàng, dùng camera quét mã vận đơn trên gói hàng của Shop. Trạng thái đơn chuyển sang `PICKED_UP`.")
-    add_bullet(doc, "**Bước 4 — Bàn giao & Nhập kho bưu cục gửi:** Bưu tá mang hàng về bưu cục, nhân viên khai thác kho dùng súng quét mã vạch hoặc camera quét nhận hàng. Hệ thống xác nhận kiện hàng đã an toàn tại kho (`AT_SORTING_HUB`).")
-    add_bullet(doc, "**Bước 5 — Đóng bao Master Bag & Kẹp chì Seal:** Nhân viên kho gom các kiện hàng có cùng kho đích, đóng vào bao tải Master Bag, luồn dây kẹp chì an ninh bấm niêm phong, nhập mã Seal (`SEAL...`) vào hệ thống để khóa bao và bấm in tem nhiệt A6.")
-    add_bullet(doc, "**Bước 6 — Lập lệnh điều vận xe tải:** Quản lý bưu cục tạo Lệnh điều vận chuyến xe, chọn tuyến đường, chọn biển số xe tải và tài xế trực thuộc bưu cục quản lý.")
-    add_bullet(doc, "**Bước 7 — Tài xế quét camera nạp bao lên xe:** Tài xế xe tải mở ứng dụng di động, truy cập Cổng tác nghiệp vận tải, dùng camera quét mã vạch Code-128 / QR Code trên tem dán bao tải để nạp hàng lên thùng xe. Khi đủ hàng, tài xế xác nhận xuất phát, trạng thái chuyến xe chuyển sang `IN_TRANSIT`.")
-    add_bullet(doc, "**Bước 8 — Khai thác tại Hub trung tâm:** Xe tải đến Hub trung chuyển, nhân viên kho đối soát số hiệu chì Seal còn nguyên vẹn, cắt chì, dỡ bao và đưa kiện con lên băng chuyền chia chọn tự động để chuyển tiếp về Bưu cục phát đích.")
-    add_bullet(doc, "**Bước 9 — Bưu cục phát xuất kho giao hàng:** Bưu cục phát quét nhập kiện lẻ, phân công tuyến xe máy cho Bưu tá phụ trách phát hàng (`OUT_FOR_DELIVERY` / `DELIVERING`).")
-    add_bullet(doc, "**Bước 10 — Giao thành công & Đối soát COD:** Người nhận kiểm tra hàng, ký tên xác nhận POD, thanh toán tiền COD bằng tiền mặt hoặc quét mã PayOS VietQR. Bưu tá nộp quỹ, hệ thống đối soát tự động cấn trừ cước và chuyển khoản tiền bán hàng về tài khoản của Shop.")
-
-    add_h2(doc, "3.2. Quy trình Gom hàng, Đóng bao Master Bag & Kẹp chì an ninh (Sealing)")
-    add_para(doc, "Để ngăn chặn nguy cơ rơi vỡ, thất lạc bưu phẩm trong quá trình luân chuyển đường trục liên tỉnh, Rikkei Post bắt buộc áp dụng quy trình đóng bao tổng (Master Bagging):")
-    add_bullet(doc, "**Quy tắc gom hàng theo kho đích:** Nhân viên kho chỉ được phép quét gom các kiện con có cùng kho tiếp nhận (Hub đích hoặc Bưu cục phát đích) vào chung một bao tải Master Bag.")
-    add_bullet(doc, "**Quy tắc hiển thị thống kê:** Trên giao diện quản lý đóng bao, hệ thống chỉ hiển thị thống kê số lượng bao của các kho đích có số lượng lớn hơn 0 (`bag_count > 0`), tự động ẩn các kho không có bao nào gửi đến.")
-    add_bullet(doc, "**Quy tắc khởi tạo không gán trước tài xế:** Khi nhân viên kho tạo bao mới, các thông tin `driver_id = NULL` và `truck_id = NULL`. Hệ thống tuyệt đối không cho phép gán tài xế trước lúc đóng bao; chỉ khi nào tài xế xe tải nhận lệnh điều vận mở camera quét tem A6 nạp bao lên xe thì hệ thống mới chính thức gán định danh tài xế và biển số xe vào bao tải.")
-    add_bullet(doc, "**Quy trình kẹp chì niêm phong:** Sau khi quét đủ kiện vào bao, nhân viên bấm 'Khóa bao', lấy dây kẹp chì nhựa/kim loại bấm qua miệng bao, nhập số hiệu chì (`SEAL-YYYYMMDD-XXXX`) vào hệ thống để khóa bao vĩnh viễn ở trạng thái `SEALED`.")
-
-    add_callout(doc, "TIÊU CHUẨN TEM NHÃN NHIỆT MASTER BAG KHỔ A6 (100mm x 150mm)",
-        "Tem nhãn A6 in ra từ máy in nhiệt (Xprinter/HPRT) bắt buộc phải tích hợp đồng thời 2 loại mã: **Mã vạch Barcode Code-128** và **Mã phản hồi nhanh QR Code (kích thước tối thiểu 100x100px)**. Điều này đảm bảo camera điện thoại của tài xế nhận diện siêu tốc ngay cả khi dán trên mặt bao tải nhăn nheo hoặc trong điều kiện thiếu sáng của thùng xe tải.", "SUCCESS")
-
-    add_h2(doc, "3.3. Quy trình Lệnh điều vận xe tải & Cổng tác nghiệp tài xế (Linehaul Dispatch)")
-    add_para(doc, "Vận tải đường trục giữa các bưu cục và trung tâm khai thác được kiểm soát bằng Lệnh điều vận chuyến xe (`DispatchOrder`) với các ràng buộc bảo mật:")
-    add_bullet(doc, "**Phân quyền tạo lệnh nghiêm ngặt:** Chỉ Quản lý bưu cục / Hub xuất phát mới có quyền tạo lệnh điều vận. Bưu tá, tài xế và nhân viên kho không được phép tự tạo lệnh.")
-    add_bullet(doc, "**Phạm vi kho trực thuộc:** Quản lý bưu cục nào thì chỉ được chọn xe tải và tài xế trực thuộc quyền quản lý của bưu cục đó, ngăn chặn việc điều động nhầm xe của chi nhánh khác.")
-    add_bullet(doc, "**Bảo mật phân công:** Lệnh điều vận chỉ hiển thị đối với tài xế được gán tên đích danh trong lệnh. Các tài xế khác khi đăng nhập app sẽ hoàn toàn không nhìn thấy lệnh này.")
-    add_bullet(doc, "**Nghiệm thu điều kiện hoàn thành chuyến đi:** Tài xế chỉ được phép chuyển trạng thái chuyến xe sang `COMPLETED` khi **100% các bao tải trên xe đã được quét nhập kho thành công tại kho đích**. Nếu vẫn còn dù chỉ 1 bao tải chưa được kho đích quét tiếp nhận, nút Hoàn thành chuyến xe sẽ bị khóa và hệ thống cảnh báo lỗi để ngăn ngừa việc bỏ quên hàng trên thùng xe.")
-
-    add_h2(doc, "3.4. Quy tắc đặc thù Giao thất bại 3 lần (3-Strike Rule) & Nhập lại kho bưu cục")
-    add_para(doc, "Hệ thống chuẩn hóa logic xử lý giao không thành công nhằm bảo vệ quyền lợi tối đa cho Chủ shop và Người nhận:")
-    add_bullet(doc, "**Quy tắc Chặn Chuyển Hoàn (< 3 lần):** Nếu đơn hàng giao không thành công do bưu tá không liên lạc được với khách hàng (thuê bao, tắt máy, không nghe máy, khách hẹn lại ngày phát) và số lần phát chưa đủ 3 lần (`deliveryAttempts < 3`), hệ thống **TUYỆT ĐỐI CHẶN** mọi hành vi chuyển hoàn về Shop (`RETURNING`).")
-    add_bullet(doc, "**Mang hàng về kho bưu cục:** Bưu tá sau khi báo thất bại trên app (`DELIVERY_FAILED`) bắt buộc phải mang kiện hàng về bưu cục vào cuối ca giao hàng.")
-    add_bullet(doc, "**Nhân viên kho quét nhập lại vào kho (`AT_SORTING_HUB`):** Nhân viên kho / Quản lý bưu cục dùng súng quét hoặc bấm nút 'Quét nhập lại vào kho' trên cổng tác nghiệp. Hệ thống chuyển trạng thái đơn hàng từ `DELIVERY_FAILED` về `AT_SORTING_HUB` (Đang ở kho - Chờ phát lại), đồng thời tự động xóa thông tin bưu tá cũ (`assignedShipperId = null`) để sẵn sàng cho ca phát lại.")
-    add_bullet(doc, "**Bưu tá xuất kho phát lại vào hôm sau:** Vào ca sáng hôm sau, bưu tá phụ trách tuyến quét mã xuất kho (`scan-delivery`). Hệ thống ghi nhận lần phát thứ `X/3` và chuyển trạng thái sang `DELIVERING`.")
-    add_bullet(doc, "**Kích hoạt chuyển hoàn khi đủ 3 lần:** Chỉ khi bưu tá đã phát thất bại đủ 3 lần (`deliveryAttempts >= 3`) hoặc người nhận từ chối nhận hàng dứt khoát / hủy đơn, hệ thống mới cho phép chuyển trạng thái sang Hàng hoàn (`RETURNING`) để làm thủ tục hoàn trả về cho Shop.")
-
-    add_callout(doc, "RÀNG BUỘC NGHIỆP VỤ BẮT BUỘC TẠI TẦNG BACKEND & UI",
-        "Backend class `ShipperServiceImpl.java` cài đặt kiểm tra điều kiện `if (attempts < 3 && !isExplicitReject) throw new IllegalStateException(...)` tại cả 2 hàm `scanReturnToWarehouse` và `updateDeliveryStatus`. Đồng thời trên giao diện `ShipperPortalPage.tsx` và `OrdersListPage.tsx`, nút 'Chuyển hoàn về Shop' tự động bị vô hiệu hóa (disabled) khi số lần phát `< 3`.", "DANGER")
-
-    add_h2(doc, "3.5. Quy trình Quản lý Quỹ COD & Khóa công nợ bưu tá")
-    add_para(doc, "Để đảm bảo an toàn tuyệt đối cho dòng tiền thu hộ COD của khách hàng, Rikkei Post cài đặt cơ chế khóa công nợ tự động:")
-    add_bullet(doc, "**Khóa xuất kho khi còn nợ ca cũ:** Đầu ca làm việc, khi bưu tá quét mã xuất kho lấy đơn mới đi giao (`scan-out-delivery`), hệ thống tự động kiểm tra số tiền COD thu từ các ca ngày trước mà bưu tá chưa nộp về quỹ. Nếu số nợ cũ > 0, hệ thống **KHÓA NGAY LẬP TỨC** quyền xuất kho và thông báo: *'KHÓA XUẤT KHO: Bạn đang còn nợ [Số tiền] đ tiền thu hộ COD từ các ca ngày trước chưa nộp! Vui lòng hoàn tất nộp tiền cuối ca trước khi được lấy đơn mới đi giao.'*")
-    add_bullet(doc, "**Hình thức nộp quỹ linh hoạt:** Bưu tá có thể nộp tiền mặt trực tiếp cho thủ quỹ tại bưu cục (thủ quỹ bấm xác nhận quyết toán trên hệ thống) hoặc bưu tá mở app tự quét mã PayOS VietQR chuyển khoản trực tiếp vào tài khoản bưu cục để giải tỏa công nợ tức thì.")
+    add_h2(doc, "2.2. Ma trận phân quyền 13 vai trò người dùng (13-Role RBAC Matrix)")
+    rbac_headers = ["STT", "Mã Quyền (Role Code)", "Tên Vai Trò", "Phạm Vi Chức Năng & Quyền Hạn Tác Nghiệp"]
+    rbac_data = [
+        ["1", "`ROLE_ADMIN`", "Quản trị viên Hệ thống", "Toàn quyền hệ thống; quản lý 2 tab nhân sự (Nhân viên Bưu cục / Tài xế Hỏa tốc), khóa/mở tài khoản, duyệt eKYC 1 chiều, cập nhật ảnh gốc FaceID, cấu hình bảng giá Hỏa tốc & Surge, sao lưu Cloudflare R2."],
+        ["2", "`ROLE_BRANCH_MANAGER`", "Giám đốc Chi nhánh", "Quản lý mạng lưới bưu cục và đội xe tải cấp Tỉnh/Thành phố, giám sát KPI sản lượng vùng và phê duyệt hạn mức công nợ."],
+        ["3", "`ROLE_POST_OFFICE_MANAGER`", "Trưởng Bưu cục", "Điều hành bưu cục Spoke: lập lệnh điều vận xe tải trực thuộc, phân tuyến bưu tá, quyết toán quỹ COD cuối ca, duyệt phiếu vật tư và bảng lương 3P."],
+        ["4", "`ROLE_WAREHOUSE_STAFF`", "Nhân viên Khai thác Kho", "Quét mã Inbound nhập kho, chia chọn theo Routing Code, đóng bao Master Bag, kẹp chì Seal, in tem nhiệt A6, dỡ bao và quét nhập lại kho đơn giao thất bại."],
+        ["5", "`ROLE_DISPATCHER`", "Điều phối viên Vận tải", "Giám sát bản đồ Topology mạng lưới, theo dõi luồng xe tải đường trục, cảnh báo nghẽn kho và điều tiết tải trọng giữa các Hub."],
+        ["6", "`ROLE_TRUCK_DRIVER`", "Tài xế Xe tải Đường trục", "Tiếp nhận lệnh điều vận được gán đích danh, dùng camera quét tem A6 nạp bao Master Bag lên xe, cập nhật `IN_TRANSIT` và hoàn thành chuyến khi 100% bao đã nhập kho đích."],
+        ["7", "`ROLE_SHIPPER`", "Bưu tá Tuyến Bưu cục", "Quét lấy hàng tại Shop, quét xuất kho đi giao chặng cuối, thu COD tiền mặt/VietQR, ký nhận POD và tuân thủ quy tắc phát thất bại 3 lần."],
+        ["8", "`ROLE_INSTANT_DRIVER`", "Tài xế Hỏa tốc Nội đô", "Sử dụng App Mobile React Native: Check-in khuôn mặt Liveness đầu ca, bật Radar nhận đơn 20s hoặc chọn đơn chờ, ứng tiền COD, giao hàng 1-2h, chụp POD, nạp/rút ví PayOS."],
+        ["9", "`ROLE_SUPPORT`", "Nhân viên Hỗ trợ CSKH", "Trực tổng đài xử lý khiếu nại đơn hàng của Shop: tra cứu hồ sơ Shop & Tài xế liên quan, liên hệ xác minh, cập nhật kết quả giải quyết và đóng khiếu nại `RESOLVED`."],
+        ["10", "`ROLE_ACCOUNTANT`", "Kế toán Đối soát", "Giám sát quỹ công ty từ DB thực, đối soát dòng tiền PayOS VietQR, chiết khấu 20% đơn hỏa tốc, cấn trừ cước COD và duyệt lệnh rút tiền của Shop."],
+        ["11", "`ROLE_INVENTORY_MANAGER`", "Quản lý Kho Vật tư", "Quản lý nhập xuất tồn bao tải Master Bag, dây chì Seal, giấy in nhiệt, cấp phát & thu hồi súng mã vạch, đồng phục cho nhân sự."],
+        ["12", "`ROLE_SECURITY_GUARD`", "Kiểm soát viên An ninh Cổng", "Kiểm tra niêm phong kẹp chì Seal thùng xe tải và xác nhận giờ xe ra/vào cổng trung tâm khai thác Hub."],
+        ["13", "`ROLE_MERCHANT`", "Chủ Shop / Khách hàng", "Tạo đơn Thường/Nhanh/Hỏa tốc (tự động tính km bản đồ), theo dõi GPS tài xế trực tuyến, đối soát rút tiền COD và gửi khiếu nại sau giao hàng."]
+    ]
+    add_table(doc, rbac_headers, rbac_data, [0.45, 1.65, 1.5, 3.2])
 
     doc.add_page_break()
 
     # --------------------------------------------------------------------------
-    # CHƯƠNG 4: YÊU CẦU CHỨC NĂNG CHI TIẾT (FUNCTIONAL REQUIREMENTS)
+    # CHƯƠNG 3: QUY TRÌNH NGHIỆP VỤ HỎA TỐC NỘI ĐÔ & BƯU CHÍNH HUB-AND-SPOKE
+    # --------------------------------------------------------------------------
+    add_h1(doc, "CHƯƠNG 3: ĐẶC TẢ QUY TRÌNH NGHIỆP VỤ TRỌNG TÂM")
+
+    add_h2(doc, "3.1. Quy trình Giao hàng Hỏa tốc Nội đô (Instant On-Demand Delivery)")
+    add_para(doc, "Luồng Giao hàng Hỏa tốc được thiết kế theo tiêu chuẩn vận hành thực tế của các siêu ứng dụng gọi xe công nghệ (GrabExpress, ShopeeFood, Ahamove):")
+    add_bullet(doc, "**1. Định giá tự động theo bản đồ & Min cước 17.000 VNĐ:** Trên giao diện tạo đơn của Shop, ô tự nhập số km thủ công đã được loại bỏ hoàn toàn để chống gian lận cước. Hệ thống tự động đo khoảng cách lộ trình thực tế qua bản đồ OSRM/Nominatim từ tọa độ Shop đến Khách nhận. Công thức tính cước: `Tổng cước = MAX(17.000 VNĐ, Cước_cơ_bản + Km_vượt * Đơn_giá_km) * Hệ_số_Surge`. Quản trị viên Admin có thể bật/tắt các quy tắc phụ thu (Mưa bão, Giờ cao điểm, Lễ Tết) theo thời gian thực.")
+    add_bullet(doc, "**2. Tách biệt hoàn toàn khỏi Bưu cục:** Khi `serviceType = INSTANT`, Backend gán `assignedPostOfficeId = NULL`, không tạo tác vụ thu gom cho bưu tá tuyến mà bắn ngay sự kiện Kafka `instant-order-dispatch` sang `go-dispatch`.")
+    add_bullet(doc, "**3. Tìm tài xế bán kính 3km & Đổ chuông xác nhận 20 giây (Chạy ngầm khi tắt màn hình):** `go-dispatch` truy vấn `GEORADIUS` bán kính 3km quanh Shop, loại trừ các tài xế đã từ chối hoặc có số dư ví không đủ mức chiết khấu 20% (với đơn tiền mặt). Tài xế gần nhất nhận gói tin `ORDER_OFFER` có `deadline_unix_ms = now + 20.000ms`. App Mobile phát nhạc chuông lặp liên tục (`order_ringtone.wav`) và duy trì **Android Foreground Service** kết hợp gói tin `SYNC_CLOCK` để kể cả khi tài xế khóa/tắt màn hình điện thoại thì chuông vẫn reo và đồng hồ vẫn đếm ngược chính xác. Hết 20s không bấm Nhận hoặc bấm Từ chối, hệ thống tự động dừng chuông và chuyển đơn cho tài xế tiếp theo.")
+    add_bullet(doc, "**4. Dải đơn chờ vuốt ngang trên Radar & Khóa bi quan 2 lớp:** Nếu khu vực 3km chưa có tài xế hoặc các tài xế gần đều bận, đơn hàng được đưa vào **Danh sách đơn chờ (`WAITING_LIST`)** hiển thị dạng thẻ nhỏ gọn vuốt ngang (trái/phải) ngay dưới chân bản đồ Radar để các tài xế ở xa hơn vẫn nhìn thấy và chủ động bấm nhận (có hộp thoại xác nhận 2 bước chống bấm nhầm). Khi nhiều tài xế cùng bấm nhận trong cùng 1 mili-giây, hệ thống kích hoạt **Khóa bi quan 2 lớp**: Lớp 1 tại Redis (`SET instant:claim:lock:{orderId} {driverId} NX EX 30`) và Lớp 2 tại PostgreSQL (`SELECT ... FOR UPDATE` / `@Lock(LockModeType.PESSIMISTIC_WRITE)`), đảm bảo tuyệt đối 1 đơn hàng chỉ thuộc về duy nhất 1 tài xế.")
+    add_bullet(doc, "**5. Tác nghiệp lấy/giao hàng, Gọi 1 chạm, Ứng tiền COD & Upload POD qua Kafka:** Trên màn hình *Đơn đang giao*, tài xế có nút **Chỉ đường Google Maps** tự động vạch tuyến và nút **Gọi Shop / Gọi Khách** 1 chạm mở ngay trình quay số điện thoại tại cả thẻ địa chỉ lấy hàng lẫn giao hàng. Với đơn có thu hộ COD, tài xế ứng trước tiền mặt trả cho Shop khi lấy hàng và thu lại của Khách nhận (cộng thêm cước ship vào bên trả cước tương ứng). Khi bấm *Đã giao hàng*, tài xế bắt buộc chụp ảnh thực tế (hỗ trợ khôi phục camera Android `getPendingResultAsync` + `CameraView` nội bộ) và xác nhận hộp thoại chống bấm nhầm. Ảnh Base64 được gửi vào Kafka topic `media-upload-events` để Worker chạy ngầm đẩy lên **Cloudinary CDN**, giúp tài xế hoàn tất đơn tức thì không phải chờ đợi mạng.")
+
+    add_callout(doc, "QUY TẮC KIỂM SOÁT HỦY ĐƠN HỎA TỐC (5 LẦN/ĐƠN & 5 LẦN/NGÀY/TÀI XẾ)",
+        "1) Tài xế chỉ được hủy đơn khi vừa nhận (`ASSIGNED`) với lý do bắt buộc (Xe hỏng, Hàng quá khổ/nặng sai khai báo, Không liên hệ được Shop...). Đơn sau khi hủy quay lại trạng thái `CREATED` để tìm tài xế khác. Nếu 1 đơn hàng bị quá **5 lần tài xế hủy**, hệ thống tự động chuyển đơn sang `CANCELLED` và hiển thị tổng hợp toàn bộ lý do của các tài xế trước cho Chủ Shop biết.\n"
+        "2) Mỗi tài xế chỉ được phép hủy tối đa **5 đơn/ngày**. Ngay khi hủy đến **lần thứ 6 trong ngày**, hệ thống tự động khóa quyền nhận đơn của tài khoản tài xế đó đến hết ngày và tự động mở khóa lại vào `00:00` sáng ngày hôm sau.", "DANGER")
+
+    add_h2(doc, "3.2. Quy trình Tuyển dụng eKYC 1 chiều & Check-in Khuôn mặt Liveness 2 bước")
+    add_bullet(doc, "**Đăng ký tài khoản bằng Số điện thoại:** Tài xế mở App Mobile đăng ký không cần đặt username (hệ thống mặc định dùng Số điện thoại làm định danh đăng nhập), chọn ngày sinh bằng bộ lịch **Native DatePicker** chuẩn xác và tải ảnh CCCD 2 mặt + Bằng lái xe + Biển số xe (lưu thẳng lên Cloudinary CDN).")
+    add_bullet(doc, "**Xét duyệt eKYC Máy trạng thái 1 chiều bất biến:** Màn hình chờ duyệt trên App áp dụng cơ chế chống spam request (Cooldown chống lỗi HTTP 429). Trên trang Admin, hồ sơ chỉ chuyển trạng thái 1 chiều duy nhất từ `PENDING_APPROVAL` sang `APPROVED` hoặc `REJECTED`. Khi đã Duyệt hoặc đã Từ chối, các nút thao tác ngược lại bị ẩn hoàn toàn trên giao diện và bị chặn cứng tại Backend.")
+    add_bullet(doc, "**Ảnh mẫu Check-in kiêm Ảnh đại diện:** Admin tải ảnh chân dung chuẩn của tài xế lên hồ sơ; ảnh này vừa làm mẫu đối chiếu sinh trắc học, vừa tự động đồng bộ làm Ảnh đại diện trên App Tài xế và hiển thị cho Khách hàng/Shop nhận diện gương mặt shipper.")
+    add_bullet(doc, "**Check-in vào ca Liveness 2 bước kiểu Shopee:** Mỗi lần tài xế gạt nút bật trực tuyến nhận đơn (có hiệu ứng loading chuyển trạng thái), hệ thống yêu cầu quét khuôn mặt trực tiếp qua khung Oval hướng dẫn: Bước 1 nhìn thẳng kiểm tra độ sáng (tự động bù sáng CLAHE/Gamma khi ánh sáng yếu) và Bước 2 thực hiện thử thách chuyển động ngẫu nhiên (quay nhẹ trái/phải hoặc nháy mắt), ngăn chặn triệt để hành vi đưa ảnh cũ trên điện thoại khác vào chụp hoặc nhiều người chạy chung 1 app.")
+
+    add_h2(doc, "3.3. Quy trình Khiếu nại sau giao hàng & Trung tâm CSKH (`ROLE_SUPPORT`)")
+    add_bullet(doc, "**Chủ Shop gửi khiếu nại:** Đối với các đơn hàng đã ở trạng thái hoàn thành (`DELIVERED`), Chủ Shop có nút **Khiếu nại đơn hàng** ngay trên chi tiết đơn với các chủ đề chuẩn hóa: *Tài xế chưa giao hàng nhưng bấm hoàn thành*, *Tài xế thái độ bất lịch sự*, *Tài xế thu thêm tiền sai quy định / Không trả tiền thừa cho khách*, *Hàng hóa hư hỏng* kèm mô tả và ảnh bằng chứng.")
+    add_bullet(doc, "**Nhân viên trực tổng đài `ROLE_SUPPORT` xử lý:** Nhân viên CSKH đăng nhập vào trang Quản lý Khiếu nại chuyên biệt, xem đầy đủ danh sách khiếu nại (`PENDING` / `IN_PROGRESS` / `RESOLVED`), đồng thời nhìn thấy trọn vẹn **Thông tin Chủ Shop, Thông tin Khách nhận và Hồ sơ/SĐT Tài xế** phụ trách đơn hàng đó để gọi điện đối chất. Sau khi xử lý xong, nhân viên CSKH nhập biên bản kết quả giải quyết và chuyển trạng thái sang **Đã xử lý (`RESOLVED`)**; kết quả lập tức hiển thị minh bạch trên giao diện của Chủ Shop và thông báo qua WebSocket.")
+
+    add_h2(doc, "3.4. Quy trình Bưu chính Liên tỉnh Hub-and-Spoke (WMS, Master Bag, TMS & 3-Strike)")
+    add_bullet(doc, "**Inbound & Đóng bao Master Bag kẹp chì Seal:** Bưu gửi thường/nhanh được bưu tá lấy về bưu cục (`AT_SORTING_HUB`), gom theo kho đích vào bao tải `MasterBag` (khi tạo bao `driver_id = NULL, truck_id = NULL`), bấm khóa kẹp chì an ninh `SEAL` và in tem nhiệt khổ A6 tích hợp cả **Barcode Code-128** và **QR Code**.")
+    add_bullet(doc, "**Điều vận xe tải đường trục TMS:** Trưởng bưu cục lập lệnh điều vận cho xe tải trực thuộc. Tài xế xe tải đăng nhập cổng di động quét camera từng tem A6 để nạp bao lên xe (`IN_TRANSIT`) và chỉ mở nút `COMPLETED` khi 100% bao tải trên xe đã được kho đích quét tiếp nhận.")
+    add_bullet(doc, "**Quy tắc phát thất bại 3 lần & Khóa công nợ COD bưu tá:** Đơn bưu cục giao thất bại dưới 3 lần bắt buộc mang về kho quét nhập lại `AT_SORTING_HUB` để hôm sau phát tiếp (cấm chuyển hoàn sớm). Đầu ca, nếu bưu tá còn nợ tiền mặt COD từ các ca ngày trước chưa nộp quỹ hoặc chưa quét PayOS quyết toán, hệ thống tự động khóa quyền quét xuất kho đơn mới.")
+
+    doc.add_page_break()
+
+    # --------------------------------------------------------------------------
+    # CHƯƠNG 4: ĐẶC TẢ YÊU CẦU CHỨC NĂNG CHI TIẾT (12 PHÂN HỆ)
     # --------------------------------------------------------------------------
     add_h1(doc, "CHƯƠNG 4: YÊU CẦU CHỨC NĂNG CHI TIẾT (FUNCTIONAL REQUIREMENTS)")
 
-    add_h2(doc, "4.1. Phân hệ 1: Cổng Khách hàng & Quản lý Đơn hàng (Customer Portal)")
-    fr1_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr1_data = [
-        ["FR-01.1", "Đăng ký & Đăng nhập JWT", "Đăng ký tài khoản Shop bằng Email/SĐT, xác thực mã OTP gửi về Email qua Spring Mail, đăng nhập cấp phát Access Token (JWT 24h) và Refresh Token."],
-        ["FR-01.2", "Tạo bưu gửi đơn lẻ", "Form tạo đơn trực quan: nhập địa chỉ người gửi, người nhận (chọn Tỉnh/Thành, Quận/Huyện, Phường/Xã từ CSDL chuẩn), cân nặng (gram), kích thước 3 chiều, giá trị khai giá, số tiền thu hộ COD, ghi chú giao hàng (Cho xem hàng, Không cho xem)."],
-        ["FR-01.3", "Nhập đơn hàng loạt từ Excel", "Upload file Excel (.xlsx) chứa hàng trăm đơn hàng. Hệ thống tự động validate từng dòng, cảnh báo dòng sai dữ liệu, tạo hàng loạt và trả về file kết quả chứa mã vận đơn."],
-        ["FR-01.4", "Động cơ tính cước phí động", "Tự động so sánh Trọng lượng thực tế và Trọng lượng quy đổi `(Dài x Rộng x Cao)/6000`, lấy giá trị lớn hơn để tính cước. Áp dụng bảng cước theo cự ly (Nội tỉnh, Nội miền, Liên miền), phụ phí bảo hiểm hàng giá trị cao."],
-        ["FR-01.5", "In nhãn bưu gửi chuẩn A6/A7", "Render tem nhãn gửi hàng trực tiếp từ trình duyệt ra máy in nhiệt: Mã vận đơn Barcode 128, QR Code, thông tin Shop, Người nhận, Routing Code và tiền COD."],
-        ["FR-01.6", "Tra cứu hành trình công khai", "Trang tra cứu không cần đăng nhập: nhập mã vận đơn để xem toàn bộ lịch sử thời gian, địa điểm, người tác nghiệp và ảnh chụp bằng chứng giao hàng POD."]
-    ]
-    add_table(doc, fr1_headers, fr1_data, [1.2, 1.8, 3.8])
+    add_h2(doc, "4.1. Phân hệ 1: Cổng Chủ Shop, Tạo đơn thông minh & Theo dõi Bản đồ Live GPS")
+    add_table(doc,
+        ["Mã YC", "Tên Chức Năng", "Mô Tả Chi Tiết & Tiêu Chí Nghiệm Thu"],
+        [
+            ["FR-01.1", "Tạo đơn Thường / Nhanh / Hỏa tốc", "Hỗ trợ tạo đơn lẻ và nhập lô Excel. Khi chọn gói Hỏa tốc (`INSTANT`), ẩn hoàn toàn ô nhập km thủ công; tự động ghim tọa độ 2 đầu trên bản đồ để tính quãng đường thực tế và báo giá tức thì (tối thiểu 17.000đ)."],
+            ["FR-01.2", "Bản đồ Live Tracking tài xế", "Hiển thị trực tuyến vị trí xe máy của tài xế đang di chuyển, lộ trình nối Shop -> Tài xế -> Khách nhận, ảnh đại diện khuôn mặt thật, biển số xe và trạng thái nhảy tức thì qua WebSocket."],
+            ["FR-01.3", "Gửi & Theo dõi Khiếu nại", "Cho phép Shop gửi khiếu nại trên đơn đã hoàn thành theo danh mục chủ đề vi phạm và xem phản hồi kết quả xử lý từ bộ phận `ROLE_SUPPORT`."]
+        ],
+        [0.9, 1.9, 4.0]
+    )
 
-    add_h2(doc, "4.2. Phân hệ 2: Quản lý Kho WMS Hub & Spoke")
-    fr2_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr2_data = [
-        ["FR-02.1", "Quét mã Inbound siêu tốc", "Hỗ trợ súng bắn Barcode USB/Bluetooth và Camera điện thoại quét liên tục mã kiện hàng nhập kho. Tốc độ xử lý < 80ms/kiện, phát âm thanh Bíp thành công hoặc Bíp lỗi khi quét nhầm kiện."],
-        ["FR-02.2", "Định tuyến Routing Code tự động", "Phân tích địa chỉ người nhận, đối chiếu bản đồ hành chính để gán mã phân luồng (VD: `RKP-79-001` - Bưu cục Chợ Bến Thành, TP.HCM) và chỉ định số hiệu cửa xuất hàng (Chute/Gate ID)."],
-        ["FR-02.3", "Quản lý tồn kho bưu cục", "Xem danh sách bưu phẩm đang lưu tại kho theo từng phân loại: Kiện mới nhận từ Shop, Kiện chờ chia chọn, Kiện chờ đóng bao Master Bag, Kiện lưu kho chờ phát lại sau giao thất bại."],
-        ["FR-02.4", "Quét xuất kho chuyển tiếp", "Quét mã kiện lẻ hoặc mã bao Master Bag để xuất kho bàn giao lên xe tải hoặc bàn giao cho bưu tá tuyến đi phát."]
-    ]
-    add_table(doc, fr2_headers, fr2_data, [1.2, 1.8, 3.8])
+    add_h2(doc, "4.2. Phân hệ 2: Ứng dụng Di động Tài xế Hỏa tốc (`mobile-driver`)")
+    add_table(doc,
+        ["Mã YC", "Tên Chức Năng", "Mô Tả Chi Tiết & Tiêu Chí Nghiệm Thu"],
+        [
+            ["FR-02.1", "Đăng ký SĐT & eKYC Cloudinary", "Đăng nhập bằng SĐT + mật khẩu (không dùng username), chọn ngày sinh bằng thẻ DatePicker, chụp CCCD/GPLX đẩy lên Cloudinary, màn hình chờ duyệt chống lỗi HTTP 429."],
+            ["FR-02.2", "Check-in Liveness 2 bước đầu ca", "Mỗi lần bật nút nhận đơn trên Radar phải vượt qua xác thực khuôn mặt Liveness 2 bước (hỗ trợ bù sáng môi trường thiếu sáng) và giải phóng camera sạch sẽ sau khi đăng xuất."],
+            ["FR-02.3", "Bản đồ Radar OpenFreeMap & Đơn chờ", "Nút bật/tắt nhận đơn thu gọn kèm loading để nhường không gian tối đa cho bản đồ đường phố sắc nét (hiển thị icon Xe máy thay cho chữ TX). Phía dưới là dải thẻ đơn chờ vuốt ngang có xác nhận 2 bước khi bấm nhận."],
+            ["FR-02.4", "Popup mời đơn 20s & Nhạc chuông ngầm", "Khi có đơn bắn tới, hiển thị chi tiết cước/khoảng cách/khối lượng, phát chuông lặp liên tục suốt 20s kể cả khi tắt màn hình nhờ Foreground Service + `SYNC_CLOCK`."],
+            ["FR-02.5", "Giao hàng, Chỉ đường, Gọi 1 chạm & POD", "Tích hợp nút mở Google Maps chỉ đường, nút Gọi điện 1 chạm cho cả Shop và Khách nhận, hướng dẫn thu tiền ứng COD hỏa tốc, bắt buộc chụp ảnh POD + xác nhận trước khi hoàn tất, và nút Hủy đơn có kiểm soát giới hạn 5 lần/ngày."],
+            ["FR-02.6", "Lịch sử đơn & Thống kê Thu nhập", "Thống kê trực quan doanh thu ròng, số chuyến hoàn thành, chiết khấu và biểu đồ thu nhập lọc theo **Ngày, Tuần, Tháng, Năm**."]
+        ],
+        [0.9, 1.9, 4.0]
+    )
 
-    add_h2(doc, "4.3. Phân hệ 3: Đóng bao Master Bag & Kẹp chì Seal an ninh")
-    fr3_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr3_data = [
-        ["FR-03.1", "Tạo bao Master Bag mới", "Chọn kho xuất phát và kho đích tiếp nhận. Hệ thống tự động sinh mã bao duy nhất dạng `BAGYYYYMMDD...`. Ban đầu `driver_id = null` và `truck_id = null`."],
-        ["FR-03.2", "Quét kiện con vào bao", "Nhân viên dùng súng quét mã vạch hoặc camera quét từng mã kiện hàng cùng tuyến đích cho vào bao tải. Hệ thống tự động đếm số lượng kiện và cộng dồn tổng trọng lượng thực tế của bao."],
-        ["FR-03.3", "Kẹp chì niêm phong (Sealing)", "Nhân viên bấm 'Khóa bao', nhập mã số hiệu chì an ninh (`SEAL...`) vật lý vào hệ thống. Bao tải chuyển sang trạng thái `SEALED` và không thể chỉnh sửa thêm/bớt kiện."],
-        ["FR-03.4", "In Tem Nhãn A6 Master Bag", "Hệ thống render bản in nhiệt khổ A6 chứa: Mã bao, Tuyến gửi/nhận, Số kiện, Cân nặng, Mã Seal, Barcode 128 và mã QR Code kích thước lớn để tài xế quét nạp lên xe tải."],
-        ["FR-03.5", "Dỡ bao & Kiểm đếm kho nhận", "Tại kho đích, nhân viên quét mã bao trên tem A6, đối soát số hiệu Seal vật lý, dùng kìm cắt chì, quét kiểm đếm từng kiện con ra khỏi bao và chuyển trạng thái bao sang `UNPACKED`."]
-    ]
-    add_table(doc, fr3_headers, fr3_data, [1.2, 1.8, 3.8])
+    add_h2(doc, "4.3. Phân hệ 3: Động cơ Điều phối Hỏa tốc Go Dispatch & Quản trị Giá Admin")
+    add_table(doc,
+        ["Mã YC", "Tên Chức Năng", "Mô Tả Chi Tiết & Tiêu Chí Nghiệm Thu"],
+        [
+            ["FR-03.1", "Định vị liên tục & Bán kính 3km", "App tài xế gửi tọa độ GPS định kỳ lên `go-dispatch` lưu vào Redis GEO (tự động lấy GPS thiết bị thực thay vì tọa độ mặc định). Đơn chờ chưa có xế sẽ tự động xuất hiện cho tài xế mới bật app gần Shop."],
+            ["FR-03.2", "Khóa bi quan 2 lớp chống trùng đơn", "Kết hợp `Redis SET NX EX 30` tại Go và `PESSIMISTIC_WRITE` tại PostgreSQL đảm bảo an toàn tuyệt đối dưới tải đồng thời cao."],
+            ["FR-03.3", "Quản trị Bảng giá & Surge Admin", "Trang Admin cấu hình `minFare = 17.000 VNĐ`, giá mở cửa 2km đầu, đơn giá mỗi km tiếp theo, tỷ lệ chiết khấu ví tài xế (20%) và hệ số nhân phụ thu thời tiết khắc nghiệt/lễ Tết."]
+        ],
+        [0.9, 1.9, 4.0]
+    )
 
-    add_h2(doc, "4.4. Phân hệ 4: Điều vận Xe tải đường trục & Cổng Tài xế (TMS)")
-    fr4_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr4_data = [
-        ["FR-04.1", "Lập Lệnh điều vận chuyến xe", "Chỉ Quản lý bưu cục mới có quyền lập lệnh; chỉ được chọn xe tải và tài xế trực thuộc bưu cục quản lý. Lệnh sinh mã duy nhất dạng `DOYYYYMMDD...` ở trạng thái `CREATED`."],
-        ["FR-04.2", "Cổng tác nghiệp tài xế (Driver App)", "Giao diện Mobile Web dành riêng cho tài xế xe tải: hiển thị danh sách các chuyến xe được giao đích danh; tài xế bấm 'Bắt đầu thực hiện chuyến đi'."],
-        ["FR-04.3", "Quét Camera nạp bao lên xe", "Tài xế mở camera điện thoại quét từng mã Barcode/QR trên tem A6 của các bao tải. Mỗi lần quét thành công, bao tải được nạp vào xe và tự động gán thông tin tài xế + biển số xe tải."],
-        ["FR-04.4", "Khởi hành & Bắt đầu hành trình", "Sau khi nạp đủ hàng, tài xế bấm 'Xuất phát'. Lệnh điều vận chuyển trạng thái sang `IN_TRANSIT`. Hệ thống phát sinh thông báo real-time qua WebSocket và Kafka đến kho đích."],
-        ["FR-04.5", "Nghiệm thu hoàn thành chuyến đi", "Khi xe đến kho đích, kho đích quét nhập kho toàn bộ các bao tải. Nút 'Hoàn thành chuyến đi' của tài xế chỉ mở khi 100% bao tải trên xe đã được quét nhập kho đích thành công."]
-    ]
-    add_table(doc, fr4_headers, fr4_data, [1.2, 1.8, 3.8])
+    add_h2(doc, "4.4. Phân hệ 4: Ví Tài xế Tự động PayOS VietQR & Đối soát Quỹ Công ty")
+    add_table(doc,
+        ["Mã YC", "Tên Chức Năng", "Mô Tả Chi Tiết & Tiêu Chí Nghiệm Thu"],
+        [
+            ["FR-04.1", "Nạp/Rút/Trừ ví tự động 100%", "Tài xế nạp tiền bằng mã QR động PayOS (tái sử dụng cấu hình khóa PayOS chuẩn trong `application.yml`). Webhook PayOS tự động cộng số dư ví tức thì không cần kế toán duyệt tay."],
+            ["FR-04.2", "Chiết khấu tự động vào Quỹ Công ty", "Khi hoàn thành đơn hỏa tốc: Đơn tiền mặt trừ 20% hoa hồng từ ví tài xế cộng thẳng vào Tài khoản số dư Công ty (`CompanyWallet`); Đơn trả qua PayOS cộng 80% vào ví tài xế và 20% vào Quỹ Công ty."],
+            ["FR-04.3", "Dashboard Kế toán dữ liệu DB thực", "Trang kế toán truy vấn trực tiếp sổ cái giao dịch `WalletTransaction`, đối soát COD Shop và doanh thu chiết khấu theo thời gian thực."]
+        ],
+        [0.9, 1.9, 4.0]
+    )
 
-    add_h2(doc, "4.5. Phân hệ 5: Cổng Tác nghiệp Bưu tá di động (Shipper Portal)")
-    fr5_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr5_data = [
-        ["FR-05.1", "Cổng tác nghiệp 7 nhóm đơn", "Màn hình tác nghiệp bưu tá phân loại trực quan theo 7 trạng thái: Chờ lấy tại Shop, Đã lấy chờ về kho, Đã lưu kho bưu cục, Đang đi giao, Đã giao thành công, Giao thất bại, Đã thu COD."],
-        ["FR-05.2", "Quét mã lấy hàng & xuất kho", "Bưu tá dùng camera quét mã lấy hàng tại Shop (`scan-pickup`) và quét mã xuất kho lấy đơn đi giao (`scan-delivery`). Tự động chặn nếu bưu tá đang nợ tiền COD ca trước."],
-        ["FR-05.3", "Xác thực giao hàng điện tử POD", "Modal giao hàng POD: Màn hình cảm ứng cho khách ký tên điện tử, camera chụp ảnh giao hàng có gắn watermark tọa độ GPS + thời gian thực, gửi mã OTP xác nhận đơn giá trị cao."],
-        ["FR-05.4", "Thanh toán VietQR PayOS thu COD", "Tự động tạo mã VietQR động trực tiếp trên màn hình bưu tá. Người nhận mở ứng dụng ngân hàng quét mã chuyển khoản chính xác số tiền COD. Hệ thống nhận Webhook xác nhận ngay lập tức."],
-        ["FR-05.5", "Báo phát thất bại & Lên lịch lại", "Bưu tá chọn lý do thất bại chuẩn (Thuê bao, không nghe máy, hẹn lại ngày phát), chụp ảnh chứng minh hiện trường. Nếu lần phát < 3, đơn chuyển về `DELIVERY_FAILED` và phải mang về kho bưu cục lưu trữ."],
-        ["FR-05.6", "Quét nhập lại kho sau thất bại", "Thủ kho quét mã nhập lại kiện hàng giao thất bại (`scan-inbound`), đơn chuyển về `AT_SORTING_HUB` và sẵn sàng để bưu tá xuất kho đi phát lại vào ca hôm sau."]
-    ]
-    add_table(doc, fr5_headers, fr5_data, [1.2, 1.8, 3.8])
+    add_h2(doc, "4.5. Phân hệ 5: Quản trị Nhân sự 2 Tab, Chấm công FaceID & Lương 3P")
+    add_table(doc,
+        ["Mã YC", "Tên Chức Năng", "Mô Tả Chi Tiết & Tiêu Chí Nghiệm Thu"],
+        [
+            ["FR-05.1", "Quản lý hồ sơ tách biệt 2 Tab", "Tách riêng Tab 1: *Tài khoản Nhân viên Bưu cục* và Tab 2: *Quản lý Tài xế Hỏa tốc*. Trang bị nút **Khóa / Mở khóa tài khoản** tức thì cho mọi tài khoản trừ `ROLE_ADMIN`."],
+            ["FR-05.2", "Chấm công FaceID & GPS Bưu cục", "Nhân viên bưu cục chấm công vào/tan ca bằng nhận diện khuôn mặt AI trong bán kính Geofence 150m của bưu cục."],
+            ["FR-05.3", "Động cơ Tính lương 3P Tự động", "Tự động tổng hợp ngày công, phụ cấp vị trí, hệ số thâm niên và thưởng KPI kiện hàng giao thành công để xuất phiếu lương hàng tháng."]
+        ],
+        [0.9, 1.9, 4.0]
+    )
 
-    add_h2(doc, "4.6. Phân hệ 6: Đối soát COD & Quản lý Tài chính (COD Settlement)")
-    fr6_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr6_data = [
-        ["FR-06.1", "Quản lý dòng tiền COD bưu cục", "Theo dõi số dư tiền mặt COD thực tế từng bưu tá đang nắm giữ trong ca. Bưu tá nộp tiền mặt tại bưu cục hoặc chuyển khoản PayOS để thanh toán công nợ."],
-        ["FR-06.2", "Cấn trừ cước phí tự động", "Hệ thống tự động trừ tiền cước vận chuyển và phí bảo hiểm vào tổng tiền thu hộ COD của Shop trước khi kết chuyển vào số dư ví khả dụng."],
-        ["FR-06.3", "Xuất bảng kê đối soát định kỳ", "Tự động sinh bảng kê chi tiết dạng Excel/PDF theo chu kỳ (2-4-6 hàng tuần) và gửi email tự động cho chủ Shop."],
-        ["FR-06.4", "Yêu cầu rút tiền về ngân hàng", "Chủ Shop tạo yêu cầu rút tiền từ ví số dư về tài khoản ngân hàng cá nhân/doanh nghiệp. Kế toán phê duyệt lệnh chi và hệ thống chuyển tiền tự động."]
-    ]
-    add_table(doc, fr6_headers, fr6_data, [1.2, 1.8, 3.8])
-
-    add_h2(doc, "4.7. Phân hệ 7: Chấm công FaceID AI & Quản lý Nhân sự (Attendance AI)")
-    fr7_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr7_data = [
-        ["FR-07.1", "Đăng ký khuôn mặt mẫu", "Nhân sự chụp ảnh khuôn mặt qua camera. Hệ thống trích xuất vector đặc trưng khuôn mặt (128-dimensional embedding) lưu vào CSDL."],
-        ["FR-07.2", "Chấm công FaceID thời gian thực", "Nhân sự mở camera tại bưu cục, hệ thống so khớp khuôn mặt với độ chính xác > 98%, kiểm tra Liveness Detection chống chụp lại từ ảnh tĩnh."],
-        ["FR-07.3", "Xác thực bán kính GPS Geofence", "Kiểm tra tọa độ GPS của thiết bị phải nằm trong bán kính 150m tính từ tâm tọa độ của bưu cục làm việc mới cho phép chấm công hợp lệ."],
-        ["FR-07.4", "Bảng công & Tính lương tự động", "Tự động ghi nhận giờ vào ca (Check-in), giờ tan ca (Check-out), cảnh báo đi muộn/về sớm và tổng hợp công chuẩn vào bảng lương cuối tháng."]
-    ]
-    add_table(doc, fr7_headers, fr7_data, [1.2, 1.8, 3.8])
-
-    add_h2(doc, "4.8. Phân hệ 8: Quản lý Kho vật tư & Thiết bị bưu chính (Supply Management)")
-    fr8_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr8_data = [
-        ["FR-08.1", "Danh mục vật tư tiêu hao", "Quản lý số lượng tồn kho các loại vật tư: Bao tải Master Bag (khổ lớn/nhỏ), Dây kẹp chì nhựa/kim loại, Cuộn giấy in nhiệt A6/A7, Băng keo niêm phong."],
-        ["FR-08.2", "Cấp phát trang thiết bị tài sản", "Lập phiếu xuất kho cấp phát súng quét mã vạch không dây, máy in nhiệt, điện thoại thông minh, đồng phục, thùng chở hàng xe máy cho từng bưu tá."],
-        ["FR-08.3", "Thu hồi & Thanh lý thiết bị hỏng", "Quy trình thu hồi thiết bị khi nhân viên nghỉ việc hoặc thiết bị hỏng hóc cần sửa chữa, lập biên bản bàn giao có chữ ký điện tử."]
-    ]
-    add_table(doc, fr8_headers, fr8_data, [1.2, 1.8, 3.8])
-
-    add_h2(doc, "4.9. Phân hệ 9: Tối ưu Tuyến đường VRP & Trợ lý ảo AI CSKH (Spring AI 2.0)")
-    fr9_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr9_data = [
-        ["FR-09.1", "Tối ưu hóa điểm dừng (VRP/TSP)", "Thuật toán sắp xếp thứ tự các điểm dừng phát hàng tối ưu nhất cho bưu tá, tích hợp bản đồ số dẫn đường, giảm 25% thời gian và quãng đường di chuyển."],
-        ["FR-09.2", "Trợ lý ảo CSKH AI (Spring AI 2.0)", "Ứng dụng mô hình ngôn ngữ lớn (LLM) tích hợp công nghệ Tool/Function Calling. Trợ lý AI có khả năng truy vấn trực tiếp CSDL để trả lời khách hàng về vị trí bưu gửi, thời gian giao dự kiến và giải đáp khiếu nại bằng tiếng Việt tự nhiên."],
-        ["FR-09.3", "Dự báo thời gian giao hàng (AI ETA)", "Mô hình Machine Learning phân tích lịch sử thời gian các chặng, thời tiết, tình trạng giao thông để dự báo chính xác giờ bưu gửi đến tay người nhận."]
-    ]
-    add_table(doc, fr9_headers, fr9_data, [1.2, 1.8, 3.8])
-
-    add_h2(doc, "4.10. Phân hệ 10: Giám sát Mạng lưới & Bản đồ Topology thời gian thực")
-    fr10_headers = ["Mã Yêu Cầu", "Tên Chức Năng", "Mô Tả Chi Tiết Yêu Cầu & Tiêu Chí Chấp Nhận"]
-    fr10_data = [
-        ["FR-10.1", "Bản đồ Topology mạng lưới Hub-Spoke", "Hiển thị trực quan toàn bộ hệ thống Hub trung tâm, Bưu cục cấp 1-2-3 và các tuyến xe tải đường trục đang di chuyển trên bản đồ vệ tinh."],
-        ["FR-10.2", "Cảnh báo nghẽn kho & Chậm chuyến", "Tự động phát cảnh báo màu đỏ khi số lượng bưu gửi tồn kho tại một Hub vượt quá 85% công suất thiết kế hoặc chuyến xe tải chậm quá 45 phút so với lịch trình SLA."]
-    ]
-    add_table(doc, fr10_headers, fr10_data, [1.2, 1.8, 3.8])
+    add_h2(doc, "4.6. Phân hệ 6 – 10: WMS Master Bag, TMS Xe tải, Shipper Bưu cục, Vật tư, 6 Luồng AI/RAG & Sao lưu R2")
+    add_table(doc,
+        ["Phân hệ", "Nhóm Chức Năng Cốt Lõi", "Đặc Tả Kỹ Thuật Đã Hiện Thực Hóa"],
+        [
+            ["Phân hệ 6: WMS & Master Bag", "Quét Inbound, Routing Code, Bao tải & Chì Seal", "Quét mã < 80ms, gom kiện cùng kho đích vào `MasterBag`, khóa chì `SEAL`, in tem nhiệt A6 kép (Barcode 128 + QR), dỡ bao kiểm đếm tại Hub."],
+            ["Phân hệ 7: TMS & Shipper Bưu cục", "Điều vận xe tải đường trục & Giao chặng cuối", "Lệnh điều vận gán đích danh tài xế xe tải quét camera nạp bao; Bưu tá giao chặng cuối ký POD, thu VietQR, quy tắc 3-Strike nhập lại kho `AT_SORTING_HUB`."],
+            ["Phân hệ 8: Trung tâm CSKH", "Xử lý Khiếu nại (`ROLE_SUPPORT`)", "Dashboard lọc khiếu nại theo trạng thái, hiển thị đồng thời hồ sơ Shop - Khách - Tài xế, ghi nhận phương án đền bù/nhắc nhở và đóng ticket."],
+            ["Phân hệ 9: 6 Luồng AI & RAG", "Spring AI 2.0 + Vector Knowledge Base", "1) Chatbot CSKH RAG tra cứu đơn & chính sách; 2) AI OCR đọc ảnh vận đơn; 3) AI phân loại hàng cấm/nguy hiểm; 4) Dự báo ETA; 5) VRP tối ưu lộ trình; 6) Phát hiện bất thường gian lận COD/Hủy đơn."],
+            ["Phân hệ 10: Vật tư, CDN & R2 DR", "Supply Management, Cloudinary & Cloudflare R2", "Quản lý tồn kho bao tải/chì seal/thiết bị; 100% ảnh eKYC, Avatar, POD lưu trên **Cloudinary CDN** (không lưu ổ cứng local); CronJob `pg_dump` nén `.sql.gz` đẩy lên **Cloudflare R2** hàng đêm."]
+        ],
+        [1.5, 1.8, 3.5]
+    )
 
     doc.add_page_break()
 
     # --------------------------------------------------------------------------
-    # CHƯƠNG 5: YÊU CẦU GIAO DIỆN VÀ TƯƠNG TÁC NGOẠI VI
+    # CHƯƠNG 5: THIẾT KẾ CƠ SỞ DỮ LIỆU (56 ENTITIES) & MÁY TRẠNG THÁI KÉP
     # --------------------------------------------------------------------------
-    add_h1(doc, "CHƯƠNG 5: YÊU CẦU GIAO DIỆN VÀ TƯƠNG TÁC NGOẠI VI")
+    add_h1(doc, "CHƯƠNG 5: THIẾT KẾ CƠ SỞ DỮ LIỆU (56 JPA ENTITIES) & MÁY TRẠNG THÁI")
 
-    add_h2(doc, "5.1. Giao diện người dùng (User Interfaces)")
-    add_bullet(doc, "**Giao diện Quản trị Desktop:** Thiết kế theo phong cách Modern Dashboard với tông màu chủ đạo Xanh Navy (`#1F4E78`) và Đỏ Rikkei (`#C00000`). Bố cục linh hoạt: Sidebar điều hướng thông minh, Header hiển thị thông báo thời gian thực và thẻ Profile, nội dung trung tâm là bảng biểu phân trang và biểu đồ thống kê.")
-    add_bullet(doc, "**Giao diện Di động Tác nghiệp (Mobile Web / PWA):** Tối ưu hóa 100% cho thao tác bằng một tay trên điện thoại: các nút bấm có chiều cao tối thiểu 44px, hỗ trợ cử chỉ vuốt (Swipe), tích hợp trực tiếp khung ngắm Camera quét mã vạch và giao diện ký tên cảm ứng mượt mà.")
-
-    add_h2(doc, "5.2. Giao diện phần cứng ngoại vi (Hardware Interfaces)")
-    add_bullet(doc, "**Máy in nhiệt khổ A6/A7:** Hỗ trợ lệnh in trực tiếp từ trình duyệt đến các dòng máy in nhiệt cuộn phổ biến như Xprinter XP-420B, HPRT SL42, Shinjuku, Gprinter qua cổng USB hoặc mạng LAN. Tốc độ render bản in < 200ms.")
-    add_bullet(doc, "**Súng bắn mã vạch Barcode 1D/2D:** Tương thích với mọi đầu đọc mã vạch chuẩn HID Keyboard Wedge (cắm cổng USB hoặc kết nối Bluetooth không dây). Hỗ trợ chế độ quét liên tục không cần chạm bàn phím.")
-    add_bullet(doc, "**Camera thiết bị di động:** Tích hợp thư viện quét mã `Html5Qrcode` tự động chọn camera sau (environment facing), tự động bật đèn Flash LED (Torch) trong điều kiện thiếu sáng và hỗ trợ nhận diện cả mã vạch 1D Code-128 cùng mã 2D QR Code.")
-
-    add_h2(doc, "5.3. Giao diện truyền thông & Giao thức mạng (Communication Protocols)")
-    add_bullet(doc, "**WebSocket STOMP over SockJS:** Kết nối thời gian thực tại endpoint `/ws-logistics`, sử dụng Topic `/topic/orders/{trackingCode}` và `/topic/dispatch/{dispatchCode}` để truyền phát trạng thái tức thì không cần reload trang.")
-    add_bullet(doc, "**RESTful API JSON:** Chuẩn hóa toàn bộ request/response theo chuẩn `ApiResponse<T>` với mã lỗi chuẩn HTTP (200, 201, 400, 401, 403, 404, 500).")
-    add_bullet(doc, "**Apache Kafka Event Bus:** Các sự kiện quan trọng (`order-created`, `bag-sealed`, `truck-departed`, `delivery-success`) được phát sinh vào các Topic Kafka tương ứng để các dịch vụ xử lý bất đồng bộ.")
-
-    add_h2(doc, "5.4. Giao diện tích hợp bên thứ ba (Third-Party Integrations)")
-    add_bullet(doc, "**Cổng thanh toán PayOS VietQR:** Tạo mã QR ngân hàng thanh toán chuẩn VietQR (NAPAS 24/7) và tiếp nhận Webhook xử lý giao dịch tự động.")
-    add_bullet(doc, "**Cloudflare R2 Storage:** Lưu trữ phân tán ảnh hiện trường POD, chữ ký số và tài liệu đính kèm với băng thông tải về miễn phí (Zero Egress Fee).")
-    add_bullet(doc, "**Google Maps Platform:** API Geocoding phân giải tọa độ địa chỉ, Directions API vẽ đường đi cho xe tải và Distance Matrix tính toán cự ly vận chuyển.")
-
-    doc.add_page_break()
-
-    # --------------------------------------------------------------------------
-    # CHƯƠNG 6: THIẾT KẾ CƠ SỞ DỮ LIỆU & MÁY TRẠNG THÁI
-    # --------------------------------------------------------------------------
-    add_h1(doc, "CHƯƠNG 6: THIẾT KẾ CƠ SỞ DỮ LIỆU & MÁY TRẠNG THÁI")
-
-    add_h2(doc, "6.1. Danh mục các bảng thực thể CSDL cốt lõi (Code-First Entities)")
-    entity_headers = ["Tên Bảng (Table Name)", "Mục Đích Nghiệp Vụ", "Khóa Chính & Khóa Ngoại Trọng Yếu"]
-    entity_data = [
-        ["`users`", "Lưu trữ thông tin người dùng, nhân viên, bưu tá, tài xế, chủ shop.", "PK: `id`, UK: `username`, `phone_number`, `email`"],
-        ["`roles`", "Danh mục các quyền tác nghiệp trong hệ thống.", "PK: `id`, UK: `role_name`"],
-        ["`user_role`", "Bảng trung gian liên kết Many-to-Many giữa User và Role.", "PK/FK: `(user_id, role_id)`"],
-        ["`warehouses`", "Danh mục Bưu cục (Spoke) và Trung tâm chia chọn (Hub).", "PK: `id`, UK: `code`, FK: `manager_id`, `province_id`"],
-        ["`orders`", "Thực thể bưu gửi chuyển phát, thông tin người gửi/nhận, cước phí, COD.", "PK: `id`, UK: `tracking_code`, FK: `assigned_shipper_id`, `assigned_post_office_id`, `master_bag_id`"],
-        ["`order_tracking_logs`", "Nhật ký hành trình chi tiết từng chặng thời gian, địa điểm, actor.", "PK: `id`, FK: `tracking_code`, `actor_id`, `location_id`"],
-        ["`master_bags`", "Bao tải tổng gom kiện, kẹp chì an ninh Seal, tem A6.", "PK: `id`, UK: `bag_code`, `seal_code`, FK: `origin_warehouse_id`, `destination_warehouse_id`, `driver_id`, `truck_id`"],
-        ["`dispatch_orders`", "Lệnh điều vận chuyến xe tải vận chuyển các bao Master Bag.", "PK: `id`, UK: `dispatch_code`, FK: `truck_id`, `driver_id`, `origin_warehouse_id`, `destination_warehouse_id`"],
-        ["`trucks`", "Danh mục phương tiện xe tải vận tải đường trục và trung chuyển.", "PK: `id`, UK: `plate_number`, FK: `assigned_warehouse_id`"],
-        ["`delivery_routes`", "Danh mục các tuyến vận tải đường trục liên tỉnh.", "PK: `id`, FK: `origin_warehouse_id`, `destination_warehouse_id`"],
-        ["`attendance_records`", "Dữ liệu chấm công nhận diện khuôn mặt FaceID AI và GPS.", "PK: `id`, FK: `user_id`, `warehouse_id`"],
-        ["`supply_items`", "Danh mục vật tư bưu chính (bao tải, chì seal, cuộn tem in).", "PK: `id`, UK: `item_code`, FK: `warehouse_id`"],
-        ["`supply_tickets`", "Phiếu xuất kho cấp phát và thu hồi vật tư thiết bị.", "PK: `id`, UK: `ticket_code`, FK: `requested_by_id`, `approved_by_id`"]
+    add_h2(doc, "5.1. Kiến trúc 56 Thực thể CSDL chia theo 7 Miền Nghiệp vụ (7 Bounded Domains)")
+    add_para(doc, "Hệ thống sử dụng mô hình Code-First ORM với PostgreSQL 16 gồm tổng cộng **56 JPA Entities** được tổ chức chặt chẽ thành 7 miền dữ liệu:")
+    domain_headers = ["Miền Dữ Liệu (Domain)", "Số bảng", "Các Bảng Thực Thể Tiêu Biểu (JPA Entities)", "Vai Trò Dữ Liệu Trọng Tâm"]
+    domain_data = [
+        ["1. Định danh, Phân quyền & eKYC", "7", "`User`, `Role`, `DriverProfile`, `DriverCancelDailyStat`, `EmployeeProfile`, `OtpVerification`, `AuditLog`", "Quản lý 13 role, hồ sơ eKYC CCCD/GPLX tài xế hỏa tốc, ảnh mẫu FaceID, bộ đếm hủy đơn 5 lần/ngày và khóa tài khoản tự động."],
+        ["2. Đơn hàng, Định giá Hỏa tốc & Khiếu nại", "11", "`Order`, `OrderItem`, `OrderTrackingLog`, `OrderOfferLog`, `OrderCancelHistory`, `OrderComplaint`, `InstantPricingConfig`, `SurgePricingRule`, `PricingTier`, `DeliveryFailLog`, `ElectronicPod`", "Lưu vận đơn Thường & Hỏa tốc, cấu hình min cước 17k & phụ thu Surge, lịch sử bắn đơn 20s, lịch sử hủy đơn (>5 lần tự hủy) và khiếu nại CSKH."],
+        ["3. Mạng lưới Kho WMS, Master Bag & Seal", "9", "`Warehouse`, `SortingChute`, `RoutingRule`, `MasterBag`, `MasterBagItem`, `SealLog`, `InboundScanLog`, `OutboundScanLog`, `AdministrativeUnit`", "Quản lý Hub & Spoke, phân luồng tự động, đóng bao tổng, niêm phong chì an ninh và nhật ký quét súng mã vạch."],
+        ["4. Vận tải Đường trục TMS & Tuyến phát", "8", "`Truck`, `DispatchOrder`, `DispatchOrderBag`, `LinehaulRoute`, `GateCheckLog`, `ShipperRoute`, `VehicleMaintenance`, `GpsBreadcrumb`", "Quản lý đội xe tải, lệnh điều vận chuyến xe, ràng buộc 100% bao nhập kho đích và lịch sử tọa độ hành trình."],
+        ["5. Ví Điện tử PayOS, Quỹ Công ty & COD", "8", "`Wallet`, `WalletTransaction`, `CompanyWallet`, `PayosPaymentOrder`, `CodSettlementBatch`, `CodShipperDebt`, `WithdrawalRequest`, `InvoiceRecord`", "Quản lý ví tài xế/chủ shop, nạp tiền VietQR tự động, khấu trừ hoa hồng 20% vào quỹ công ty và khóa công nợ COD bưu tá."],
+        ["6. Nhân sự FaceID, Lương 3P & Vật tư", "7", "`AttendanceRecord`, `ShiftSchedule`, `Payroll3PRecord`, `KpiEvaluation`, `SupplyItem`, `SupplyTransaction`, `EquipmentAssignment`", "Lưu vector/ảnh chấm công FaceID, bảng tính lương 3P hàng tháng và phiếu cấp phát/thu hồi vật tư thiết bị."],
+        ["7. Trí tuệ Nhân tạo AI, RAG & Sao lưu R2", "6", "`KnowledgeDocument`, `KnowledgeChunk`, `AiChatSession`, `AiChatMessage`, `BackupHistoryLog`, `SystemSetting`", "Lưu kho tri thức Vector RAG cho Spring AI 2.0, hội thoại trợ lý ảo và lịch sử bản sao lưu CSDL trên Cloudflare R2."]
     ]
-    add_table(doc, entity_headers, entity_data, [1.8, 2.6, 2.6])
+    add_table(doc, domain_headers, domain_data, [1.4, 0.65, 2.35, 2.4])
 
-    add_h2(doc, "6.2. Máy trạng thái Vòng đời Đơn hàng (Order State Machine)")
-    add_para(doc, "Bưu gửi trong hệ thống Rikkei Post vận hành nghiêm ngặt qua 12 trạng thái xác định:")
-    
-    state_headers = ["Mã Trạng Thái", "Tên Tiếng Việt", "Mô Tả Ý Nghĩa Nghiệp Vụ & Quyền Chuyển Tiếp"]
+    add_h2(doc, "5.2. Máy trạng thái Kép: Đơn Bưu chính Hub-and-Spoke vs. Đơn Hỏa tốc Nội đô")
+    state_headers = ["Luồng Dịch Vụ", "Chuỗi Chuyển Đổi Trạng Thái Chuẩn (State Transitions)", "Các Ràng Buộc Bảo Toàn Trạng Thái"]
     state_data = [
-        ["`CREATED`", "Đơn mới tạo", "Chủ shop vừa tạo đơn thành công, chờ bưu tá đến lấy hàng tại shop."],
-        ["`PICKED_UP`", "Đã lấy hàng", "Bưu tá đã đến địa chỉ Shop, dùng camera quét mã nhận hàng thành công."],
-        ["`AT_SORTING_HUB`", "Đang ở kho (Chờ phát)", "Kiện hàng đã được quét nhập kho bưu cục an toàn, sẵn sàng chia chọn hoặc xuất kho đi phát."],
-        ["`IN_WAREHOUSE`", "Lưu kho", "Kiện hàng đang được lưu trữ an toàn trong kho bưu cục."],
-        ["`IN_TRANSIT`", "Đang vận chuyển", "Kiện hàng đã được đóng vào bao Master Bag hoặc nạp lên xe tải vận chuyển liên tỉnh."],
-        ["`DELIVERING`", "Đang mang đi giao", "Bưu tá đã quét mã xuất kho và đang trên đường giao bưu phẩm đến tay người nhận."],
-        ["`DELIVERED`", "Giao thành công", "Người nhận đã nhận hàng, ký xác nhận POD điện tử và thanh toán COD. Đây là trạng thái kết thúc hoàn tất."],
-        ["`DELIVERY_FAILED`", "Giao thất bại", "Bưu tá không liên lạc được với khách hoặc khách hẹn lại. Kiện hàng mang về bưu cục để nhập lại kho."],
-        ["`RETURNING`", "Đang chuyển hoàn", "Đã phát thất bại đủ 3 lần hoặc khách từ chối nhận. Đơn hàng kích hoạt quy trình chuyển hoàn về Shop."],
-        ["`RETURNED`", "Đã hoàn trả Shop", "Kiện hàng đã được hoàn trả thành công về tay người gửi. Trạng thái kết thúc."],
-        ["`CANCELLED`", "Đã hủy đơn", "Chủ shop hoặc hệ thống hủy đơn trước khi bưu tá đến lấy hàng. Trạng thái kết thúc."],
-        ["`LOST_DAMAGED`", "Thất lạc / Bồi thường", "Sự cố hàng hóa hư hỏng hoặc thất lạc trong quá trình vận chuyển, chuyển sang xử lý đền bù."]
+        ["Luồng Bưu chính Hub-and-Spoke (`STANDARD` / `EXPRESS`)",
+         "`CREATED` -> `PICKED_UP` -> `AT_SORTING_HUB` -> `IN_TRANSIT` (MasterBag/Truck) -> `AT_SORTING_HUB` (Kho phát) -> `DELIVERING` -> `DELIVERED` (hoặc `DELIVERY_FAILED` <-> `AT_SORTING_HUB` x3 -> `RETURNING` -> `RETURNED`)",
+         "Không cho phép chuyển `RETURNING` khi `deliveryAttempts < 3` (trừ khi khách từ chối dứt khoát). Khóa xuất kho `DELIVERING` nếu bưu tá nợ COD ca trước."],
+        ["Luồng Giao hàng Hỏa tốc (`INSTANT`)",
+         "`CREATED` (Đang tìm tài xế / Đơn chờ Radar) -> `OFFERING` (Đổ chuông 20s) -> `ASSIGNED` (Tài xế đã nhận - Khóa bi quan 2 lớp) -> `PICKED_UP` (Đã lấy hàng & ứng COD tại Shop) -> `DELIVERING` -> `DELIVERED` (Chụp POD Base64 Kafka -> Cloudinary + Quyết toán ví 80/20)",
+         "Không gán về bưu cục (`postOffice = NULL`). Nếu tài xế hủy ở `ASSIGNED`, đơn quay về `CREATED` (`cancelCount++`); nếu `cancelCount > 5` đơn tự chuyển `CANCELLED`. Tài xế hủy lần thứ 6/ngày bị khóa tài khoản đến `00:00`."],
+        ["Luồng Hồ sơ eKYC Tài xế & Khiếu nại CSKH",
+         "eKYC: `PENDING_APPROVAL` -> `APPROVED` (Bất biến) HOẶC `REJECTED` (Bất biến).\nKhiếu nại: `PENDING` -> `IN_PROGRESS` (`ROLE_SUPPORT` tiếp nhận) -> `RESOLVED` (Cập nhật kết quả cho Shop).",
+         "Hồ sơ eKYC đã duyệt tuyệt đối không thể bấm Từ chối và ngược lại. Khiếu nại chỉ mở cho đơn hàng đã `DELIVERED`."]
     ]
-    add_table(doc, state_headers, state_data, [1.7, 1.8, 3.5])
+    add_table(doc, state_headers, state_data, [1.5, 2.8, 2.5])
 
     doc.add_page_break()
 
     # --------------------------------------------------------------------------
-    # CHƯƠNG 7: YÊU CẦU PHI CHỨC NĂNG (NON-FUNCTIONAL REQUIREMENTS - NFR)
+    # CHƯƠNG 6: YÊU CẦU PHI CHỨC NĂNG, TRIỂN KHAI & PHÊ DUYỆT
     # --------------------------------------------------------------------------
-    add_h1(doc, "CHƯƠNG 7: YÊU CẦU PHI CHỨC NĂNG (NON-FUNCTIONAL REQUIREMENTS - NFR)")
+    add_h1(doc, "CHƯƠNG 6: YÊU CẦU PHI CHỨC NĂNG, VẬN HÀNH & PHÊ DUYỆT")
 
-    add_h2(doc, "7.1. Hiệu năng & Khả năng chịu tải (Performance & Scalability)")
-    add_bullet(doc, "**Thời gian phản hồi nghiệp vụ Inbound:** Thao tác quét mã vạch nhập kho bưu cục phản hồi trong vòng < 80ms.")
-    add_bullet(doc, "**Độ trễ truyền thông WebSocket:** Thời gian từ lúc bưu tá cập nhật trạng thái đến khi màn hình khách hàng tự động nhảy trạng thái < 50ms.")
-    add_bullet(doc, "**Khả năng chịu tải đồng thời:** Hệ thống xử lý mượt mà tối thiểu 2.000 requests/giây (RPS) và chịu tải xử lý trên 50.000 đơn hàng/ngày.")
-    add_bullet(doc, "**Tối ưu hóa truy vấn CSDL:** Thiết lập chỉ mục B-Tree Index trên các cột tìm kiếm tần suất cao: `tracking_code`, `phone_number`, `current_status`, `assigned_shipper_id`.")
+    add_h2(doc, "6.1. Chỉ tiêu Hiệu năng, Đồng thời & Trải nghiệm Thời gian thực (NFR)")
+    add_bullet(doc, "**Độ trễ điều phối không gian Redis GEO & WebSocket:** Tìm kiếm tài xế bán kính 3km và đẩy popup mời đơn < **30ms**; đồng bộ trạng thái đơn hàng tức thì lên Web Shop & Mobile App không cần tải lại trang.")
+    add_bullet(doc, "**Xử lý bất đồng bộ tốc độ cao qua Apache Kafka 3.8 (KRaft):** Thao tác chụp ảnh POD giao hàng và hủy/chuyển tiếp sự kiện phản hồi cho người dùng trong < **150ms** nhờ ủy thác tiến trình upload Cloudinary cho Kafka Consumer chạy ngầm.")
+    add_bullet(doc, "**An toàn đồng thời tuyệt đối (Zero Double-Claim):** Chịu tải hàng nghìn tài xế cùng vuốt và bấm nhận 1 đơn hàng chờ trong cùng mili-giây mà không xảy ra Race Condition nhờ cơ chế Khóa bi quan 2 tầng.")
+    add_bullet(doc, "**Hoạt động bền bỉ khi tắt màn hình di động:** Android Foreground Service + kênh thông báo độ ưu tiên cực đại giữ kết nối GPS, WebSocket và nhạc chuông 20s hoạt động ổn định ngay cả khi tài xế bỏ điện thoại trong túi áo.")
 
-    add_h2(doc, "7.2. An toàn & Bảo mật thông tin (Security & Data Protection)")
-    add_bullet(doc, "**Xác thực & Ủy quyền:** Toàn bộ API được bảo vệ bởi Spring Security với chuẩn JSON Web Token (JWT) mã hóa chữ ký HMAC-SHA256, mật khẩu băm một chiều bằng thuật toán BCrypt với độ phức tạp cao (Work Factor 10).")
-    add_bullet(doc, "**Bảo mật truyền thông:** Áp dụng giao thức HTTPS/TLS 1.3 mã hóa toàn bộ dữ liệu trên đường truyền.")
-    add_bullet(doc, "**Bảo mật dữ liệu nhạy cảm (Data Masking):** Số điện thoại người nhận được che bớt các số giữa (VD: `0987***222`) trên các màn hình hiển thị công khai để bảo vệ quyền riêng tư cá nhân.")
+    add_h2(doc, "6.2. Chiến lược Lưu trữ Đám mây, Sao lưu R2 & Hai Chế độ Triển khai")
+    add_bullet(doc, "**Không phụ thuộc ổ đĩa cục bộ (Stateless Media Storage):** Toàn bộ ảnh CCCD, GPLX, ảnh mẫu FaceID/Avatar và ảnh bằng chứng POD đều được lưu trữ trên **Cloudinary CDN** có chứng chỉ HTTPS toàn cầu.")
+    add_bullet(doc, "**Sao lưu & Phục hồi Thảm họa (Cloudflare R2 Disaster Recovery):** Hệ thống tự động chạy `pg_dump` lúc `02:00` sáng hàng ngày, nén `.sql.gz` đẩy lên **Cloudflare R2** (S3-Compatible, miễn phí băng thông khôi phục) với chỉ tiêu **RTO < 30 phút** và **RPO < 24 giờ**.")
+    add_bullet(doc, "**Hỗ trợ song song 2 chế độ chạy linh hoạt:** (1) *Chế độ Hybrid Dev* chỉ bật hạ tầng nền (`postgres`, `redis`, `kafka`) trên Docker và chạy trực tiếp `backend`, `go-dispatch`, `frontend`, `mobile-driver` (Expo Go tự nhận IP LAN) để tốc độ sửa/chạy code tức thì; (2) *Chế độ Full Production* đóng gói toàn bộ bằng `docker compose up -d --build` với Multi-stage Layer Caching tối ưu.")
 
-    add_h2(doc, "7.3. Độ tin cậy & Tính sẵn sàng (Reliability & Availability)")
-    add_bullet(doc, "**Cam kết chỉ số SLA:** Hệ thống đảm bảo thời gian hoạt động ổn định (Uptime) tối thiểu 99.9% (không quá 8.76 giờ gián đoạn/năm).")
-    add_bullet(doc, "**Tính toàn vẹn dữ liệu giao dịch:** Toàn bộ các thao tác tài chính (đối soát COD, thanh toán VietQR) và cập nhật trạng thái được bao bọc trong `@Transactional` của Spring với mức cô lập Isolation Level chuẩn.")
+    add_h2(doc, "6.3. Tổng kết Kiểm chứng & Phê duyệt Tài liệu")
+    add_para(doc, "Tài liệu Đặc tả Yêu cầu Phần mềm (SRS) phiên bản **4.0.0** này đã được đối chiếu và kiểm chứng thực nghiệm khớp 100% với mã nguồn vận hành thực tế của dự án **Rikkei Post** (toàn bộ bộ kiểm thử tự động Backend Gradle JUnit, Go Dispatch Tests, Frontend TypeScript Production Build và 39 Jest Tests trên Mobile Driver đều đạt trạng thái **PASS 100%**).")
 
-    add_h2(doc, "7.4. Chiến lược Sao lưu & Khôi phục Thảm họa (Backup & Disaster Recovery)")
-    add_bullet(doc, "**Tự động sao lưu định kỳ:** Script CronJob chạy hàng ngày lúc 02:00 sáng tự động trích xuất bản sao lưu `pg_dump` nén chuẩn `.sql.gz`.")
-    add_bullet(doc, "**Lưu trữ sao lưu đa tầng (3-2-1 Rule):** Bản sao lưu được lưu trữ tại ổ đĩa cục bộ, đẩy lên Cloudflare R2 / AWS S3 và tự động gửi email báo cáo trạng thái dung lượng cho Quản trị viên.")
-    add_bullet(doc, "**Thời gian khôi phục mục tiêu (RTO & RPO):** RTO (Recovery Time Objective) < 30 phút; RPO (Recovery Point Objective) < 24 giờ.")
-
-    # --------------------------------------------------------------------------
-    # CHƯƠNG 8: TỔNG KẾT & PHÊ DUYỆT HỆ THỐNG
-    # --------------------------------------------------------------------------
-    add_h1(doc, "CHƯƠNG 8: TỔNG KẾT & PHÊ DUYỆT HỆ THỐNG")
-    add_para(doc, "Tài liệu Đặc tả Yêu cầu Phần mềm (SRS) phiên bản 3.5.0 này phản ánh đầy đủ, chính xác và trung thực 100% các tính năng, quy tắc nghiệp vụ và tiêu chuẩn công nghệ đã được hiện thực hóa trong mã nguồn dự án **Rikkei Post**. Toàn bộ mã nguồn backend Java Spring Boot, frontend React và cấu trúc cơ sở dữ liệu PostgreSQL đã được kiểm thử tự động, biên dịch sạch sẽ và sẵn sàng bàn giao cho các cấp quản lý.")
-
-    add_para(doc, "Mọi sự thay đổi về mặt nghiệp vụ trong tương lai bắt buộc phải tuân theo quy trình kiểm soát thay đổi (Change Control Process) và được cập nhật chính thức vào tài liệu này trước khi lập trình.")
-
-    # Signature Table
     sig_headers = ["ĐẠI DIỆN ĐƠN VỊ NGHIÊN CỨU & PHÁT TRIỂN", "KIẾN TRÚC SƯ TRƯỞNG & TÁC GIẢ CHÍNH"]
     sig_data = [
         ["\n\n\n\n___________________________________\nBan Giám Đốc R&D — Rikkei Education",
-         "\n\n\n\n___________________________________\nNguyễn Công Hưởng\n(Lead Fullstack, Cloud & AI Architect)"]
+         "\n\n\n\n___________________________________\nNguyễn Công Hưởng\n(Lead Fullstack, Mobile, Cloud & AI Architect)"]
     ]
-    add_table(doc, sig_headers, sig_data, [3.5, 3.5])
+    add_table(doc, sig_headers, sig_data, [3.4, 3.4])
 
-    # Output file path
-    output_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Tai_Lieu_Dac_Ta_SRS.docx")
-    doc.save(output_path)
-    print(f"Document generated successfully at: {output_path}")
+    root_dir = os.path.dirname(os.path.abspath(__file__))
+    root_output = os.path.join(root_dir, "Tai_Lieu_Dac_Ta_SRS.docx")
+    docs_dir = os.path.join(root_dir, "documents")
+    os.makedirs(docs_dir, exist_ok=True)
+    docs_output = os.path.join(docs_dir, "Tai_Lieu_Dac_Ta_SRS.docx")
+
+    doc.save(root_output)
+    shutil.copy2(root_output, docs_output)
+    print(f"[OK] Generated root SRS DOCX: {root_output} ({os.path.getsize(root_output)} bytes)")
+    print(f"[OK] Synced documents SRS DOCX: {docs_output} ({os.path.getsize(docs_output)} bytes)")
+
 
 if __name__ == "__main__":
     build_srs_document()

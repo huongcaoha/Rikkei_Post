@@ -39,6 +39,11 @@ type OfferState struct {
 	ExpiresAt       int64   `json:"expiresAt"`
 }
 
+type WaitingOrderMatch struct {
+	Order      client.InternalOrderDto `json:"order"`
+	DistanceKm float64                 `json:"distanceKm"`
+}
+
 type Store interface {
 	UpdateDriverLocation(ctx context.Context, driverID int64, lat, lng float64) error
 	RemoveDriver(ctx context.Context, driverID int64) error
@@ -46,9 +51,12 @@ type Store interface {
 	GetDriverLocation(ctx context.Context, driverID int64) (*DriverCandidate, bool, error)
 	SaveOfferState(ctx context.Context, orderID int64, status string, currentDriverID int64, triedDriverIDs []int64, expiresAtUnixMs int64) error
 	GetOfferState(ctx context.Context, orderID int64) (*OfferState, error)
+	AcquireOrderLock(ctx context.Context, orderID int64, owner string, ttl time.Duration) (bool, error)
+	ReleaseOrderLock(ctx context.Context, orderID int64, owner string) error
 	AddWaitingOrder(ctx context.Context, order client.InternalOrderDto) error
 	RemoveWaitingOrder(ctx context.Context, orderID int64) error
 	FindWaitingOrdersNear(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]client.InternalOrderDto, error)
+	FindWaitingOrdersNearWithDistance(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]WaitingOrderMatch, error)
 }
 
 type RedisGeoStore struct {
@@ -282,8 +290,20 @@ func (s *RedisGeoStore) RemoveWaitingOrder(ctx context.Context, orderID int64) e
 }
 
 func (s *RedisGeoStore) FindWaitingOrdersNear(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]client.InternalOrderDto, error) {
+	matches, err := s.FindWaitingOrdersNearWithDistance(ctx, lat, lng, radiusKm, limit)
+	if err != nil || len(matches) == 0 {
+		return nil, err
+	}
+	orders := make([]client.InternalOrderDto, 0, len(matches))
+	for _, match := range matches {
+		orders = append(orders, match.Order)
+	}
+	return orders, nil
+}
+
+func (s *RedisGeoStore) FindWaitingOrdersNearWithDistance(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]WaitingOrderMatch, error) {
 	if limit <= 0 {
-		limit = 10
+		limit = 20
 	}
 
 	locations, err := s.client.GeoSearchLocation(ctx, WaitingOrdersGeoKey, &redis.GeoSearchLocationQuery{
@@ -313,7 +333,7 @@ func (s *RedisGeoStore) FindWaitingOrdersNear(ctx context.Context, lat, lng, rad
 		return nil, err
 	}
 
-	orders := make([]client.InternalOrderDto, 0, len(locations))
+	matches := make([]WaitingOrderMatch, 0, len(locations))
 	var staleMembers []any
 
 	for _, loc := range locations {
@@ -338,8 +358,11 @@ func (s *RedisGeoStore) FindWaitingOrdersNear(ctx context.Context, lat, lng, rad
 			continue
 		}
 
-		orders = append(orders, order)
-		if len(orders) >= limit {
+		matches = append(matches, WaitingOrderMatch{
+			Order:      order,
+			DistanceKm: loc.Dist,
+		})
+		if len(matches) >= limit {
 			break
 		}
 	}
@@ -348,5 +371,34 @@ func (s *RedisGeoStore) FindWaitingOrdersNear(ctx context.Context, lat, lng, rad
 		_ = s.client.ZRem(ctx, WaitingOrdersGeoKey, staleMembers...).Err()
 	}
 
-	return orders, nil
+	return matches, nil
+}
+
+func orderLockKey(orderID int64) string {
+	return "dispatch:lock:order:" + strconv.FormatInt(orderID, 10)
+}
+
+var releaseOrderLockScript = redis.NewScript(`
+if redis.call("get", KEYS[1]) == ARGV[1] then
+	return redis.call("del", KEYS[1])
+else
+	return 0
+end
+`)
+
+func (s *RedisGeoStore) AcquireOrderLock(ctx context.Context, orderID int64, owner string, ttl time.Duration) (bool, error) {
+	if orderID <= 0 {
+		return false, nil
+	}
+	if ttl <= 0 {
+		ttl = 5 * time.Second
+	}
+	return s.client.SetNX(ctx, orderLockKey(orderID), owner, ttl).Result()
+}
+
+func (s *RedisGeoStore) ReleaseOrderLock(ctx context.Context, orderID int64, owner string) error {
+	if orderID <= 0 || owner == "" {
+		return nil
+	}
+	return releaseOrderLockScript.Run(ctx, s.client, []string{orderLockKey(orderID)}, owner).Err()
 }

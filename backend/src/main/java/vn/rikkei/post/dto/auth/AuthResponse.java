@@ -2,6 +2,7 @@ package vn.rikkei.post.dto.auth;
 
 import lombok.*;
 
+import java.time.LocalDateTime;
 import java.util.Set;
 
 @Getter
@@ -27,4 +28,7 @@ public class AuthResponse {
     private String rejectionReason;
     private String avatarUrl;
     private Set<String> roles;
+    private Integer driverDailyCancelCount;
+    private Integer driverDailyCancelLimit;
+    private LocalDateTime driverCancelLockedUntil;
 }

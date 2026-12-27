@@ -1,5 +1,7 @@
 package vn.rikkei.post.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,6 +10,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import vn.rikkei.post.dto.dispatch.DriverCancelOrderRequest;
+import vn.rikkei.post.dto.dispatch.DriverCancelOrderResponse;
 import vn.rikkei.post.dto.dispatch.DriverEligibilityResponse;
 import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.dispatch.InternalOrderStatusRequest;
@@ -19,11 +23,16 @@ import vn.rikkei.post.service.InstantPricingService;
 import vn.rikkei.post.service.InternalDispatchService;
 import vn.rikkei.post.service.RedisService;
 import vn.rikkei.post.service.WebSocketNotificationService;
+import vn.rikkei.post.util.DriverCancelLimitUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -119,6 +128,24 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                     .build();
         }
 
+        LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
+        int dailyCancelCount = DriverCancelLimitUtils.getEffectiveDailyCancelCount(driver, today, now);
+        if (DriverCancelLimitUtils.isDriverLocked(driver, now)) {
+            return DriverEligibilityResponse.builder()
+                    .eligible(false)
+                    .driverId(driverId)
+                    .fullName(driver.getFullName())
+                    .phoneNumber(driver.getPhoneNumber())
+                    .vehiclePlate(vehiclePlate)
+                    .availableBalance(BigDecimal.ZERO)
+                    .requiredCommission(requiredCommission)
+                    .driverDailyCancelCount(dailyCancelCount)
+                    .driverCancelLockedUntil(driver.getDriverCancelLockedUntil())
+                    .reason("Tài khoản tài xế đã bị tạm khóa nhận đơn đến 00:00 ngày mai do hủy quá 5 đơn trong ngày")
+                    .build();
+        }
+
         if (orderRepository.existsByInstantDriverIdAndInstantDispatchStatusIn(driverId, ACTIVE_DRIVER_DISPATCH_STATUSES)) {
             return DriverEligibilityResponse.builder()
                     .eligible(false)
@@ -145,6 +172,8 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .vehiclePlate(vehiclePlate)
                 .availableBalance(availableBalance)
                 .requiredCommission(requiredCommission)
+                .driverDailyCancelCount(dailyCancelCount)
+                .driverCancelLockedUntil(null)
                 .reason(sufficient ? "OK" : "Số dư ví tài xế không đủ tối thiểu 20% phí vận chuyển (" + requiredCommission + " đ)")
                 .build();
     }
@@ -352,6 +381,163 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
     }
 
     @Override
+    @Transactional
+    public DriverCancelOrderResponse driverCancelOrder(Long orderId, DriverCancelOrderRequest request) {
+        if (request == null || request.getDriverId() == null) {
+            throw new IllegalArgumentException("driverId không được để trống");
+        }
+        String cleanReason = request.getReason() != null ? request.getReason().trim() : "";
+        if (cleanReason.isBlank()) {
+            throw new IllegalArgumentException("Vui lòng cung cấp lý do hủy nhận đơn");
+        }
+
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .or(() -> orderRepository.findById(orderId))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng ID: " + orderId));
+
+        if (!SERVICE_INSTANT.equalsIgnoreCase(order.getServiceType())) {
+            throw new IllegalArgumentException("Đơn hàng ID " + orderId + " không phải dịch vụ Hỏa tốc (INSTANT)");
+        }
+
+        String currentDispatch = order.getInstantDispatchStatus() != null
+                ? order.getInstantDispatchStatus().trim().toUpperCase()
+                : STATUS_SEARCHING;
+        if (!STATUS_ASSIGNED.equals(currentDispatch)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Chỉ có thể hủy nhận đơn khi đơn đang ở trạng thái ASSIGNED trước khi lấy hàng (hiện tại: " + currentDispatch + ")");
+        }
+        if (!Objects.equals(request.getDriverId(), order.getInstantDriverId())) {
+            throw new AccessDeniedException("Bạn không phải tài xế đang giữ đơn hàng này!");
+        }
+
+        User driver = userRepository.findById(request.getDriverId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài xế ID: " + request.getDriverId()));
+
+        LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
+        boolean driverLocked = DriverCancelLimitUtils.recordCancellation(driver, today, now);
+        userRepository.save(driver);
+
+        int nextOrderCancelCount = (order.getDriverCancelCount() != null ? order.getDriverCancelCount() : 0) + 1;
+        String updatedReasonsJson = appendDriverCancelReason(order.getDriverCancelReasons(), nextOrderCancelCount, driver, cleanReason, now);
+        order.setDriverCancelCount(nextOrderCancelCount);
+        order.setDriverCancelReasons(updatedReasonsJson);
+        order.setInstantDriverId(null);
+        order.setAssignedShipperId(null);
+        order.setAssignedShipperName(null);
+        order.setAssignedShipperPhone(null);
+        order.setAssignedPostOfficeId(null);
+        order.setAssignedRouteId(null);
+
+        boolean orderAutoCancelled = nextOrderCancelCount > DriverCancelLimitUtils.MAX_ORDER_DRIVER_CANCELS;
+        String logStatus;
+        String logDescription;
+        if (orderAutoCancelled) {
+            order.setCurrentStatus("CANCELLED");
+            order.setInstantDispatchStatus("CANCELLED");
+            logStatus = "CANCELLED";
+            logDescription = String.format(
+                    "Đơn hàng tự động hủy sau %d lần bị tài xế hủy nhận đơn (quá 5 lần). Lần cuối bởi %s: %s. Danh sách lý do: %s",
+                    nextOrderCancelCount,
+                    driver.getFullName(),
+                    cleanReason,
+                    summarizeCancelReasonsText(updatedReasonsJson)
+            );
+        } else {
+            order.setCurrentStatus("CREATED");
+            order.setInstantDispatchStatus(STATUS_SEARCHING);
+            logStatus = STATUS_SEARCHING;
+            logDescription = String.format(
+                    "Tài xế %s đã hủy nhận đơn (lần %d/5 của đơn). Lý do: %s. Đơn quay về trạng thái tìm tài xế khác.",
+                    driver.getFullName(),
+                    nextOrderCancelCount,
+                    cleanReason
+            );
+        }
+
+        Order saved = orderRepository.save(order);
+        trackingLogRepository.save(OrderTrackingLog.builder()
+                .trackingCode(saved.getTrackingCode())
+                .status(logStatus)
+                .locationType("INSTANT_DISPATCH")
+                .locationId(0L)
+                .locationName("Điều phối Hỏa tốc")
+                .description(logDescription)
+                .actorId(driver.getId())
+                .actorName(driver.getFullName())
+                .deviceInfo("GO_DISPATCH")
+                .build());
+
+        evictOrderCacheSafe(saved.getTrackingCode());
+        notifyInstantOrderStatusUpdatedSafe(saved, currentDispatch, driver.getFullName(), logDescription);
+
+        int driverCount = DriverCancelLimitUtils.getEffectiveDailyCancelCount(driver, today, now);
+        String resultMsg = driverLocked
+                ? "Bạn đã hủy đơn lần thứ " + driverCount + " trong ngày. Tài khoản tạm khóa nhận đơn đến 00:00 ngày mai."
+                : "Đã hủy nhận đơn (Lần " + driverCount + "/5 trong ngày). "
+                        + (orderAutoCancelled
+                        ? "Đơn hàng đã bị hủy tự động do quá 5 lần tài xế hủy."
+                        : "Đơn hàng đã được đưa lại vào hàng đợi tìm tài xế khác.");
+
+        return DriverCancelOrderResponse.builder()
+                .order(mapToInternalDto(saved))
+                .driverId(driver.getId())
+                .driverDailyCancelCount(driverCount)
+                .driverDailyCancelLimit(DriverCancelLimitUtils.MAX_DAILY_DRIVER_CANCELS)
+                .driverLocked(driverLocked)
+                .driverCancelLockedUntil(driver.getDriverCancelLockedUntil())
+                .orderAutoCancelled(orderAutoCancelled)
+                .orderDriverCancelCount(nextOrderCancelCount)
+                .message(resultMsg)
+                .build();
+    }
+
+    private String appendDriverCancelReason(String existingJson, int attempt, User driver, String reason, LocalDateTime cancelledAt) {
+        ObjectMapper mapper = new ObjectMapper();
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (existingJson != null && !existingJson.isBlank()) {
+            try {
+                items = mapper.readValue(existingJson, new TypeReference<>() {});
+            } catch (Exception ignored) {
+                items = new ArrayList<>();
+            }
+        }
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("attempt", attempt);
+        entry.put("driverId", driver.getId());
+        entry.put("driverName", driver.getFullName());
+        entry.put("driverPhone", driver.getPhoneNumber());
+        entry.put("reason", reason);
+        entry.put("cancelledAt", cancelledAt.toString());
+        items.add(entry);
+        try {
+            return mapper.writeValueAsString(items);
+        } catch (Exception e) {
+            return existingJson;
+        }
+    }
+
+    private String summarizeCancelReasonsText(String reasonsJson) {
+        if (reasonsJson == null || reasonsJson.isBlank()) {
+            return "";
+        }
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            List<Map<String, Object>> items = mapper.readValue(reasonsJson, new TypeReference<>() {});
+            List<String> parts = new ArrayList<>();
+            for (Map<String, Object> item : items) {
+                Object attempt = item.get("attempt");
+                Object driverName = item.get("driverName");
+                Object reason = item.get("reason");
+                parts.add("#" + attempt + " (" + driverName + "): " + reason);
+            }
+            return String.join("; ", parts);
+        } catch (Exception e) {
+            return reasonsJson;
+        }
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public InternalOrderDto getOrder(Long orderId) {
         Order order = orderRepository.findById(orderId)
@@ -480,6 +666,8 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .instantDriverAvatarUrl(driverAvatarUrl)
                 .instantDriverVehiclePlate(driverVehiclePlate)
                 .instantDriverVehicleBrand(driverVehicleBrand)
+                .driverCancelCount(order.getDriverCancelCount() != null ? order.getDriverCancelCount() : 0)
+                .driverCancelReasons(order.getDriverCancelReasons())
                 .currentStatus(order.getCurrentStatus())
                 .notes(order.getNotes())
                 .podPhotoUrl(order.getPodPhotoUrl())
@@ -515,6 +703,8 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .receiverAddress(o.getReceiverAddress())
                 .receiverLat(o.getReceiverLat())
                 .receiverLng(o.getReceiverLng())
+                .itemName(o.getItemName())
+                .actualWeightGram(o.getActualWeightGram())
                 .distanceKm(o.getDistanceKm())
                 .shippingFee(o.getShippingFee())
                 .surgeAmount(o.getSurgeAmount())
@@ -526,6 +716,8 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .instantDriverId(o.getInstantDriverId())
                 .instantDispatchStatus(o.getInstantDispatchStatus())
                 .currentStatus(o.getCurrentStatus())
+                .driverCancelCount(o.getDriverCancelCount())
+                .driverCancelReasons(o.getDriverCancelReasons())
                 .build();
     }
 }

@@ -12,7 +12,9 @@ export type WsIncomingMessage =
       order?: OrderOfferPayload;
     }
   | { type: 'OFFER_FAILED'; orderId: number; reason?: string }
-  | { type: 'ORDER_CANCELLED'; orderId: number; reason?: string };
+  | { type: 'ORDER_CANCELLED'; orderId: number; reason?: string }
+  | { type: 'DRIVER_LOCKED'; orderId?: number; reason?: string }
+  | { type: 'WAITING_ORDERS_UPDATED' };
 
 export type WsConnectionStatus = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED';
 
@@ -178,6 +180,14 @@ export class DriverWsClient {
             orderId: Number(raw.orderId),
             reason: raw.reason,
           });
+        } else if (raw.type === 'DRIVER_LOCKED') {
+          this.emitMessage({
+            type: 'DRIVER_LOCKED',
+            orderId: raw.orderId ? Number(raw.orderId) : undefined,
+            reason: raw.reason,
+          });
+        } else if (raw.type === 'WAITING_ORDERS_UPDATED') {
+          this.emitMessage({ type: 'WAITING_ORDERS_UPDATED' });
         }
       } catch {
         // Ignore malformed server payload

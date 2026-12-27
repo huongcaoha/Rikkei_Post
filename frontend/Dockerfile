@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ==========================================
 # 1. Build Stage
 # ==========================================
@@ -13,8 +14,9 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 # Copy package files
 COPY package*.json ./
 
-# Cài đặt dependencies (bao gồm devDependencies để build)
-RUN npm ci --prefer-offline --no-audit
+# Cài đặt dependencies với npm BuildKit cache
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefer-offline --no-audit
 
 # Copy toàn bộ source code
 COPY . .

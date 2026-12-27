@@ -163,6 +163,27 @@ describe('offerReducer (20s countdown & state machine)', () => {
     const matchedExpire = offerReducer(offering, { type: 'EXPIRE', orderId: 101 });
     expect(matchedExpire.status).toBe('EXPIRED');
   });
+
+  it('catches up countdown accurately via SYNC_CLOCK across background / screen-off pause', () => {
+    const t0 = 1_700_000_000_000;
+    let state = offerReducer(initialOfferState, {
+      type: 'OFFER_RECEIVED',
+      payload: sampleOffer,
+      nowMs: t0,
+    });
+    expect(state.remainingSeconds).toBe(20);
+    expect(state.expiresAtMs).toBe(t0 + 20_000);
+
+    // Simulate screen off for 12s then wake up -> remaining immediately snaps to 8s
+    state = offerReducer(state, { type: 'SYNC_CLOCK', nowMs: t0 + 12_000 });
+    expect(state.status).toBe('OFFERING');
+    expect(state.remainingSeconds).toBe(8);
+
+    // Simulate another 9s passing (21s total elapsed) -> EXPIRED
+    state = offerReducer(state, { type: 'SYNC_CLOCK', nowMs: t0 + 21_000 });
+    expect(state.status).toBe('EXPIRED');
+    expect(state.remainingSeconds).toBe(0);
+  });
 });
 
 describe('utility helpers', () => {
