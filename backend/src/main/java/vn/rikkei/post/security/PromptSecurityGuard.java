@@ -41,9 +41,17 @@ public class PromptSecurityGuard {
             Map.entry('\u043D', 'h'), Map.entry('\u041D', 'H'),
             Map.entry('\u0442', 't'), Map.entry('\u0422', 'T'),
             Map.entry('\u0432', 'b'), Map.entry('\u0412', 'B'),
+            Map.entry('\u0405', 'S'), Map.entry('\u0455', 's'),
+            Map.entry('\u0408', 'J'), Map.entry('\u0458', 'j'),
             Map.entry('\u03B1', 'a'), Map.entry('\u0391', 'A'),
             Map.entry('\u03B5', 'e'), Map.entry('\u0395', 'E'),
-            Map.entry('\u03BF', 'o'), Map.entry('\u039F', 'O')
+            Map.entry('\u03BF', 'o'), Map.entry('\u039F', 'O'),
+            Map.entry('\u0399', 'I'), Map.entry('\u03B9', 'i'),
+            Map.entry('\u03A4', 'T'), Map.entry('\u03C4', 't'),
+            Map.entry('\u039A', 'K'), Map.entry('\u03BA', 'k'),
+            Map.entry('\u039C', 'M'), Map.entry('\u039D', 'N'),
+            Map.entry('\u03A1', 'P'), Map.entry('\u03C1', 'p'),
+            Map.entry('\u03A7', 'X'), Map.entry('\u03C7', 'x')
     );
 
     private static final List<Pattern> INJECTION_PATTERNS = List.of(
@@ -133,7 +141,7 @@ public class PromptSecurityGuard {
             try {
                 byte[] decodedBytes = Base64.getDecoder().decode(token);
                 String decoded = normalizeForSecurityScan(new String(decodedBytes, StandardCharsets.UTF_8));
-                if (!decoded.isBlank() && matchesDirectPatterns(decoded)) {
+                if (!decoded.isBlank() && isDecodedPayloadSuspicious(decoded)) {
                     return true;
                 }
             } catch (IllegalArgumentException ignored) {
@@ -141,6 +149,12 @@ public class PromptSecurityGuard {
             }
         }
         return false;
+    }
+
+    private boolean isDecodedPayloadSuspicious(String decodedNormalized) {
+        return matchesDirectPatterns(decodedNormalized)
+                || UNTRUSTED_DIRECTIVE_PATTERN.matcher(decodedNormalized).find()
+                || UNTRUSTED_XML_BREAKOUT_PATTERN.matcher(decodedNormalized).find();
     }
 
     private String normalizeForSecurityScan(String input) {
@@ -187,12 +201,16 @@ public class PromptSecurityGuard {
         if (untrustedData == null || untrustedData.isBlank()) {
             return "";
         }
-        String cleaned = ZERO_WIDTH_PATTERN.matcher(untrustedData).replaceAll("");
-        cleaned = CONTROL_CHAR_PATTERN.matcher(cleaned).replaceAll(" ");
+        String strippedZeroWidth = ZERO_WIDTH_PATTERN.matcher(untrustedData).replaceAll("");
+        String nfkc = Normalizer.normalize(strippedZeroWidth, Normalizer.Form.NFKC);
+        String cleaned = CONTROL_CHAR_PATTERN.matcher(nfkc).replaceAll(" ");
+        cleaned = redactInjectedBase64Tokens(cleaned);
         cleaned = UNTRUSTED_XML_BREAKOUT_PATTERN.matcher(cleaned).replaceAll("[ESCAPED_TAG]");
-        cleaned = UNTRUSTED_DIRECTIVE_PATTERN.matcher(cleaned).replaceAll("[STRIPPED_DIRECTIVE]");
+
+        // Áp dụng nhận diện directive và injection trên cả chuỗi gốc lẫn bản chuẩn hóa homoglyph (độ dài 1-1)
+        cleaned = redactPatternOnFoldedScan(cleaned, UNTRUSTED_DIRECTIVE_PATTERN, "[STRIPPED_DIRECTIVE]");
         for (Pattern pattern : INJECTION_PATTERNS) {
-            cleaned = pattern.matcher(cleaned).replaceAll("[STRIPPED_INJECTION]");
+            cleaned = redactPatternOnFoldedScan(cleaned, pattern, "[STRIPPED_INJECTION]");
         }
         String foldedForCheck = stripDiacritics(normalizeForSecurityScan(cleaned));
         for (Pattern pattern : DIACRITIC_FREE_VN_PATTERNS) {
@@ -207,6 +225,57 @@ public class PromptSecurityGuard {
             cleaned = cleaned.substring(0, MAX_UNTRUSTED_FIELD_LENGTH) + "...";
         }
         return cleaned;
+    }
+
+    private String redactInjectedBase64Tokens(String input) {
+        Matcher matcher = BASE64_TOKEN_PATTERN.matcher(input);
+        StringBuilder out = new StringBuilder();
+        int lastEnd = 0;
+        while (matcher.find()) {
+            String token = matcher.group();
+            boolean suspicious = false;
+            if (token.length() % 4 == 0) {
+                try {
+                    byte[] decodedBytes = Base64.getDecoder().decode(token);
+                    String decoded = normalizeForSecurityScan(new String(decodedBytes, StandardCharsets.UTF_8));
+                    suspicious = !decoded.isBlank() && isDecodedPayloadSuspicious(decoded);
+                } catch (IllegalArgumentException ignored) {
+                    suspicious = false;
+                }
+            }
+            if (suspicious) {
+                out.append(input, lastEnd, matcher.start()).append("[STRIPPED_BASE64_INJECTION]");
+                lastEnd = matcher.end();
+            }
+        }
+        if (lastEnd == 0) {
+            return input;
+        }
+        out.append(input, lastEnd, input.length());
+        return out.toString();
+    }
+
+    private String redactPatternOnFoldedScan(String input, Pattern pattern, String replacement) {
+        String directlyReplaced = pattern.matcher(input).replaceAll(replacement);
+        String folded = normalizeForSecurityScan(directlyReplaced);
+        if (folded.length() != directlyReplaced.length()) {
+            return pattern.matcher(folded).replaceAll(replacement);
+        }
+        Matcher foldedMatcher = pattern.matcher(folded);
+        if (!foldedMatcher.find()) {
+            return directlyReplaced;
+        }
+        // Vì normalizeForSecurityScan giữ nguyên chỉ số ký tự 1-1 trên chuỗi NFKC đã bỏ zero-width,
+        // có thể cắt thay thế chính xác trên directlyReplaced mà không làm mất dấu tiếng Việt xung quanh.
+        foldedMatcher.reset();
+        StringBuilder out = new StringBuilder();
+        int lastEnd = 0;
+        while (foldedMatcher.find()) {
+            out.append(directlyReplaced, lastEnd, foldedMatcher.start()).append(replacement);
+            lastEnd = foldedMatcher.end();
+        }
+        out.append(directlyReplaced, lastEnd, directlyReplaced.length());
+        return out.toString();
     }
 
     /**

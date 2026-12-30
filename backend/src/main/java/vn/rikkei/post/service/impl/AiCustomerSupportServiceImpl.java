@@ -22,9 +22,11 @@ import vn.rikkei.post.service.EtaPredictionService;
 import vn.rikkei.post.service.KnowledgeBaseService;
 import vn.rikkei.post.service.LlmClientService;
 
+import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -70,19 +72,33 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
     private static final String INTENT_POLICY_RAG = "POLICY_RAG";
     private static final String INTENT_MULTI_TOOL = "MULTI_TOOL_ASSISTANT";
 
-    private static final List<String> POLICY_KEYWORDS = List.of(
+    private static final String GUEST_COD_POLICY_SUMMARY = """
+            ### 💵 Chính sách đối soát COD của Rikkei Post:
+            - **Lịch đối soát tự động:** Định kỳ thứ 2, thứ 4, thứ 6 hàng tuần hoặc đối soát theo yêu cầu 24/7.
+            - **Phí chuyển khoản:** Hoàn toàn miễn phí về tài khoản ngân hàng liên kết.
+            - Quý khách vui lòng đăng nhập tài khoản Shop để xem số dư ví và yêu cầu rút tiền trực tiếp nhé!""";
+
+    private static final Pattern POLICY_PATTERN = wordPhrasePattern(
             "chính sách", "bồi thường", "bảo hiểm", "hàng cấm", "đóng gói",
             "khiếu nại", "hư hỏng", "mất hàng", "quy định");
-    private static final List<String> FEE_KEYWORDS = List.of(
-            "cước", "giá", "báo giá", "bao nhiêu tiền", "phí gửi", "tính phí", "tính cước", "tính giúp phí");
-    private static final List<String> ETA_KEYWORDS = List.of(
+    private static final Pattern FEE_PATTERN = wordPhrasePattern(
+            "cước", "báo giá", "bảng giá", "giá cước", "giá ship", "giá vận chuyển",
+            "bao nhiêu tiền", "phí gửi", "phí ship", "phí vận chuyển",
+            "tính phí", "tính cước", "tính giúp phí");
+    private static final Pattern BARE_PRICE_PATTERN = wordPhrasePattern("giá");
+    private static final Pattern EXCLUDED_PRICE_CONTEXT_PATTERN = wordPhrasePattern(
+            "khai giá", "đánh giá", "giá trị", "trị giá", "định giá");
+    private static final Pattern ETA_PATTERN = wordPhrasePattern(
             "eta", "dự báo thời gian", "thời gian giao", "bao lâu", "mấy ngày", "khi nào giao");
-    private static final List<String> PO_KEYWORDS = List.of(
-            "bưu cục", "kho", "trung tâm khai thác", "gần nhất");
-    private static final List<String> MY_ORDERS_KEYWORDS = List.of(
+    private static final Pattern PO_PATTERN = wordPhrasePattern(
+            "bưu cục", "tìm kho", "địa chỉ kho", "kho hàng", "kho trung chuyển", "trung tâm khai thác", "gần nhất");
+    private static final Pattern MY_ORDERS_PATTERN = wordPhrasePattern(
             "đơn hàng của tôi", "đơn của tôi", "danh sách đơn", "các đơn tôi gửi");
-    private static final List<String> WALLET_KEYWORDS = List.of(
-            "cod", "ví", "đối soát", "rút tiền", "số dư");
+    private static final Pattern WALLET_PATTERN = wordPhrasePattern(
+            "ví cod", "ví shop", "số dư ví", "số dư", "rút tiền", "tiền thu hộ", "đối soát cod", "đối soát");
+    private static final Pattern PERSONAL_WALLET_PATTERN = wordPhrasePattern(
+            "số dư", "rút tiền", "ví của tôi", "ví shop của tôi", "tài khoản của tôi", "kiểm tra ví", "ví cod của tôi");
+    private static final Pattern COD_TOPIC_PATTERN = wordPhrasePattern("cod", "đối soát");
 
     private final ObjectMapper objectMapper = new ObjectMapper()
             .findAndRegisterModules()
@@ -170,7 +186,8 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
             String message,
             String wrappedUserMessage,
             ChatbotToolContext toolContext) {
-        String lowerMsg = message.toLowerCase(Locale.ROOT);
+        String lowerMsg = Normalizer.normalize(message, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+        boolean isPolicyQuery = POLICY_PATTERN.matcher(lowerMsg).find();
         List<String> replySections = new ArrayList<>();
         List<String> matchedIntents = new ArrayList<>();
         Map<String, Object> combinedData = new LinkedHashMap<>();
@@ -189,7 +206,7 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
         List<Province> orderedProvinces = aiToolsService.extractOrderedProvinces(message);
 
         // 2. Tính cước vận chuyển thực qua PricingService / InstantPricingService
-        if (containsAnyKeyword(lowerMsg, FEE_KEYWORDS)) {
+        if (isFeeQuery(lowerMsg)) {
             int weightGram = extractWeightGram(message);
             Double distanceKm = extractDistanceKm(message);
             String serviceType = resolveRequestedServiceType(lowerMsg);
@@ -210,7 +227,7 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
 
                 runFallbackTool(AiToolsServiceImpl.TOOL_CALCULATE_FEE, args,
                         INTENT_PRICE_CALC, toolContext, replySections, matchedIntents, combinedData);
-            } else {
+            } else if (!isPolicyQuery) {
                 replySections.add("""
                         ### 💰 TRA CỨU CƯỚC PHÍ VẬN CHUYỂN RIKKEI POST:
                         Để tính cước chính xác theo biểu phí hệ thống, quý khách vui lòng cho biết **tỉnh/thành gửi**, **tỉnh/thành nhận** và **khối lượng** (Ví dụ: *"Tính phí gửi 2kg từ Đà Nẵng ra Hải Phòng"*).""");
@@ -219,7 +236,7 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
         }
 
         // 3. Dự báo thời gian giao hàng ETA
-        if (containsAnyKeyword(lowerMsg, ETA_KEYWORDS)) {
+        if (ETA_PATTERN.matcher(lowerMsg).find()) {
             boolean intraHint = lowerMsg.contains("nội tỉnh") || lowerMsg.contains("cùng tỉnh") || lowerMsg.contains("nội thành");
             if (orderedProvinces.size() >= 2 || (orderedProvinces.size() == 1 && intraHint)) {
                 Province fromProv = orderedProvinces.get(0);
@@ -235,24 +252,25 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
 
                 runFallbackTool(AiToolsServiceImpl.TOOL_PREDICT_ETA, args,
                         INTENT_PREDICT_ETA, toolContext, replySections, matchedIntents, combinedData);
-            } else if (!matchedIntents.contains(INTENT_PRICE_CALC) && !matchedIntents.contains(INTENT_TRACK_ORDER)) {
+            } else if (!matchedIntents.contains(INTENT_PRICE_CALC) && !matchedIntents.contains(INTENT_TRACK_ORDER) && !isPolicyQuery) {
                 replySections.add("Để dự báo thời gian giao hàng ETA chính xác, quý khách vui lòng cung cấp **tỉnh/thành gửi** và **tỉnh/thành nhận** (Ví dụ: *\"Thời gian giao từ Đà Nẵng ra Hải Phòng mất bao lâu?\"*).");
                 matchedIntents.add(INTENT_PREDICT_ETA);
             }
         }
 
-        // 4. Đơn hàng cá nhân & Ví COD (bắt buộc qua ChatbotToolContext)
-        boolean wantsMyOrders = containsAnyKeyword(lowerMsg, MY_ORDERS_KEYWORDS);
-        boolean wantsWallet = containsAnyKeyword(lowerMsg, WALLET_KEYWORDS);
-        if (wantsMyOrders || wantsWallet) {
-            String infoType = (wantsMyOrders && wantsWallet) ? "ALL" : (wantsWallet ? "COD_BALANCE" : "ORDERS");
-            String intent = wantsWallet && !wantsMyOrders ? INTENT_COD_BALANCE : INTENT_MY_ORDERS;
+        // 4. Đơn hàng cá nhân & Ví COD (bắt buộc qua ChatbotToolContext; tách biệt khỏi câu hỏi chính sách thuần túy)
+        boolean wantsMyOrders = MY_ORDERS_PATTERN.matcher(lowerMsg).find();
+        boolean wantsPersonalWallet = WALLET_PATTERN.matcher(lowerMsg).find()
+                && (!isPolicyQuery || PERSONAL_WALLET_PATTERN.matcher(lowerMsg).find());
+        if (wantsMyOrders || wantsPersonalWallet) {
+            String infoType = (wantsMyOrders && wantsPersonalWallet) ? "ALL" : (wantsPersonalWallet ? "COD_BALANCE" : "ORDERS");
+            String intent = wantsPersonalWallet && !wantsMyOrders ? INTENT_COD_BALANCE : INTENT_MY_ORDERS;
             runFallbackTool(AiToolsServiceImpl.TOOL_MY_ORDERS_OR_COD, Map.of("infoType", infoType),
                     intent, toolContext, replySections, matchedIntents, combinedData);
         }
 
         // 5. Tìm bưu cục
-        if (containsAnyKeyword(lowerMsg, PO_KEYWORDS)) {
+        if (PO_PATTERN.matcher(lowerMsg).find()) {
             Map<String, Object> args = new LinkedHashMap<>();
             if (!orderedProvinces.isEmpty()) {
                 args.put("provinceOrKeyword", orderedProvinces.get(0).getName());
@@ -261,10 +279,25 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
                     INTENT_POST_OFFICE_FIND, toolContext, replySections, matchedIntents, combinedData);
         }
 
-        // 6. Tra cứu chính sách RAG
-        if (containsAnyKeyword(lowerMsg, POLICY_KEYWORDS)) {
-            runFallbackTool(AiToolsServiceImpl.TOOL_SEARCH_POLICY, Map.of("question", message),
-                    INTENT_POLICY_RAG, toolContext, replySections, matchedIntents, combinedData);
+        // 6. Tra cứu chính sách RAG (giữ nguyên tóm tắt chính sách đối soát COD cho khách vãng lai khi chưa có chunk RAG)
+        if (isPolicyQuery) {
+            String rawJson = aiToolsService.executeNativeTool(
+                    ToolInvocation.builder()
+                            .toolName(AiToolsServiceImpl.TOOL_SEARCH_POLICY)
+                            .arguments(Map.of("question", message))
+                            .build(),
+                    toolContext
+            );
+            Map<String, Object> parsedPolicy = parseJsonMap(rawJson);
+            if (!Boolean.TRUE.equals(parsedPolicy.get("found"))
+                    && COD_TOPIC_PATTERN.matcher(lowerMsg).find()
+                    && !toolContext.isAuthenticated()) {
+                replySections.add(GUEST_COD_POLICY_SUMMARY);
+            } else {
+                replySections.add(aiToolsService.formatToolJsonAsMarkdown(AiToolsServiceImpl.TOOL_SEARCH_POLICY, rawJson));
+            }
+            matchedIntents.add(INTENT_POLICY_RAG);
+            mergeStructuredEntry(combinedData, AiToolsServiceImpl.TOOL_SEARCH_POLICY, parsedPolicy);
         }
 
         if (!replySections.isEmpty()) {
@@ -334,7 +367,8 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
                 continue;
             }
             String safeRole = ("assistant".equalsIgnoreCase(role) || "model".equalsIgnoreCase(role)) ? "assistant" : "user";
-            if ("user".equals(safeRole) && promptSecurityGuard.isPotentialPromptInjection(content)) {
+            if (promptSecurityGuard.isPotentialPromptInjection(content)) {
+                log.warn("🚨 Loại bỏ lượt hội thoại history có dấu hiệu Prompt Injection (role={})", safeRole);
                 continue;
             }
             String safeContent = promptSecurityGuard.sanitizeUntrustedDataForPrompt(content);
@@ -425,13 +459,22 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
         };
     }
 
-    private boolean containsAnyKeyword(String text, List<String> keywords) {
-        for (String kw : keywords) {
-            if (text.contains(kw)) {
-                return true;
-            }
+    private static Pattern wordPhrasePattern(String... phrases) {
+        String joined = Arrays.stream(phrases)
+                .map(Pattern::quote)
+                .collect(Collectors.joining("|"));
+        return Pattern.compile(
+                "(?<![\\p{L}\\p{N}])(?:" + joined + ")(?![\\p{L}\\p{N}])",
+                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+        );
+    }
+
+    private boolean isFeeQuery(String lowerMsg) {
+        if (FEE_PATTERN.matcher(lowerMsg).find()) {
+            return true;
         }
-        return false;
+        return BARE_PRICE_PATTERN.matcher(lowerMsg).find()
+                && !EXCLUDED_PRICE_CONTEXT_PATTERN.matcher(lowerMsg).find();
     }
 
     private int extractWeightGram(String message) {
