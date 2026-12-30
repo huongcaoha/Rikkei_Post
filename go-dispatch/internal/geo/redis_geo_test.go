@@ -257,3 +257,46 @@ func TestRedisGeo_ListActiveCoordsExcludesExpiredTTLs(t *testing.T) {
 		t.Fatalf("expected only active waiting order 301, got %+v", orders)
 	}
 }
+
+func TestRedisGeo_ListActiveCoordsExcludesZeroOrigin(t *testing.T) {
+	_, _, store := setupTestGeoStore(t)
+	ctx := context.Background()
+
+	if err := store.UpdateDriverLocation(ctx, 11, 0, 0); err != nil {
+		t.Fatalf("UpdateDriverLocation (0,0) failed: %v", err)
+	}
+	if err := store.UpdateDriverLocation(ctx, 12, 21.0285, 105.8542); err != nil {
+		t.Fatalf("UpdateDriverLocation valid failed: %v", err)
+	}
+
+	if err := store.AddWaitingOrder(ctx, client.InternalOrderDto{
+		OrderID:   401,
+		SenderLat: 0,
+		SenderLng: 0,
+	}); err != nil {
+		t.Fatalf("AddWaitingOrder (0,0) failed: %v", err)
+	}
+	if err := store.AddWaitingOrder(ctx, client.InternalOrderDto{
+		OrderID:   402,
+		SenderLat: 21.0290,
+		SenderLng: 105.8545,
+	}); err != nil {
+		t.Fatalf("AddWaitingOrder valid failed: %v", err)
+	}
+
+	drivers, err := store.ListActiveOnlineDriversWithCoords(ctx)
+	if err != nil {
+		t.Fatalf("ListActiveOnlineDriversWithCoords failed: %v", err)
+	}
+	if len(drivers) != 1 || drivers[0].ID != 12 {
+		t.Fatalf("expected only non-(0,0) driver 12, got %+v", drivers)
+	}
+
+	orders, err := store.ListActiveWaitingOrdersWithCoords(ctx)
+	if err != nil {
+		t.Fatalf("ListActiveWaitingOrdersWithCoords failed: %v", err)
+	}
+	if len(orders) != 1 || orders[0].ID != 402 {
+		t.Fatalf("expected only non-(0,0) order 402, got %+v", orders)
+	}
+}

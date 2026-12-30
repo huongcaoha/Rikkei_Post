@@ -594,12 +594,23 @@ func writeBackendError(c *gin.Context, err error) {
 }
 
 func validCoords(lat, lng float64) bool {
-	return !math.IsNaN(lat) && !math.IsNaN(lng) && !math.IsInf(lat, 0) && !math.IsInf(lng, 0) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+	if math.IsNaN(lat) || math.IsNaN(lng) || math.IsInf(lat, 0) || math.IsInf(lng, 0) {
+		return false
+	}
+	if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+		return false
+	}
+	if math.Abs(lat) < 1e-4 && math.Abs(lng) < 1e-4 {
+		return false
+	}
+	return true
 }
 
 const (
-	demandCellDegrees      = 0.018
-	demandZoneRadiusMeters = 1000.0
+	demandCellDegrees        = 0.018
+	demandZoneRadiusMeters   = 1000.0
+	defaultHotspotRadiusKm   = 20.0
+	maxDriverHotspotRadiusKm = 100.0
 )
 
 type DemandZoneSummary struct {
@@ -641,7 +652,9 @@ func (s *Server) GetDriverHotspots(c *gin.Context) {
 	lng, err2 := strconv.ParseFloat(c.Query("lng"), 64)
 	radiusKm, errR := strconv.ParseFloat(c.Query("radiusKm"), 64)
 	if errR != nil || math.IsNaN(radiusKm) || math.IsInf(radiusKm, 0) || radiusKm <= 0 {
-		radiusKm = 20.0
+		radiusKm = defaultHotspotRadiusKm
+	} else if radiusKm > maxDriverHotspotRadiusKm {
+		radiusKm = maxDriverHotspotRadiusKm
 	}
 
 	if err1 != nil || err2 != nil || !validCoords(lat, lng) {

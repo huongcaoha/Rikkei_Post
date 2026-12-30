@@ -220,3 +220,91 @@ func TestDemandZones_DriverHotspotsAuthAndRadiusFilter(t *testing.T) {
 		t.Fatalf("expected near zone returned, got %+v", resp.Zones[0])
 	}
 }
+
+func TestDemandZones_ExcludesZeroOriginPhantomZones(t *testing.T) {
+	_, _, store, r := setupDemandZoneTestServer(t)
+	ctx := context.Background()
+
+	// Seed 4 un-geocoded (0, 0) waiting orders and 1 (0, 0) driver that would otherwise form phantom zone_0_0
+	for i := 0; i < 4; i++ {
+		if err := store.AddWaitingOrder(ctx, client.InternalOrderDto{
+			OrderID:   int64(500 + i),
+			SenderLat: 0,
+			SenderLng: 0,
+		}); err != nil {
+			t.Fatalf("AddWaitingOrder (0,0) failed: %v", err)
+		}
+	}
+	if err := store.UpdateDriverLocation(ctx, 55, 0, 0); err != nil {
+		t.Fatalf("UpdateDriverLocation (0,0) failed: %v", err)
+	}
+
+	// Seed 2 valid Hanoi waiting orders
+	for i := 0; i < 2; i++ {
+		if err := store.AddWaitingOrder(ctx, client.InternalOrderDto{
+			OrderID:   int64(600 + i),
+			SenderLat: 21.0285 + float64(i)*0.0002,
+			SenderLng: 105.8542 + float64(i)*0.0002,
+		}); err != nil {
+			t.Fatalf("AddWaitingOrder valid failed: %v", err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/internal/dispatch/demand-zones", nil)
+	req.Header.Set("X-Internal-Secret", testInternalSecret)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d (%s)", w.Code, w.Body.String())
+	}
+
+	var resp DemandZonesResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if resp.TotalWaitingOrders != 2 || resp.TotalOnlineDrivers != 0 {
+		t.Fatalf("expected (0,0) orders/drivers excluded (waiting=2, drivers=0), got waiting=%d drivers=%d",
+			resp.TotalWaitingOrders, resp.TotalOnlineDrivers)
+	}
+	if len(resp.Zones) != 1 || resp.Zones[0].ZoneID == "zone_0_0" {
+		t.Fatalf("expected only valid Hanoi zone without zone_0_0, got %+v", resp.Zones)
+	}
+}
+
+func TestDemandZones_DriverHotspotsClampsOversizedRadius(t *testing.T) {
+	_, _, store, r := setupDemandZoneTestServer(t)
+	ctx := context.Background()
+
+	// Near Hanoi (~0 km) and very far HCM (~1140 km)
+	for i := 0; i < 2; i++ {
+		_ = store.AddWaitingOrder(ctx, client.InternalOrderDto{
+			OrderID:   int64(700 + i),
+			SenderLat: 21.0285 + float64(i)*0.0001,
+			SenderLng: 105.8542 + float64(i)*0.0001,
+		})
+		_ = store.AddWaitingOrder(ctx, client.InternalOrderDto{
+			OrderID:   int64(800 + i),
+			SenderLat: 10.7769 + float64(i)*0.0001,
+			SenderLng: 106.7009 + float64(i)*0.0001,
+		})
+	}
+
+	token := makeDriverJWT(t, 42)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/driver/hotspots?lat=21.0285&lng=105.8542&radiusKm=5000", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", w.Code)
+	}
+
+	var resp struct {
+		Zones []DemandZoneSummary `json:"zones"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if len(resp.Zones) != 1 || math.Abs(resp.Zones[0].CenterLat-21.0285) > 0.02 {
+		t.Fatalf("expected radiusKm clamped to 100km so HCM zone is excluded, got %+v", resp.Zones)
+	}
+}

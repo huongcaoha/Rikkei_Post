@@ -20,6 +20,7 @@ import vn.rikkei.post.service.SurgeAdvisorService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +39,7 @@ public class SurgeAdvisorServiceImpl implements SurgeAdvisorService {
 
     private final InstantPricingService instantPricingService;
     private final RestTemplate restTemplate;
+    private final Object applyLock = new Object();
 
     @Value("${app.go-dispatch.url:http://go-dispatch:8085}")
     private String goDispatchUrl = "http://go-dispatch:8085";
@@ -87,98 +89,108 @@ public class SurgeAdvisorServiceImpl implements SurgeAdvisorService {
 
     @Override
     public PricingSurgeRule applySuggestedAction(SurgeSuggestionResponse.ApplyRequest request) {
-        EvaluationSnapshot snapshot = evaluateInternal();
-        SurgeSuggestionResponse suggestion = snapshot.response();
-        List<PricingSurgeRule> allRules = snapshot.allRules();
+        synchronized (applyLock) {
+            EvaluationSnapshot snapshot = evaluateInternal();
+            SurgeSuggestionResponse suggestion = snapshot.response();
+            List<PricingSurgeRule> allRules = snapshot.allRules();
 
-        String action = request != null && request.getAction() != null
-                ? request.getAction().trim().toUpperCase(Locale.ROOT)
-                : "";
+            String action = request != null && request.getAction() != null
+                    ? request.getAction().trim().toUpperCase(Locale.ROOT)
+                    : "";
 
-        if (action.isEmpty()) {
-            if (suggestion.isShouldEnableSurge()) {
-                action = "ENABLE";
-            } else if (suggestion.isShouldDisableSurge()) {
-                action = "DISABLE";
-            } else {
-                return allRules.stream()
-                        .filter(this::isAiPeakRule)
-                        .findFirst()
-                        .orElse(null);
-            }
-        }
-
-        if ("ENABLE".equals(action)) {
-            BigDecimal targetMultiplier = resolveTargetApplyMultiplier(request, suggestion);
-            PricingSurgeRule existingAiRule = allRules.stream()
-                    .filter(this::isAiPeakRule)
-                    .findFirst()
-                    .orElse(null);
-
-            if (existingAiRule != null) {
-                boolean alreadyActive = Boolean.TRUE.equals(existingAiRule.getIsActive());
-                boolean sameMode = MODE_MULTIPLIER.equalsIgnoreCase(existingAiRule.getAdjustmentMode());
-                boolean sameValue = existingAiRule.getValue() != null
-                        && existingAiRule.getValue().compareTo(targetMultiplier) == 0;
-                if (alreadyActive && sameMode && sameValue) {
-                    return existingAiRule;
+            if (action.isEmpty()) {
+                if (suggestion.isShouldEnableSurge()) {
+                    action = "ENABLE";
+                } else if (suggestion.isShouldDisableSurge()) {
+                    action = "DISABLE";
+                } else {
+                    return allRules.stream()
+                            .filter(this::isAiPeakRule)
+                            .findFirst()
+                            .orElse(null);
                 }
-                PricingSurgeRuleRequest updateReq = PricingSurgeRuleRequest.builder()
+            }
+
+            if ("ENABLE".equals(action)) {
+                BigDecimal targetMultiplier = resolveTargetApplyMultiplier(request, suggestion);
+                List<PricingSurgeRule> aiRules = allRules.stream()
+                        .filter(this::isAiPeakRule)
+                        .sorted(Comparator
+                                .comparing((PricingSurgeRule r) -> !Boolean.TRUE.equals(r.getIsActive()))
+                                .thenComparing(PricingSurgeRule::getId, Comparator.nullsLast(Long::compareTo)))
+                        .toList();
+
+                if (!aiRules.isEmpty()) {
+                    PricingSurgeRule primary = aiRules.get(0);
+                    for (int i = 1; i < aiRules.size(); i++) {
+                        Long duplicateId = aiRules.get(i).getId();
+                        if (duplicateId != null) {
+                            instantPricingService.deleteSurgeRule(duplicateId);
+                        }
+                    }
+
+                    boolean alreadyActive = Boolean.TRUE.equals(primary.getIsActive());
+                    boolean sameMode = MODE_MULTIPLIER.equalsIgnoreCase(primary.getAdjustmentMode());
+                    boolean sameValue = primary.getValue() != null
+                            && primary.getValue().compareTo(targetMultiplier) == 0;
+                    boolean sameName = AI_SURGE_RULE_NAME.equals(primary.getName());
+                    boolean unboundedWindow = primary.getStartAt() == null && primary.getEndAt() == null;
+                    if (alreadyActive && sameMode && sameValue && sameName && unboundedWindow) {
+                        return primary;
+                    }
+                    PricingSurgeRuleRequest updateReq = PricingSurgeRuleRequest.builder()
+                            .name(AI_SURGE_RULE_NAME)
+                            .ruleType(RULE_TYPE_PEAK_HOUR)
+                            .adjustmentMode(MODE_MULTIPLIER)
+                            .value(targetMultiplier)
+                            .provinceName(primary.getProvinceName())
+                            .startAt(null)
+                            .endAt(null)
+                            .isActive(true)
+                            .build();
+                    return instantPricingService.updateSurgeRule(primary.getId(), updateReq);
+                }
+
+                PricingSurgeRuleRequest createReq = PricingSurgeRuleRequest.builder()
                         .name(AI_SURGE_RULE_NAME)
                         .ruleType(RULE_TYPE_PEAK_HOUR)
                         .adjustmentMode(MODE_MULTIPLIER)
                         .value(targetMultiplier)
-                        .provinceName(existingAiRule.getProvinceName())
-                        .startAt(existingAiRule.getStartAt())
-                        .endAt(existingAiRule.getEndAt())
                         .isActive(true)
                         .build();
-                return instantPricingService.updateSurgeRule(existingAiRule.getId(), updateReq);
+                return instantPricingService.createSurgeRule(createReq);
             }
 
-            PricingSurgeRuleRequest createReq = PricingSurgeRuleRequest.builder()
-                    .name(AI_SURGE_RULE_NAME)
-                    .ruleType(RULE_TYPE_PEAK_HOUR)
-                    .adjustmentMode(MODE_MULTIPLIER)
-                    .value(targetMultiplier)
-                    .isActive(true)
-                    .build();
-            return instantPricingService.createSurgeRule(createReq);
+            if ("DISABLE".equals(action)) {
+                List<PricingSurgeRule> activeAiRules = allRules.stream()
+                        .filter(r -> this.isAiPeakRule(r) && Boolean.TRUE.equals(r.getIsActive()))
+                        .toList();
+
+                if (activeAiRules.isEmpty()) {
+                    return allRules.stream()
+                            .filter(this::isAiPeakRule)
+                            .findFirst()
+                            .orElse(null);
+                }
+
+                PricingSurgeRule lastToggled = null;
+                for (PricingSurgeRule target : activeAiRules) {
+                    lastToggled = instantPricingService.toggleSurgeRule(target.getId());
+                }
+                return lastToggled;
+            }
+
+            throw new IllegalArgumentException("Hành động áp dụng đề xuất phụ thu không hợp lệ: " + action);
         }
-
-        if ("DISABLE".equals(action)) {
-            List<PricingSurgeRule> activeAiRules = allRules.stream()
-                    .filter(r -> this.isAiPeakRule(r) && Boolean.TRUE.equals(r.getIsActive()))
-                    .toList();
-            List<PricingSurgeRule> targets = !activeAiRules.isEmpty()
-                    ? activeAiRules
-                    : allRules.stream()
-                            .filter(r -> this.isPeakHourRule(r) && Boolean.TRUE.equals(r.getIsActive()))
-                            .toList();
-
-            if (targets.isEmpty()) {
-                return allRules.stream()
-                        .filter(this::isAiPeakRule)
-                        .findFirst()
-                        .orElse(null);
-            }
-
-            PricingSurgeRule lastToggled = null;
-            for (PricingSurgeRule target : targets) {
-                lastToggled = instantPricingService.toggleSurgeRule(target.getId());
-            }
-            return lastToggled;
-        }
-
-        throw new IllegalArgumentException("Hành động áp dụng đề xuất phụ thu không hợp lệ: " + action);
     }
 
     private EvaluationSnapshot evaluateInternal() {
         GoDemandZonesFetchResult fetch = fetchDemandZonesSafe();
         List<PricingSurgeRule> rawRules = instantPricingService.listSurgeRules(false);
         List<PricingSurgeRule> allRules = rawRules != null ? rawRules : List.of();
+        LocalDateTime now = LocalDateTime.now();
         List<PricingSurgeRule> activePeakRules = allRules.stream()
-                .filter(r -> isPeakHourRule(r) && Boolean.TRUE.equals(r.getIsActive()))
+                .filter(r -> isPeakHourRule(r) && isRuleCurrentlyApplicable(r, now))
                 .toList();
 
         if (!fetch.online() || fetch.payload() == null) {
@@ -247,11 +259,14 @@ public class SurgeAdvisorServiceImpl implements SurgeAdvisorService {
             return new EvaluationSnapshot(res, allRules);
         }
 
-        boolean shouldDisable = !activePeakRules.isEmpty();
+        List<PricingSurgeRule> activeAiRules = activePeakRules.stream()
+                .filter(this::isAiPeakRule)
+                .toList();
+        boolean shouldDisable = !activeAiRules.isEmpty();
         String summary = shouldDisable
                 ? String.format(Locale.ROOT,
-                        "Nhu cầu tại các khu vực đã hạ nhiệt (%d đơn chờ / %d tài xế trực tuyến), nhưng vẫn còn %d quy tắc giờ cao điểm đang bật. Đề xuất tắt phụ thu.",
-                        payload.getTotalWaitingOrders(), payload.getTotalOnlineDrivers(), activePeakRules.size())
+                        "Nhu cầu tại các khu vực đã hạ nhiệt (%d đơn chờ / %d tài xế trực tuyến), nhưng vẫn còn %d quy tắc phụ thu AI đang bật. Đề xuất tắt phụ thu.",
+                        payload.getTotalWaitingOrders(), payload.getTotalOnlineDrivers(), activeAiRules.size())
                 : String.format(Locale.ROOT,
                         "Cung - cầu điều phối đang cân bằng (%d đơn chờ / %d tài xế trực tuyến). Chưa cần bật phụ thu cao điểm.",
                         payload.getTotalWaitingOrders(), payload.getTotalOnlineDrivers());
@@ -375,6 +390,19 @@ public class SurgeAdvisorServiceImpl implements SurgeAdvisorService {
 
     private boolean isPeakHourRule(PricingSurgeRule rule) {
         return rule != null && RULE_TYPE_PEAK_HOUR.equalsIgnoreCase(rule.getRuleType());
+    }
+
+    private boolean isRuleCurrentlyApplicable(PricingSurgeRule rule, LocalDateTime now) {
+        if (rule == null || !Boolean.TRUE.equals(rule.getIsActive())) {
+            return false;
+        }
+        if (rule.getStartAt() != null && now.isBefore(rule.getStartAt())) {
+            return false;
+        }
+        if (rule.getEndAt() != null && now.isAfter(rule.getEndAt())) {
+            return false;
+        }
+        return true;
     }
 
     private boolean isAiPeakRule(PricingSurgeRule rule) {

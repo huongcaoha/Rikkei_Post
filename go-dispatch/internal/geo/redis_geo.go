@@ -477,6 +477,9 @@ func (s *RedisGeoStore) listActiveGeoCoords(ctx context.Context, geoKey string, 
 		if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
 			continue
 		}
+		if math.Abs(lat) < 1e-4 && math.Abs(lng) < 1e-4 {
+			continue
+		}
 		existsVal, existsErr := existsCmds[i].Result()
 		if existsErr != nil || existsVal == 0 {
 			continue

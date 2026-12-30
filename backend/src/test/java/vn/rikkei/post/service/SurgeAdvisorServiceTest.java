@@ -22,7 +22,15 @@ import vn.rikkei.post.service.impl.SurgeAdvisorServiceImpl;
 
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -287,5 +295,244 @@ class SurgeAdvisorServiceTest {
         Object injectedRt = ReflectionTestUtils.getField(springConstructed, "restTemplate");
         assertNotNull(injectedRt);
         assertInstanceOf(RestTemplate.class, injectedRt);
+    }
+
+    @Test
+    @DisplayName("Bỏ qua quy tắc PEAK_HOUR đã hết hạn hoặc chưa đến giờ khi đánh giá activePeakRules và shouldEnableSurge")
+    void evaluateSurgeSuggestions_IgnoresExpiredAndFuturePeakHourRules() {
+        LocalDateTime now = LocalDateTime.now();
+        SurgeSuggestionResponse.DemandZoneDto hotZone = SurgeSuggestionResponse.DemandZoneDto.builder()
+                .zoneId("zone_1168_5880")
+                .centerLat(21.0285)
+                .centerLng(105.8542)
+                .radiusMeters(1000)
+                .waitingOrders(4)
+                .onlineDrivers(1)
+                .demandRatio(4.0)
+                .recommendedMultiplier(1.4)
+                .intensity("SURGE")
+                .build();
+
+        SurgeSuggestionResponse.GoDemandZonesPayload payload = SurgeSuggestionResponse.GoDemandZonesPayload.builder()
+                .totalWaitingOrders(4)
+                .totalOnlineDrivers(1)
+                .zones(List.of(hotZone))
+                .build();
+
+        PricingSurgeRule expiredRule = PricingSurgeRule.builder()
+                .id(1L)
+                .name("Cao điểm đã hết hạn")
+                .ruleType("PEAK_HOUR")
+                .adjustmentMode("MULTIPLIER")
+                .value(new BigDecimal("2.00"))
+                .startAt(now.minusHours(5))
+                .endAt(now.minusMinutes(10))
+                .isActive(true)
+                .build();
+
+        PricingSurgeRule futureRule = PricingSurgeRule.builder()
+                .id(2L)
+                .name("Cao điểm tương lai")
+                .ruleType("PEAK_HOUR")
+                .adjustmentMode("MULTIPLIER")
+                .value(new BigDecimal("2.00"))
+                .startAt(now.plusHours(2))
+                .endAt(now.plusHours(4))
+                .isActive(true)
+                .build();
+
+        when(restTemplate.exchange(
+                anyString(),
+                eq(HttpMethod.GET),
+                any(HttpEntity.class),
+                eq(SurgeSuggestionResponse.GoDemandZonesPayload.class)
+        )).thenReturn(ResponseEntity.ok(payload));
+        when(instantPricingService.listSurgeRules(false)).thenReturn(List.of(expiredRule, futureRule));
+
+        SurgeSuggestionResponse suggestion = surgeAdvisorService.evaluateSurgeSuggestions();
+
+        assertTrue(suggestion.getActivePeakRules().isEmpty(),
+                "Quy tắc đã hết hạn hoặc chưa đến giờ không được tính vào activePeakRules");
+        assertTrue(suggestion.isShouldEnableSurge(),
+                "Quy tắc hết hạn/tương lai không được chèn ép shouldEnableSurge");
+        assertEquals(0, new BigDecimal("1.40").compareTo(suggestion.getRecommendedMultiplier()));
+    }
+
+    @Test
+    @DisplayName("DISABLE chỉ tắt quy tắc AI và không bao giờ tắt nhầm quy tắc PEAK_HOUR thủ công của Admin")
+    void evaluateSurgeSuggestions_AndDisable_PreservesManualPeakHourRulesWhenOnlyManualRuleActive() {
+        SurgeSuggestionResponse.GoDemandZonesPayload coolPayload = SurgeSuggestionResponse.GoDemandZonesPayload.builder()
+                .totalWaitingOrders(0)
+                .totalOnlineDrivers(6)
+                .zones(List.of())
+                .build();
+
+        PricingSurgeRule manualEveningRule = PricingSurgeRule.builder()
+                .id(21L)
+                .name("Cao điểm tối nội thành")
+                .ruleType("PEAK_HOUR")
+                .adjustmentMode("MULTIPLIER")
+                .value(new BigDecimal("1.25"))
+                .provinceName("Thành phố Hà Nội")
+                .isActive(true)
+                .build();
+
+        when(restTemplate.exchange(
+                anyString(),
+                eq(HttpMethod.GET),
+                any(HttpEntity.class),
+                eq(SurgeSuggestionResponse.GoDemandZonesPayload.class)
+        )).thenReturn(ResponseEntity.ok(coolPayload));
+        when(instantPricingService.listSurgeRules(false)).thenReturn(List.of(manualEveningRule));
+
+        SurgeSuggestionResponse suggestion = surgeAdvisorService.evaluateSurgeSuggestions();
+        assertFalse(suggestion.isShouldDisableSurge(),
+                "Không được đề xuất tắt khi chỉ có quy tắc PEAK_HOUR thủ công đang bật");
+        assertEquals(1, suggestion.getActivePeakRules().size());
+
+        PricingSurgeRule result = surgeAdvisorService.applySuggestedAction(
+                SurgeSuggestionResponse.ApplyRequest.builder().action("DISABLE").build());
+        assertNull(result);
+        verify(instantPricingService, never()).toggleSurgeRule(anyLong());
+    }
+
+    @Test
+    @DisplayName("ENABLE dọn trùng lặp các quy tắc AI tồn đọng để không cộng dồn hệ số")
+    void applySuggestedAction_EnableDeduplicatesPreExistingAiRules() {
+        SurgeSuggestionResponse.DemandZoneDto hotZone = SurgeSuggestionResponse.DemandZoneDto.builder()
+                .zoneId("zone_1168_5880")
+                .centerLat(21.0285)
+                .centerLng(105.8542)
+                .radiusMeters(1000)
+                .waitingOrders(4)
+                .onlineDrivers(1)
+                .demandRatio(4.0)
+                .recommendedMultiplier(1.4)
+                .intensity("SURGE")
+                .build();
+
+        SurgeSuggestionResponse.GoDemandZonesPayload payload = SurgeSuggestionResponse.GoDemandZonesPayload.builder()
+                .totalWaitingOrders(4)
+                .totalOnlineDrivers(1)
+                .zones(List.of(hotZone))
+                .build();
+
+        PricingSurgeRule aiPrimary = PricingSurgeRule.builder()
+                .id(10L)
+                .name(SurgeAdvisorServiceImpl.AI_SURGE_RULE_NAME)
+                .ruleType("PEAK_HOUR")
+                .adjustmentMode("MULTIPLIER")
+                .value(new BigDecimal("1.30"))
+                .isActive(true)
+                .build();
+        PricingSurgeRule aiDuplicate = PricingSurgeRule.builder()
+                .id(11L)
+                .name("[AI] Surge duplicate")
+                .ruleType("PEAK_HOUR")
+                .adjustmentMode("MULTIPLIER")
+                .value(new BigDecimal("1.40"))
+                .isActive(true)
+                .build();
+        PricingSurgeRule updatedPrimary = PricingSurgeRule.builder()
+                .id(10L)
+                .name(SurgeAdvisorServiceImpl.AI_SURGE_RULE_NAME)
+                .ruleType("PEAK_HOUR")
+                .adjustmentMode("MULTIPLIER")
+                .value(new BigDecimal("1.40"))
+                .isActive(true)
+                .build();
+
+        when(restTemplate.exchange(
+                anyString(),
+                eq(HttpMethod.GET),
+                any(HttpEntity.class),
+                eq(SurgeSuggestionResponse.GoDemandZonesPayload.class)
+        )).thenReturn(ResponseEntity.ok(payload));
+        when(instantPricingService.listSurgeRules(false)).thenReturn(List.of(aiPrimary, aiDuplicate));
+        when(instantPricingService.updateSurgeRule(eq(10L), any(PricingSurgeRuleRequest.class)))
+                .thenReturn(updatedPrimary);
+
+        PricingSurgeRule result = surgeAdvisorService.applySuggestedAction(
+                SurgeSuggestionResponse.ApplyRequest.builder().action("ENABLE").build());
+
+        assertNotNull(result);
+        assertEquals(10L, result.getId());
+        verify(instantPricingService, times(1)).deleteSurgeRule(11L);
+        verify(instantPricingService, times(1)).updateSurgeRule(eq(10L), any(PricingSurgeRuleRequest.class));
+        verify(instantPricingService, never()).createSurgeRule(any());
+    }
+
+    @Test
+    @DisplayName("Các lời gọi ENABLE đồng thời được tuần tự hóa, chỉ tạo duy nhất 1 quy tắc AI")
+    void applySuggestedAction_ConcurrentEnableCallsCreateOnlySingleAiRule() throws Exception {
+        SurgeSuggestionResponse.DemandZoneDto hotZone = SurgeSuggestionResponse.DemandZoneDto.builder()
+                .zoneId("zone_1168_5880")
+                .centerLat(21.0285)
+                .centerLng(105.8542)
+                .radiusMeters(1000)
+                .waitingOrders(4)
+                .onlineDrivers(1)
+                .demandRatio(4.0)
+                .recommendedMultiplier(1.4)
+                .intensity("SURGE")
+                .build();
+
+        SurgeSuggestionResponse.GoDemandZonesPayload payload = SurgeSuggestionResponse.GoDemandZonesPayload.builder()
+                .totalWaitingOrders(4)
+                .totalOnlineDrivers(1)
+                .zones(List.of(hotZone))
+                .build();
+
+        when(restTemplate.exchange(
+                anyString(),
+                eq(HttpMethod.GET),
+                any(HttpEntity.class),
+                eq(SurgeSuggestionResponse.GoDemandZonesPayload.class)
+        )).thenReturn(ResponseEntity.ok(payload));
+
+        List<PricingSurgeRule> store = new ArrayList<>();
+        AtomicLong seq = new AtomicLong(100L);
+        when(instantPricingService.listSurgeRules(false)).thenAnswer(inv -> {
+            synchronized (store) {
+                return new ArrayList<>(store);
+            }
+        });
+        when(instantPricingService.createSurgeRule(any(PricingSurgeRuleRequest.class))).thenAnswer(inv -> {
+            PricingSurgeRuleRequest req = inv.getArgument(0);
+            PricingSurgeRule created = PricingSurgeRule.builder()
+                    .id(seq.incrementAndGet())
+                    .name(req.getName())
+                    .ruleType(req.getRuleType())
+                    .adjustmentMode(req.getAdjustmentMode())
+                    .value(req.getValue())
+                    .isActive(req.getIsActive())
+                    .build();
+            synchronized (store) {
+                store.add(created);
+            }
+            return created;
+        });
+
+        int threads = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch startGate = new CountDownLatch(1);
+        List<Future<PricingSurgeRule>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                startGate.await(5, TimeUnit.SECONDS);
+                return surgeAdvisorService.applySuggestedAction(
+                        SurgeSuggestionResponse.ApplyRequest.builder().action("ENABLE").build());
+            }));
+        }
+        startGate.countDown();
+
+        for (Future<PricingSurgeRule> f : futures) {
+            PricingSurgeRule r = f.get(5, TimeUnit.SECONDS);
+            assertNotNull(r);
+        }
+        pool.shutdownNow();
+
+        assertEquals(1, store.size(), "Chỉ được phép tồn tại đúng 1 quy tắc AI sau các lời gọi đồng thời");
+        verify(instantPricingService, times(1)).createSurgeRule(any(PricingSurgeRuleRequest.class));
     }
 }
