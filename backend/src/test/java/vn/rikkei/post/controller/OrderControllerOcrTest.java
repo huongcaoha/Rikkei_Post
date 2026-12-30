@@ -10,6 +10,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import vn.rikkei.post.config.SecurityConfig;
 import vn.rikkei.post.dto.order.OcrOrderExtractionResponse;
 import vn.rikkei.post.exception.GlobalExceptionHandler;
@@ -151,5 +152,48 @@ class OrderControllerOcrTest {
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(orderOcrService);
+    }
+
+    @Test
+    @WithMockUser(roles = "MERCHANT")
+    @DisplayName("5. Thiếu multipart part 'file' trên /ocr-extract trả về HTTP 400 qua GlobalExceptionHandler")
+    void extractOrderFromImage_MissingFilePartReturns400() throws Exception {
+        mockMvc.perform(multipart("/api/v1/orders/ocr-extract"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Thiếu tệp tin tải lên!"));
+
+        MockMultipartFile wrongPart = new MockMultipartFile(
+                "image",
+                "invoice.png",
+                MediaType.IMAGE_PNG_VALUE,
+                new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47}
+        );
+        mockMvc.perform(multipart("/api/v1/orders/ocr-extract").file(wrongPart))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Thiếu tệp tin tải lên!"));
+
+        verifyNoInteractions(orderOcrService);
+    }
+
+    @Test
+    @WithMockUser(roles = "MERCHANT")
+    @DisplayName("6. MaxUploadSizeExceededException (>15MB limit) ánh xạ qua GlobalExceptionHandler trả về HTTP 413")
+    void extractOrderFromImage_MaxUploadSizeExceededMapsToHttp413() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "huge-invoice.png",
+                MediaType.IMAGE_PNG_VALUE,
+                new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47}
+        );
+
+        when(orderOcrService.extractOrderFromImage(any()))
+                .thenThrow(new MaxUploadSizeExceededException(15L * 1024 * 1024));
+
+        mockMvc.perform(multipart("/api/v1/orders/ocr-extract").file(file))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Dung lượng tệp tải lên vượt quá giới hạn cho phép!"));
     }
 }

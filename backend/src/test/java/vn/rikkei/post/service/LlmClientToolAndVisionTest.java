@@ -915,4 +915,113 @@ class LlmClientToolAndVisionTest {
         List<Map<String, Object>> lastUserParts = (List<Map<String, Object>>) contents.get(2).get("parts");
         assertEquals("Câu hỏi 3", lastUserParts.get(0).get("text"));
     }
+
+    @Test
+    void generateWithTools_GeminiSkipsThoughtPartsAndNullText() {
+        LlmConfiguration gemini = LlmConfiguration.builder()
+                .provider("GEMINI")
+                .modelName("gemini-2.5-flash")
+                .apiKey("gemini-key")
+                .isActive(true)
+                .build();
+        when(configRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(gemini));
+
+        String mixedPartsJson = """
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "role": "model",
+                        "parts": [
+                          { "thought": true, "text": "...internal reasoning..." },
+                          { "text": null },
+                          { "text": "Đơn hàng đang giao tại quận 1." }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """;
+        String onlyThoughtAndNullJson = """
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "role": "model",
+                        "parts": [
+                          { "thought": true, "text": "...internal reasoning..." },
+                          { "text": null }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """;
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(mixedPartsJson))
+                .thenReturn(ResponseEntity.ok(onlyThoughtAndNullJson));
+
+        Optional<LlmToolCallResult> visibleResult = llmClientService.generateWithTools(
+                "System", List.of(), "Kiểm tra đơn", List.of(), inv -> "{}", 2);
+        Optional<LlmToolCallResult> emptyResult = llmClientService.generateWithTools(
+                "System", List.of(), "Kiểm tra đơn", List.of(), inv -> "{}", 2);
+
+        assertTrue(visibleResult.isPresent());
+        assertEquals("Đơn hàng đang giao tại quận 1.", visibleResult.get().getFinalReply());
+        assertTrue(emptyResult.isEmpty());
+    }
+
+    @Test
+    void generateVisionCompletion_GeminiSkipsThoughtPartsAndNullText() {
+        LlmConfiguration gemini = LlmConfiguration.builder()
+                .provider("GEMINI")
+                .modelName("gemini-2.5-flash")
+                .apiKey("gemini-key")
+                .isActive(true)
+                .build();
+        when(configRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(gemini));
+
+        String thoughtPlusJson = """
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "role": "model",
+                        "parts": [
+                          { "thought": true, "text": "...internal reasoning..." },
+                          { "text": null },
+                          { "text": "{\\"receiverName\\":\\"Trần Minh Anh\\"}" }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """;
+        String nullTextJson = """
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "role": "model",
+                        "parts": [
+                          { "thought": true, "text": "...internal reasoning..." },
+                          { "text": null }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """;
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(thoughtPlusJson))
+                .thenReturn(ResponseEntity.ok(nullTextJson));
+
+        byte[] img = Base64.getDecoder().decode("iVBORw0KGgo=");
+        Optional<String> extracted = llmClientService.generateVisionCompletion("sys", "extract", img, "image/png");
+        Optional<String> empty = llmClientService.generateVisionCompletion("sys", "extract", img, "image/png");
+
+        assertTrue(extracted.isPresent());
+        assertEquals("{\"receiverName\":\"Trần Minh Anh\"}", extracted.get());
+        assertTrue(empty.isEmpty());
+    }
 }

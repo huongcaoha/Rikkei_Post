@@ -327,4 +327,93 @@ class ShipperServiceTest {
 
         verify(orderRepository, never()).save(any(Order.class));
     }
+
+    @Test
+    @DisplayName("Chặn bypass OTP/xác nhận thu tiền khi status có khoảng trắng bao quanh hoặc chữ thường như ' DELIVERED '")
+    void testUpdateDeliveryStatus_RejectsWhitespacePaddedDeliveredBypassAttempt() {
+        Long shipperId = 5L;
+        User shipper = User.builder()
+                .id(shipperId)
+                .username("shipper1")
+                .fullName("Trần Bưu Tá")
+                .roles(Set.of(Role.builder().roleName("ROLE_SHIPPER").build()))
+                .build();
+        when(userRepository.findById(shipperId)).thenReturn(Optional.of(shipper));
+
+        Order requireOtpOrder = Order.builder()
+                .id(205L)
+                .trackingCode("RKP555666777")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(150_000))
+                .itemValue(BigDecimal.valueOf(150_000))
+                .totalFee(BigDecimal.valueOf(22_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(true)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP555666777")).thenReturn(Optional.of(requireOtpOrder));
+
+        IllegalArgumentException otpEx = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.updateDeliveryStatus(shipperId, "RKP555666777", " DELIVERED ", null, true));
+        assertTrue(otpEx.getMessage().contains("OTP"));
+
+        Order highValueOrder = Order.builder()
+                .id(206L)
+                .trackingCode("RKP555666778")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(2_500_000))
+                .itemValue(BigDecimal.valueOf(2_500_000))
+                .totalFee(BigDecimal.valueOf(30_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(false)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP555666778")).thenReturn(Optional.of(highValueOrder));
+
+        IllegalArgumentException highValEx = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.updateDeliveryStatus(shipperId, "RKP555666778", " delivered ", null, true));
+        assertTrue(highValEx.getMessage().contains("OTP"));
+
+        Order codUnconfirmedOrder = Order.builder()
+                .id(207L)
+                .trackingCode("RKP555666779")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(150_000))
+                .itemValue(BigDecimal.valueOf(150_000))
+                .totalFee(BigDecimal.valueOf(22_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(false)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP555666779")).thenReturn(Optional.of(codUnconfirmedOrder));
+
+        IllegalArgumentException cashEx = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.updateDeliveryStatus(shipperId, "RKP555666779", " DELIVERED ", null, false));
+        assertTrue(cashEx.getMessage().contains("XÁC NHẬN THU TIỀN"));
+
+        verify(orderRepository, never()).save(any(Order.class));
+
+        Order regularPrepaidOrder = Order.builder()
+                .id(208L)
+                .trackingCode("RKP555666780")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.ZERO)
+                .itemValue(BigDecimal.valueOf(100_000))
+                .totalFee(BigDecimal.valueOf(20_000))
+                .paymentParty("SENDER")
+                .assignedShipperId(shipperId)
+                .requireOtp(false)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP555666780")).thenReturn(Optional.of(regularPrepaidOrder));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        OrderResponse normalizedRes = shipperService.updateDeliveryStatus(
+                shipperId, "RKP555666780", " delivered ", "Đã giao tận tay", false);
+        assertEquals("DELIVERED", normalizedRes.getCurrentStatus());
+        assertNotNull(regularPrepaidOrder.getDeliveredAt());
+        verify(trackingLogRepository).save(argThat(log ->
+                "DELIVERED".equals(log.getStatus())
+                        && log.getDescription() != null
+                        && log.getDescription().contains("Đã giao tận tay")));
+    }
 }

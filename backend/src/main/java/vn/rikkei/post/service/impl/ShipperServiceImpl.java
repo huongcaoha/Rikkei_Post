@@ -619,9 +619,9 @@ public class ShipperServiceImpl implements ShipperService {
     }
 
     private void validateStatusTransition(Order order, String newStatus, User actor) {
-        String current = order.getCurrentStatus() != null ? order.getCurrentStatus().toUpperCase().trim()
+        String current = order.getCurrentStatus() != null ? order.getCurrentStatus().trim().toUpperCase(Locale.ROOT)
                 : STATUS_CREATED;
-        String target = newStatus != null ? newStatus.toUpperCase().trim() : "";
+        String target = newStatus != null ? newStatus.trim().toUpperCase(Locale.ROOT) : "";
 
         if (current.equals(target) && !STATUS_DELIVERY_FAILED.equals(current)) {
             throw new IllegalStateException(MSG_ORDER_PREFIX + order.getTrackingCode() + "] hiện đã ở trạng thái ["
@@ -916,6 +916,7 @@ public class ShipperServiceImpl implements ShipperService {
     public OrderResponse updateDeliveryStatus(Long userId, String trackingCode, String status, String note,
             Boolean cashConfirmed) {
         final String cleanCode = TrackingCodeUtil.normalize(trackingCode);
+        final String cleanStatus = status != null ? status.trim().toUpperCase(Locale.ROOT) : "";
         Order order = orderRepository.findByTrackingCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_PARCEL_NOT_FOUND + cleanCode));
         rejectInstantOrder(order);
@@ -923,9 +924,9 @@ public class ShipperServiceImpl implements ShipperService {
         User actor = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException(ERR_ACTOR_NOT_FOUND));
 
-        validateStatusTransition(order, status, actor);
+        validateStatusTransition(order, cleanStatus, actor);
 
-        if (STATUS_RETURNING.equalsIgnoreCase(status)) {
+        if (STATUS_RETURNING.equals(cleanStatus)) {
             int attempts = order.getDeliveryAttempts() != null ? order.getDeliveryAttempts() : 0;
             String noteCheck = (note != null ? note : "").toLowerCase();
             boolean isExplicitReject = noteCheck.contains(KEYWORD_REJECT) || noteCheck.contains(KEYWORD_CANCEL_ORDER);
@@ -940,9 +941,9 @@ public class ShipperServiceImpl implements ShipperService {
         String timeStr = now.format(TIME_FORMATTER);
         String roleTitle = getRoleTitle(actor);
 
-        if (STATUS_PICKED_UP.equalsIgnoreCase(status)) {
+        if (STATUS_PICKED_UP.equals(cleanStatus)) {
             validateAndApplyShopPickupFee(order, actor.getId(), cleanCode, cashConfirmed, now);
-        } else if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
+        } else if (STATUS_DELIVERED.equals(cleanStatus)) {
             if (Boolean.TRUE.equals(order.getRequireOtp()) || isHighValueOrder(order)) {
                 throw new IllegalArgumentException(
                         "Đơn hàng yêu cầu xác thực OTP 6 số (giá trị cao hoặc chống bom hàng) không thể cập nhật trạng thái trực tiếp! Vui lòng hoàn tất giao hàng qua màn hình POD kèm mã OTP.");
@@ -950,17 +951,17 @@ public class ShipperServiceImpl implements ShipperService {
             validateCustomerDeliveryCashConfirmed(order, cleanCode, cashConfirmed);
         }
 
-        applyDeliveryStatusOrderFields(order, status, actor, now);
-        if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
+        applyDeliveryStatusOrderFields(order, cleanStatus, actor, now);
+        if (STATUS_DELIVERED.equals(cleanStatus)) {
             settleMerchantWalletOnDelivery(order);
         }
-        OrderTrackingLog logEntry = buildStatusUpdateTrackingLog(order, actor, cleanCode, status, note, timeStr,
+        OrderTrackingLog logEntry = buildStatusUpdateTrackingLog(order, actor, cleanCode, cleanStatus, note, timeStr,
                 roleTitle);
         Order saved = saveOrderAndEvictCache(order);
         trackingLogRepository.save(logEntry);
 
         log.info("User {} ({}) đã cập nhật trạng thái đơn {} sang {} vào lúc {}",
-                actor.getFullName(), roleTitle, cleanCode, status, timeStr);
+                actor.getFullName(), roleTitle, cleanCode, cleanStatus, timeStr);
         OrderResponse res = mapToResponse(saved);
         safeNotifyOrderStatusUpdated(res, order.getCurrentStatus(), actor.getFullName(), note);
         return res;

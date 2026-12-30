@@ -159,4 +159,24 @@ class InstantPricingServiceTest {
         assertTrue(quote.getDistanceKm() > 5.0);
         assertTrue(quote.getShippingFee().compareTo(BigDecimal.valueOf(10000)) > 0);
     }
+
+    @Test
+    @DisplayName("Từ chối tọa độ khi một trong hai đầu là (0,0), gần (0,0) hoặc NaN/Infinity")
+    void hasValidCoordinates_RejectsSingleZeroNearZeroOrNonFiniteEndpoint() {
+        assertFalse(InstantPricingServiceImpl.hasValidCoordinates(21.0285, 105.8542, 0.0, 0.0));
+        assertFalse(InstantPricingServiceImpl.hasValidCoordinates(0.0, 0.0, 21.0285, 105.8542));
+        assertFalse(InstantPricingServiceImpl.hasValidCoordinates(21.0285, 105.8542, 0.00005, -0.00005));
+        assertFalse(InstantPricingServiceImpl.hasValidCoordinates(Double.NaN, 105.8542, 21.05, 105.80));
+        assertFalse(InstantPricingServiceImpl.hasValidCoordinates(21.0285, Double.POSITIVE_INFINITY, 21.05, 105.80));
+        assertTrue(InstantPricingServiceImpl.hasValidCoordinates(0.0, 105.8542, 10.7769, 106.7009));
+
+        InstantQuoteResponse quote = instantPricingService.calculateInstantQuote(
+                InstantQuoteRequest.builder()
+                        .senderLat(21.0285).senderLng(105.8542)
+                        .receiverLat(0.0).receiverLng(0.0)
+                        .build());
+
+        assertEquals(0.0, quote.getDistanceKm());
+        assertEquals(0, BigDecimal.valueOf(17000).compareTo(quote.getShippingFee()));
+    }
 }

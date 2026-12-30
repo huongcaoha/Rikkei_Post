@@ -586,4 +586,33 @@ class EtaPredictionServiceTest {
         assertEquals(63, withDistance.getMaxHours());
         assertTrue(withDistance.getMinHours() >= 40 && withDistance.getMinHours() <= withDistance.getMaxHours());
     }
+
+    @Test
+    @DisplayName("Từ chối tọa độ người nhận (0,0) khi ghép với tọa độ người gửi hợp lệ, không tính sai ~11,500 km")
+    void predictEta_RejectsZeroReceiverCoordinatesPairedWithValidSenderCoords() {
+        when(pricingService.determineZone(1, 1)).thenReturn("INTRA_PROVINCE");
+        when(orderRepository.findDeliveredOrderHistoryForEta(eq(1), eq(1), eq("INSTANT"), any(), any()))
+                .thenReturn(List.of());
+
+        PredictEtaRequest req = PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(1)
+                .serviceType("INSTANT")
+                .senderLat(21.0285)
+                .senderLng(105.8542)
+                .receiverLat(0.0)
+                .receiverLng(0.0)
+                .departureHour(10)
+                .weatherCondition("CLEAR")
+                .build();
+
+        PredictEtaResponse res = etaPredictionService.predictEta(req);
+
+        assertNull(res.getOsrmDistanceKm());
+        assertFalse(res.getAppliedFactors().contains("OSRM_ROUTE"));
+        assertFalse(res.getAppliedFactors().contains("HAVERSINE_FALLBACK"));
+        assertEquals(1, res.getMinHours());
+        assertEquals(2, res.getMaxHours());
+        org.mockito.Mockito.verifyNoInteractions(restTemplate);
+    }
 }

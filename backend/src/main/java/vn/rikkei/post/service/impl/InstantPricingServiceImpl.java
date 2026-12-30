@@ -33,6 +33,7 @@ public class InstantPricingServiceImpl implements InstantPricingService {
 
     private static final double EARTH_RADIUS_KM = 6371.0;
     private static final double HAVERSINE_ROAD_FACTOR = 1.3;
+    private static final double ZERO_COORD_EPSILON = 1e-4;
     private static final Set<String> ALLOWED_RULE_TYPES = Set.of("WEATHER", "HOLIDAY", "PEAK_HOUR", "CUSTOM");
     private static final Set<String> ALLOWED_ADJUSTMENT_MODES = Set.of("MULTIPLIER", "FIXED_ADD");
 
@@ -240,10 +241,20 @@ public class InstantPricingServiceImpl implements InstantPricingService {
     }
 
     public static boolean hasValidCoordinates(Double sLat, Double sLng, Double rLat, Double rLng) {
-        return sLat != null && sLng != null && rLat != null && rLng != null
-                && sLat >= -90.0 && sLat <= 90.0 && rLat >= -90.0 && rLat <= 90.0
-                && sLng >= -180.0 && sLng <= 180.0 && rLng >= -180.0 && rLng <= 180.0
-                && !(sLat == 0.0 && sLng == 0.0 && rLat == 0.0 && rLng == 0.0);
+        if (sLat == null || sLng == null || rLat == null || rLng == null) {
+            return false;
+        }
+        if (!Double.isFinite(sLat) || !Double.isFinite(sLng)
+                || !Double.isFinite(rLat) || !Double.isFinite(rLng)) {
+            return false;
+        }
+        if (sLat < -90.0 || sLat > 90.0 || rLat < -90.0 || rLat > 90.0
+                || sLng < -180.0 || sLng > 180.0 || rLng < -180.0 || rLng > 180.0) {
+            return false;
+        }
+        boolean senderNearZero = Math.abs(sLat) < ZERO_COORD_EPSILON && Math.abs(sLng) < ZERO_COORD_EPSILON;
+        boolean receiverNearZero = Math.abs(rLat) < ZERO_COORD_EPSILON && Math.abs(rLng) < ZERO_COORD_EPSILON;
+        return !senderNearZero && !receiverNearZero;
     }
 
     public static double haversineKm(double lat1, double lon1, double lat2, double lon2) {

@@ -380,10 +380,13 @@ public class LlmClientServiceImpl implements LlmClientService {
             List<JsonNode> functionCalls = new ArrayList<>();
             StringBuilder textReply = new StringBuilder();
             for (JsonNode part : partsNode) {
+                if (part.path("thought").asBoolean(false)) {
+                    continue;
+                }
                 if (part.has("functionCall")) {
                     functionCalls.add(part.path("functionCall"));
-                } else if (part.has(JSON_KEY_TEXT)) {
-                    textReply.append(part.path(JSON_KEY_TEXT).asText());
+                } else {
+                    extractVisibleGeminiPartText(part).ifPresent(textReply::append);
                 }
             }
 
@@ -827,14 +830,23 @@ public class LlmClientServiceImpl implements LlmClientService {
         return "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey;
     }
 
+    private Optional<String> extractVisibleGeminiPartText(JsonNode part) {
+        if (part == null || part.path("thought").asBoolean(false)) {
+            return Optional.empty();
+        }
+        JsonNode textNode = part.path(JSON_KEY_TEXT);
+        if (textNode.isNull() || !textNode.isTextual()) {
+            return Optional.empty();
+        }
+        return Optional.of(textNode.asText(""));
+    }
+
     private String extractGeminiCandidateText(JsonNode firstCandidate) {
         StringBuilder rawText = new StringBuilder();
         JsonNode parts = firstCandidate.path(JSON_KEY_CONTENT).path(JSON_KEY_PARTS);
         if (parts.isArray()) {
             for (JsonNode p : parts) {
-                if (p.has("text")) {
-                    rawText.append(p.path("text").asText()).append("\n");
-                }
+                extractVisibleGeminiPartText(p).ifPresent(text -> rawText.append(text).append("\n"));
             }
         }
         return rawText.toString().trim();
@@ -932,9 +944,9 @@ public class LlmClientServiceImpl implements LlmClientService {
         ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(body, jsonHeaders(null)), String.class);
         JsonNode candidates = readJson(response.getBody()).path("candidates");
         if (candidates.isArray() && !candidates.isEmpty()) {
-            JsonNode parts = candidates.get(0).path(JSON_KEY_CONTENT).path(JSON_KEY_PARTS);
-            if (parts.isArray() && !parts.isEmpty()) {
-                return parts.get(0).path("text").asText();
+            String text = extractGeminiCandidateText(candidates.get(0));
+            if (!text.isBlank()) {
+                return text;
             }
         }
         return "Phản hồi rỗng từ Gemini API";
