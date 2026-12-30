@@ -600,10 +600,31 @@ public class LlmClientServiceImpl implements LlmClientService {
 
     private List<Map<String, Object>> buildGeminiContents(List<Map<String, String>> history, String userMessage) {
         List<Map<String, Object>> contents = new ArrayList<>();
-        appendNormalizedHistory(history, ROLE_MODEL, (role, text) ->
-                contents.add(Map.of(JSON_KEY_ROLE, role, JSON_KEY_PARTS, List.of(Map.of(JSON_KEY_TEXT, text)))));
-        contents.add(Map.of(JSON_KEY_ROLE, ROLE_USER, JSON_KEY_PARTS, List.of(Map.of(JSON_KEY_TEXT, userMessage != null ? userMessage : ""))));
+        appendNormalizedHistory(history, ROLE_MODEL, (role, text) -> appendGeminiTextTurn(contents, role, text));
+        appendGeminiTextTurn(contents, ROLE_USER, userMessage != null ? userMessage : "");
         return contents;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void appendGeminiTextTurn(List<Map<String, Object>> contents, String role, String text) {
+        // Gemini requires contents to start with 'user' and alternate strictly between 'user' and 'model'.
+        if (contents.isEmpty() && ROLE_MODEL.equals(role)) {
+            return;
+        }
+        if (!contents.isEmpty()) {
+            Map<String, Object> lastTurn = contents.get(contents.size() - 1);
+            if (role.equals(lastTurn.get(JSON_KEY_ROLE))) {
+                List<Map<String, Object>> parts = (List<Map<String, Object>>) lastTurn.get(JSON_KEY_PARTS);
+                parts.add(Map.of(JSON_KEY_TEXT, text));
+                return;
+            }
+        }
+        List<Map<String, Object>> parts = new ArrayList<>();
+        parts.add(Map.of(JSON_KEY_TEXT, text));
+        Map<String, Object> turn = new LinkedHashMap<>();
+        turn.put(JSON_KEY_ROLE, role);
+        turn.put(JSON_KEY_PARTS, parts);
+        contents.add(turn);
     }
 
     private List<Map<String, Object>> buildOpenAiMessages(
@@ -644,17 +665,17 @@ public class LlmClientServiceImpl implements LlmClientService {
     }
 
     private List<Map<String, Object>> buildGeminiTools(List<LlmToolDefinition> tools) {
-        List<Map<String, Object>> declarations = buildToolSchemas(tools);
+        List<Map<String, Object>> declarations = buildToolSchemas(tools, false);
         return declarations.isEmpty() ? List.of() : List.of(Map.of("functionDeclarations", declarations));
     }
 
     private List<Map<String, Object>> buildOpenAiTools(List<LlmToolDefinition> tools) {
-        return buildToolSchemas(tools).stream()
+        return buildToolSchemas(tools, true).stream()
                 .map(fn -> Map.<String, Object>of("type", "function", "function", fn))
                 .toList();
     }
 
-    private List<Map<String, Object>> buildToolSchemas(List<LlmToolDefinition> tools) {
+    private List<Map<String, Object>> buildToolSchemas(List<LlmToolDefinition> tools, boolean includeEmptyParameters) {
         if (tools == null || tools.isEmpty()) {
             return List.of();
         }
@@ -668,12 +689,25 @@ public class LlmClientServiceImpl implements LlmClientService {
             if (tool.getDescription() != null) {
                 schema.put("description", tool.getDescription());
             }
-            schema.put("parameters", tool.getParametersSchema() != null
-                    ? tool.getParametersSchema()
-                    : Map.of("type", "object", "properties", Map.of()));
+            Map<String, Object> params = tool.getParametersSchema();
+            if (hasNonEmptyProperties(params)) {
+                schema.put("parameters", params);
+            } else if (includeEmptyParameters) {
+                schema.put("parameters", params != null
+                        ? params
+                        : Map.of("type", "object", "properties", Map.of()));
+            }
             declarations.add(schema);
         }
         return declarations;
+    }
+
+    private boolean hasNonEmptyProperties(Map<String, Object> parametersSchema) {
+        if (parametersSchema == null || parametersSchema.isEmpty()) {
+            return false;
+        }
+        Object properties = parametersSchema.get("properties");
+        return properties instanceof Map<?, ?> propsMap && !propsMap.isEmpty();
     }
 
     private Map<String, Object> buildGeminiGenerationConfig(LlmConfiguration config) {
@@ -741,10 +775,14 @@ public class LlmClientServiceImpl implements LlmClientService {
         }
         try {
             JsonNode parsed = objectMapper.readTree(rawResultJson);
+            if (parsed == null || parsed.isNull() || parsed.isMissingNode()) {
+                return Map.of("result", "");
+            }
             if (parsed.isObject()) {
                 return objectMapper.convertValue(parsed, new TypeReference<Map<String, Object>>() {});
             }
-            return Map.of("result", objectMapper.convertValue(parsed, Object.class));
+            Object converted = objectMapper.convertValue(parsed, Object.class);
+            return Map.of("result", converted != null ? converted : "");
         } catch (Exception e) {
             return Map.of("result", rawResultJson);
         }
