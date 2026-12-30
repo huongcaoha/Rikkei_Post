@@ -127,10 +127,12 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     @Query("SELECT COUNT(o), " +
            "COALESCE(SUM(CASE WHEN o.currentStatus = 'DELIVERED' THEN 1L ELSE 0L END), 0L), " +
            "COALESCE(SUM(CASE WHEN o.currentStatus IN ('RETURNED', 'RETURNING') THEN 1L ELSE 0L END), 0L), " +
-           "COALESCE(SUM(COALESCE(o.deliveryAttempts, 0)), 0L), " +
+           "COALESCE(SUM(CASE WHEN COALESCE(o.currentStatus, '') <> 'DELIVERED' THEN COALESCE(o.deliveryAttempts, 0) ELSE 0 END), 0L), " +
            "COALESCE(SUM(CASE WHEN o.currentStatus = 'DELIVERY_FAILED' THEN 1L ELSE 0L END), 0L) " +
            "FROM Order o " +
-           "WHERE REPLACE(REPLACE(REPLACE(TRIM(COALESCE(o.receiverPhone, '')), ' ', ''), '-', ''), '.', '') IN :phones")
+           "WHERE o.normalizedReceiverPhone IN :phones " +
+           "OR (o.normalizedReceiverPhone IS NULL AND " +
+           "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(COALESCE(o.receiverPhone, '')), ' ', ''), '-', ''), '.', ''), '(', ''), ')', '') IN :phones)")
     List<Object[]> findReceiverRiskStatsByNormalizedPhones(@Param("phones") Collection<String> phones);
 
     interface EtaHistorySample {

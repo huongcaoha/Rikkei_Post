@@ -61,6 +61,7 @@ import vn.rikkei.post.service.OrderService;
 import vn.rikkei.post.service.PricingService;
 import vn.rikkei.post.service.RedisService;
 import vn.rikkei.post.service.WebSocketNotificationService;
+import vn.rikkei.post.util.PhoneNormalizationUtil;
 import vn.rikkei.post.util.TrackingCodeUtil;
 
 import java.math.BigDecimal;
@@ -255,6 +256,7 @@ public class OrderServiceImpl implements OrderService {
                 .senderLng(request.getSenderLng())
                 .receiverName(request.getReceiverName())
                 .receiverPhone(request.getReceiverPhone())
+                .normalizedReceiverPhone(PhoneNormalizationUtil.normalizeCanonicalPhone(request.getReceiverPhone()))
                 .receiverAddress(request.getReceiverAddress())
                 .receiverProvinceId(request.getReceiverProvinceId())
                 .receiverDistrictId(defaultInt(request.getReceiverDistrictId(), 0))
@@ -291,7 +293,7 @@ public class OrderServiceImpl implements OrderService {
                 .currentStatus(STATUS_CREATED)
                 .deliveryAttempts(0)
                 .notes(request.getNotes())
-                .requireOtp(Boolean.TRUE.equals(request.getRequireOtp()))
+                .requireOtp(false)
                 .riskScore(riskAssessment != null ? riskAssessment.getRiskScore() : null)
                 .riskLevel(riskAssessment != null ? riskAssessment.getRiskLevel() : null)
                 .assignedRouteId(null)
@@ -546,6 +548,7 @@ public class OrderServiceImpl implements OrderService {
                 .senderLng(request.getSenderLng())
                 .receiverName(request.getReceiverName())
                 .receiverPhone(request.getReceiverPhone())
+                .normalizedReceiverPhone(PhoneNormalizationUtil.normalizeCanonicalPhone(request.getReceiverPhone()))
                 .receiverAddress(request.getReceiverAddress())
                 .receiverProvinceId(request.getReceiverProvinceId())
                 .receiverDistrictId(defaultInt(request.getReceiverDistrictId(), 0))
@@ -1271,6 +1274,9 @@ public class OrderServiceImpl implements OrderService {
         // Bảo mật thông tin cá nhân & mã OTP khi tra cứu công khai
         if (order != null) {
             order.setDeliveryOtp(null);
+            order.setRequireOtp(null);
+            order.setRiskScore(null);
+            order.setRiskLevel(null);
             if (order.getReceiverPhone() != null && order.getReceiverPhone().length() >= 7) {
                 String phone = order.getReceiverPhone();
                 order.setReceiverPhone(phone.substring(0, 3) + "****" + phone.substring(phone.length() - 3));

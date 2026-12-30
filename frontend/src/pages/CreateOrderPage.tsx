@@ -304,7 +304,9 @@ export const CreateOrderPage: React.FC = () => {
         });
         if (seq !== riskSeqRef.current) return;
         setRiskAssessment(res);
-        if (!otpManualToggledRef.current) {
+        if (watchedServiceType === 'INSTANT') {
+          form.setFieldValue('requireOtp', false);
+        } else if (!otpManualToggledRef.current) {
           form.setFieldValue('requireOtp', Boolean(res.suggestRequireOtp));
         }
       } catch (err) {
@@ -499,6 +501,8 @@ export const CreateOrderPage: React.FC = () => {
     // Khi chuyển gói dịch vụ sang Hỏa tốc (INSTANT) -> mặc định đặt lại COD về 0đ (vẫn cho phép người dùng nhập lại nếu cần)
     if (changedValues.serviceType === 'INSTANT') {
       form.setFieldValue('codAmount', 0);
+      form.setFieldValue('requireOtp', false);
+      otpManualToggledRef.current = false;
     } else if (changedValues.serviceType) {
       form.setFieldValue('distanceKm', undefined);
       setInstantQuote(null);
@@ -592,7 +596,10 @@ export const CreateOrderPage: React.FC = () => {
         distanceKm: values.serviceType === 'INSTANT' ? (instantQuote?.distanceKm ?? values.distanceKm) : undefined,
         paymentMethod: values.serviceType === 'INSTANT' ? (values.paymentMethod || 'CASH') : undefined,
         saveAsDefaultSender: values.saveAsDefaultSender,
-        requireOtp: Boolean(values.requireOtp ?? form.getFieldValue('requireOtp')),
+        requireOtp:
+          values.serviceType === 'INSTANT'
+            ? false
+            : Boolean(values.requireOtp ?? form.getFieldValue('requireOtp')),
       };
 
       const order = await orderApi.createOrder(payload);
@@ -1181,18 +1188,26 @@ export const CreateOrderPage: React.FC = () => {
                 <div>
                   <div className="font-semibold text-sm text-gray-800 flex items-center gap-2">
                     <span>Bật xác thực OTP 6 số khi giao</span>
-                    {riskAssessment?.suggestRequireOtp && (
+                    {watchedServiceType !== 'INSTANT' && riskAssessment?.suggestRequireOtp && (
                       <Tag color="red" className="m-0 text-[11px] font-semibold">
                         Khuyến nghị bật
                       </Tag>
                     )}
+                    {watchedServiceType === 'INSTANT' && (
+                      <Tag color="default" className="m-0 text-[11px] font-semibold">
+                        Chưa hỗ trợ cho Hỏa tốc
+                      </Tag>
+                    )}
                   </div>
                   <div className="text-xs text-gray-500">
-                    Bưu tá bắt buộc phải nhập đúng mã OTP 6 số từ người nhận mới có thể hoàn tất giao hàng.
+                    {watchedServiceType === 'INSTANT'
+                      ? 'Đơn Hỏa tốc giao trực tiếp qua app tài xế chưa hỗ trợ khóa OTP 6 số — vui lòng gọi xác nhận trước với khách'
+                      : 'Bưu tá bắt buộc phải nhập đúng mã OTP 6 số từ người nhận mới có thể hoàn tất giao hàng.'}
                   </div>
                 </div>
                 <Form.Item name="requireOtp" valuePropName="checked" className="mb-0">
                   <Switch
+                    disabled={watchedServiceType === 'INSTANT'}
                     onChange={() => {
                       otpManualToggledRef.current = true;
                     }}

@@ -943,6 +943,10 @@ public class ShipperServiceImpl implements ShipperService {
         if (STATUS_PICKED_UP.equalsIgnoreCase(status)) {
             validateAndApplyShopPickupFee(order, actor.getId(), cleanCode, cashConfirmed, now);
         } else if (STATUS_DELIVERED.equalsIgnoreCase(status)) {
+            if (Boolean.TRUE.equals(order.getRequireOtp()) || isHighValueOrder(order)) {
+                throw new IllegalArgumentException(
+                        "Đơn hàng yêu cầu xác thực OTP 6 số (giá trị cao hoặc chống bom hàng) không thể cập nhật trạng thái trực tiếp! Vui lòng hoàn tất giao hàng qua màn hình POD kèm mã OTP.");
+            }
             validateCustomerDeliveryCashConfirmed(order, cleanCode, cashConfirmed);
         }
 
@@ -1635,10 +1639,17 @@ public class ShipperServiceImpl implements ShipperService {
                 .build());
     }
 
-    private void validateHighValueDeliveryOtp(Order order, CompleteDeliveryRequest request) {
+    private boolean isHighValueOrder(Order order) {
+        if (order == null) {
+            return false;
+        }
         BigDecimal highValueThreshold = new BigDecimal("2000000");
-        boolean isHighValue = (order.getItemValue() != null && order.getItemValue().compareTo(highValueThreshold) >= 0)
+        return (order.getItemValue() != null && order.getItemValue().compareTo(highValueThreshold) >= 0)
                 || (order.getCodAmount() != null && order.getCodAmount().compareTo(highValueThreshold) >= 0);
+    }
+
+    private void validateHighValueDeliveryOtp(Order order, CompleteDeliveryRequest request) {
+        boolean isHighValue = isHighValueOrder(order);
         boolean requireOtp = Boolean.TRUE.equals(order.getRequireOtp());
         if (!requireOtp && !isHighValue) {
             return;
@@ -1656,7 +1667,12 @@ public class ShipperServiceImpl implements ShipperService {
             throw new IllegalArgumentException(
                     "Mã xác thực OTP không hợp lệ! Vui lòng nhập đúng mã OTP gồm 6 chữ số từ người nhận.");
         }
-        if (order.getDeliveryOtp() != null && !order.getDeliveryOtp().trim().equalsIgnoreCase(enteredOtp)) {
+        String expectedOtp = order.getDeliveryOtp() != null ? order.getDeliveryOtp().trim() : "";
+        if (expectedOtp.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Đơn hàng chưa kích hoạt mã xác thực OTP! Vui lòng bấm 'Gửi mã OTP' tới người nhận trước khi hoàn tất giao hàng.");
+        }
+        if (!expectedOtp.equalsIgnoreCase(enteredOtp)) {
             throw new IllegalArgumentException(
                     "Mã xác thực OTP không chính xác! Vui lòng hỏi lại mã 6 số từ người nhận.");
         }

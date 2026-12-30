@@ -8,6 +8,7 @@ import vn.rikkei.post.dto.order.OrderRiskAssessmentRequest;
 import vn.rikkei.post.dto.order.OrderRiskAssessmentResponse;
 import vn.rikkei.post.repository.OrderRepository;
 import vn.rikkei.post.service.OrderRiskScoringService;
+import vn.rikkei.post.util.PhoneNormalizationUtil;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
@@ -24,8 +25,6 @@ public class OrderRiskScoringServiceImpl implements OrderRiskScoringService {
     private static final BigDecimal COD_TIER_HIGH = new BigDecimal("3000000");
 
     private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
-    private static final Pattern PHONE_STRIP_CHARS = Pattern.compile("[\\s.\\-()]+");
-    private static final Pattern PHONE_NUMERIC = Pattern.compile("^\\+?\\d+$");
 
     private static final Pattern HIGH_DISPUTE_CATEGORY_VI_PATTERN = Pattern.compile(
             "(?<!\\p{L})(giày|quần\\s+áo|áo|váy|mỹ\\s+phẩm|nước\\s+hoa|điện\\s+thoại|tai\\s+nghe|đồng\\s+hồ|giá\\s+trị\\s+cao)(?!\\p{L})",
@@ -136,46 +135,7 @@ public class OrderRiskScoringServiceImpl implements OrderRiskScoringService {
      * để đối chiếu nhất quán lịch sử giao/hoàn mà không lưu hay trả về dữ liệu định danh của shop khác.
      */
     public static Set<String> normalizePhoneVariants(String rawPhone) {
-        if (rawPhone == null || rawPhone.isBlank()) {
-            return Set.of();
-        }
-        String cleaned = PHONE_STRIP_CHARS.matcher(rawPhone.trim()).replaceAll("");
-        if (cleaned.isEmpty() || !PHONE_NUMERIC.matcher(cleaned).matches()) {
-            return Set.of();
-        }
-
-        String core;
-        if (cleaned.startsWith("+84")) {
-            core = cleaned.substring(3);
-            while (core.startsWith("0") && core.length() > 8) {
-                core = core.substring(1);
-            }
-        } else if (cleaned.startsWith("+")) {
-            String digits = cleaned.substring(1);
-            if (digits.length() < 8 || digits.length() > 15) {
-                return Set.of();
-            }
-            return new LinkedHashSet<>(List.of(cleaned, digits));
-        } else if (cleaned.startsWith("84") && cleaned.length() >= 10) {
-            core = cleaned.substring(2);
-            if (core.startsWith("0") && core.length() > 8) {
-                core = core.substring(1);
-            }
-        } else if (cleaned.startsWith("0")) {
-            core = cleaned.substring(1);
-        } else {
-            core = cleaned;
-        }
-
-        if (core.length() < 8 || core.length() > 14) {
-            return Set.of();
-        }
-
-        Set<String> variants = new LinkedHashSet<>();
-        variants.add("0" + core);
-        variants.add("+84" + core);
-        variants.add("84" + core);
-        return variants;
+        return PhoneNormalizationUtil.normalizePhoneVariants(rawPhone);
     }
 
     private int computeCodPoints(BigDecimal codAmount) {

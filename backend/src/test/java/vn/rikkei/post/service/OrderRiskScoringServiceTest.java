@@ -225,6 +225,9 @@ class OrderRiskScoringServiceTest {
         var repoMethod = OrderRepository.class.getMethod("findReceiverRiskStatsByNormalizedPhones", Collection.class);
         var query = repoMethod.getAnnotation(org.springframework.data.jpa.repository.Query.class);
         assertNotNull(query);
+        assertTrue(query.value().contains("normalizedReceiverPhone"), "Query phải ưu tiên cột normalizedReceiverPhone có index");
+        assertTrue(query.value().contains("'('") && query.value().contains("')'"), "Query phải loại bỏ dấu ngoặc đơn () khi fallback");
+        assertTrue(query.value().contains("<> 'DELIVERED'"), "Chỉ cộng dồn deliveryAttempts trên đơn không phải DELIVERED");
         assertFalse(query.value().contains("trackingCode"));
         assertFalse(query.value().contains("merchantId"));
         assertFalse(query.value().contains("senderName"));
@@ -298,5 +301,143 @@ class OrderRiskScoringServiceTest {
         assertEquals("CRITICAL", res.getRiskLevel());
         assertNotNull(res.getRiskScore());
         assertTrue(res.getRiskScore() >= 75);
+    }
+
+    @Test
+    @DisplayName("8. fetchReceiverHistoryStats degrade an toàn khi DB trả về null hoặc ném RuntimeException")
+    void assessRisk_DegradesGracefullyWhenRepositoryReturnsNullOrThrows() {
+        when(orderRepository.findReceiverRiskStatsByNormalizedPhones(anyCollection())).thenReturn(null);
+        OrderRiskAssessmentResponse nullStatsRes = orderRiskScoringService.assessRisk(
+                OrderRiskAssessmentRequest.builder()
+                        .receiverPhone("(098) 765-4321")
+                        .codAmount(BigDecimal.ZERO)
+                        .itemName("Sách")
+                        .build()
+        );
+        assertEquals("LOW", nullStatsRes.getRiskLevel());
+        assertEquals(0, nullStatsRes.getRiskScore());
+        assertEquals(0L, nullStatsRes.getHistoricalTotalOrders());
+
+        when(orderRepository.findReceiverRiskStatsByNormalizedPhones(anyCollection()))
+                .thenThrow(new RuntimeException("Simulated DB timeout"));
+        OrderRiskAssessmentResponse exceptionRes = orderRiskScoringService.assessRisk(
+                OrderRiskAssessmentRequest.builder()
+                        .receiverPhone("+84 987 654 321")
+                        .codAmount(BigDecimal.valueOf(1_500_000))
+                        .itemName("Phụ kiện")
+                        .build()
+        );
+        assertEquals("LOW", exceptionRes.getRiskLevel());
+        assertEquals(18, exceptionRes.getRiskScore());
+        assertFalse(exceptionRes.isThreeStrikeFlagged());
+    }
+
+    @Test
+    @DisplayName("9. getPublicTrackingData xóa sạch riskScore, riskLevel, requireOtp và deliveryOtp khỏi phản hồi công khai")
+    void getPublicTrackingData_ScrubsRiskMetadataAndOtp() {
+        OrderTrackingLogRepository trackingLogRepository = mock(OrderTrackingLogRepository.class);
+        OrderServiceImpl orderService = new OrderServiceImpl(
+                orderRepository, trackingLogRepository, mock(PricingService.class), mock(EmailService.class),
+                mock(UserRepository.class), mock(WarehouseRepository.class), mock(ShipperAssignmentRepository.class),
+                mock(MerchantAddressRepository.class), mock(DeliveryRouteService.class), mock(DeliveryRouteRepository.class),
+                mock(WebSocketNotificationService.class), mock(RedisService.class)
+        );
+
+        Order order = Order.builder()
+                .id(55L)
+                .trackingCode("RKP_PUB_01")
+                .merchantId(10L)
+                .senderName("Shop A")
+                .senderPhone("0912345678")
+                .senderAddress("Hà Nội")
+                .senderProvinceId(1)
+                .receiverName("Khách B")
+                .receiverPhone("0987654321")
+                .receiverAddress("TP.HCM")
+                .receiverProvinceId(79)
+                .itemName("Giày sneaker")
+                .actualWeightGram(500)
+                .volumetricWeightGram(500)
+                .billableWeightGram(500)
+                .codAmount(BigDecimal.valueOf(2_000_000))
+                .paymentParty("RECEIVER")
+                .serviceType("STANDARD")
+                .routingCode("HCM-01")
+                .currentStatus("DELIVERING")
+                .deliveryOtp("654321")
+                .requireOtp(true)
+                .riskScore(88)
+                .riskLevel("CRITICAL")
+                .build();
+
+        when(orderRepository.findByTrackingCode("RKP_PUB_01")).thenReturn(Optional.of(order));
+        when(trackingLogRepository.findByTrackingCodeOrderByCreatedAtDesc("RKP_PUB_01")).thenReturn(List.of());
+
+        Map<String, Object> publicData = orderService.getPublicTrackingData("RKP_PUB_01");
+        OrderResponse publicOrder = (OrderResponse) publicData.get("order");
+
+        assertNotNull(publicOrder);
+        assertNull(publicOrder.getRiskScore(), "Không được lộ riskScore ra cổng tra cứu công khai");
+        assertNull(publicOrder.getRiskLevel(), "Không được lộ riskLevel ra cổng tra cứu công khai");
+        assertNull(publicOrder.getRequireOtp(), "Không được lộ requireOtp ra cổng tra cứu công khai");
+        assertNull(publicOrder.getDeliveryOtp(), "Không được lộ deliveryOtp ra cổng tra cứu công khai");
+        assertEquals("098****321", publicOrder.getReceiverPhone());
+        assertEquals("091****678", publicOrder.getSenderPhone());
+    }
+
+    @Test
+    @DisplayName("10. createInstantOrder vẫn lưu riskScore/riskLevel nhưng luôn ép requireOtp = false")
+    void createInstantOrder_PersistsRiskMetadataAndForcesRequireOtpFalse() {
+        OrderTrackingLogRepository trackingLogRepository = mock(OrderTrackingLogRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
+        OrderServiceImpl orderService = new OrderServiceImpl(
+                orderRepository, trackingLogRepository, mock(PricingService.class), mock(EmailService.class),
+                userRepository, mock(WarehouseRepository.class), mock(ShipperAssignmentRepository.class),
+                mock(MerchantAddressRepository.class), mock(DeliveryRouteService.class), mock(DeliveryRouteRepository.class),
+                mock(WebSocketNotificationService.class), mock(RedisService.class)
+        );
+        ReflectionTestUtils.setField(orderService, "orderRiskScoringService", orderRiskScoringService);
+        ReflectionTestUtils.setField(orderService, "goDispatchUrl", "");
+
+        User merchant = User.builder()
+                .id(10L)
+                .username("shop10")
+                .roles(Set.of(Role.builder().roleName("ROLE_MERCHANT").build()))
+                .build();
+        when(userRepository.findById(10L)).thenReturn(Optional.of(merchant));
+        when(orderRepository.existsByTrackingCode(anyString())).thenReturn(false);
+        when(orderRepository.findReceiverRiskStatsByNormalizedPhones(anyCollection()))
+                .thenReturn(Collections.singletonList(new Object[]{4L, 1L, 3L, 6L, 0L}));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(88L);
+            return o;
+        });
+
+        CreateOrderRequest instantReq = CreateOrderRequest.builder()
+                .senderName("Shop Instant").senderPhone("0911111111").senderAddress("10 Duy Tân")
+                .senderProvinceId(1).senderWardName("Dịch Vọng Hậu")
+                .senderLat(21.03).senderLng(105.78)
+                .receiverName("Khách Bom").receiverPhone("+84 987 654 321").receiverAddress("20 Láng Hạ")
+                .receiverProvinceId(1).receiverWardName("Láng Hạ")
+                .receiverLat(21.01).receiverLng(105.81)
+                .itemName("Giày sneaker").itemValue(BigDecimal.valueOf(2_000_000))
+                .actualWeightGram(500).lengthCm(20).widthCm(15).heightCm(10)
+                .codAmount(BigDecimal.valueOf(2_000_000))
+                .paymentParty("SENDER").serviceType("INSTANT").paymentMethod("CASH")
+                .distanceKm(3.5)
+                .requireOtp(true)
+                .build();
+
+        OrderResponse res = orderService.createOrder(instantReq, 10L);
+        assertFalse(Boolean.TRUE.equals(res.getRequireOtp()), "Đơn INSTANT luôn phải ép requireOtp = false");
+        assertEquals("CRITICAL", res.getRiskLevel());
+        assertNotNull(res.getRiskScore());
+        assertTrue(res.getRiskScore() >= 75);
+
+        ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(orderCaptor.capture());
+        assertEquals("0987654321", orderCaptor.getValue().getNormalizedReceiverPhone());
+        assertFalse(Boolean.TRUE.equals(orderCaptor.getValue().getRequireOtp()));
     }
 }

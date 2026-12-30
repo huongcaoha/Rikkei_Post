@@ -211,4 +211,120 @@ class ShipperServiceTest {
         assertEquals("DELIVERED", res.getCurrentStatus());
         assertTrue(Boolean.TRUE.equals(res.getRequireOtp()));
     }
+
+    @Test
+    @DisplayName("Chặn hoàn tất giao hàng nếu deliveryOtp chưa được kích hoạt (null) dù nhập chuỗi 6 số bất kỳ")
+    void testCompleteDelivery_RejectsWhenDeliveryOtpIsNullEvenWithSixDigitInput() {
+        String trackingCode = "RKP777666555";
+        Long shipperId = 5L;
+
+        User shipper = User.builder()
+                .id(shipperId)
+                .username("shipper1")
+                .fullName("Trần Bưu Tá")
+                .roles(Set.of(Role.builder().roleName("ROLE_SHIPPER").build()))
+                .build();
+
+        Order requireOtpNoCodeOrder = Order.builder()
+                .id(201L)
+                .trackingCode(trackingCode)
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(150_000))
+                .itemValue(BigDecimal.valueOf(150_000))
+                .totalFee(BigDecimal.valueOf(22_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(true)
+                .deliveryOtp(null)
+                .build();
+
+        when(orderRepository.findByTrackingCode(trackingCode)).thenReturn(Optional.of(requireOtpNoCodeOrder));
+        when(userRepository.findById(shipperId)).thenReturn(Optional.of(shipper));
+
+        CompleteDeliveryRequest bypassAttemptReq = CompleteDeliveryRequest.builder()
+                .trackingCode(trackingCode)
+                .paymentMethod("CASH")
+                .cashCollectedConfirmed(true)
+                .otpCode("000000")
+                .build();
+
+        IllegalArgumentException ex1 = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.completeDelivery(shipperId, bypassAttemptReq));
+        assertTrue(ex1.getMessage().contains("Gửi mã OTP"));
+
+        Order highValueNoCodeOrder = Order.builder()
+                .id(202L)
+                .trackingCode("RKP888777666")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(2_500_000))
+                .itemValue(BigDecimal.valueOf(2_500_000))
+                .totalFee(BigDecimal.valueOf(30_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(false)
+                .deliveryOtp(null)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP888777666")).thenReturn(Optional.of(highValueNoCodeOrder));
+
+        CompleteDeliveryRequest highValBypassReq = CompleteDeliveryRequest.builder()
+                .trackingCode("RKP888777666")
+                .paymentMethod("CASH")
+                .cashCollectedConfirmed(true)
+                .otpCode("000000")
+                .build();
+        IllegalArgumentException ex2 = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.completeDelivery(shipperId, highValBypassReq));
+        assertTrue(ex2.getMessage().contains("Gửi mã OTP"));
+
+        verify(orderRepository, never()).save(any(Order.class));
+    }
+
+    @Test
+    @DisplayName("Chặn updateDeliveryStatus chuyển thẳng sang DELIVERED khi đơn bật requireOtp hoặc giá trị cao")
+    void testUpdateDeliveryStatus_RejectsDirectDeliveredWhenRequireOtpOrHighValue() {
+        Long shipperId = 5L;
+        User shipper = User.builder()
+                .id(shipperId)
+                .username("shipper1")
+                .fullName("Trần Bưu Tá")
+                .roles(Set.of(Role.builder().roleName("ROLE_SHIPPER").build()))
+                .build();
+        when(userRepository.findById(shipperId)).thenReturn(Optional.of(shipper));
+
+        Order requireOtpOrder = Order.builder()
+                .id(203L)
+                .trackingCode("RKP111222333")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(150_000))
+                .itemValue(BigDecimal.valueOf(150_000))
+                .totalFee(BigDecimal.valueOf(22_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(true)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP111222333")).thenReturn(Optional.of(requireOtpOrder));
+
+        IllegalArgumentException ex1 = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.updateDeliveryStatus(shipperId, "RKP111222333", "DELIVERED", null, true));
+        assertTrue(ex1.getMessage().contains("OTP"));
+
+        Order highValueOrder = Order.builder()
+                .id(204L)
+                .trackingCode("RKP444555666")
+                .currentStatus("DELIVERING")
+                .codAmount(BigDecimal.valueOf(2_500_000))
+                .itemValue(BigDecimal.valueOf(2_500_000))
+                .totalFee(BigDecimal.valueOf(30_000))
+                .paymentParty("RECEIVER")
+                .assignedShipperId(shipperId)
+                .requireOtp(false)
+                .build();
+        when(orderRepository.findByTrackingCode("RKP444555666")).thenReturn(Optional.of(highValueOrder));
+
+        IllegalArgumentException ex2 = assertThrows(IllegalArgumentException.class,
+                () -> shipperService.updateDeliveryStatus(shipperId, "RKP444555666", "DELIVERED", null, true));
+        assertTrue(ex2.getMessage().contains("OTP"));
+
+        verify(orderRepository, never()).save(any(Order.class));
+    }
 }

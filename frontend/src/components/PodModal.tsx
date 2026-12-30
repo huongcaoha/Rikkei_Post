@@ -101,8 +101,11 @@ export const PodModal: React.FC<PodModalProps> = ({
 
   if (!order) return null;
 
-  // Kiểm tra đơn giá trị cao (> 2 triệu VNĐ)
-  const isHighValue = (order.itemValue && order.itemValue >= 2000000) || (order.codAmount && order.codAmount >= 2000000);
+  // Kiểm tra đơn giá trị cao (> 2 triệu VNĐ) hoặc đơn bật bảo vệ OTP chống bom hàng
+  const isHighValue = Boolean(
+    (order.itemValue && order.itemValue >= 2000000) || (order.codAmount && order.codAmount >= 2000000)
+  );
+  const requiresOtp = Boolean(order.requireOtp) || isHighValue;
   const codAmount = order.codAmount || 0;
   const receiverFee = order.paymentParty === 'RECEIVER' ? (order.totalFee || 0) : 0;
   const totalCustomerCollection = codAmount + receiverFee;
@@ -237,8 +240,16 @@ export const PodModal: React.FC<PodModalProps> = ({
       return;
     }
 
-    if (isHighValue && !otpCode.trim()) {
-      message.error('Đơn hàng giá trị cao bắt buộc phải nhập mã xác thực OTP 6 số!');
+    if (requiresOtp && !otpCode.trim()) {
+      message.error(
+        order.requireOtp && !isHighValue
+          ? 'Đơn hàng yêu cầu xác thực OTP chống bom hàng bắt buộc phải nhập mã xác thực OTP 6 số!'
+          : 'Đơn hàng giá trị cao bắt buộc phải nhập mã xác thực OTP 6 số!'
+      );
+      return;
+    }
+    if (requiresOtp && !/^\d{6}$/.test(otpCode.trim())) {
+      message.error('Mã xác thực OTP phải gồm đúng 6 chữ số!');
       return;
     }
 
@@ -316,15 +327,21 @@ export const PodModal: React.FC<PodModalProps> = ({
           </div>
         </div>
 
-        {/* Khung OTP cho Đơn Giá Trị Cao */}
-        {isHighValue && (
+        {/* Khung OTP cho Đơn Giá Trị Cao hoặc Đơn Bật Yêu Cầu OTP */}
+        {requiresOtp && (
           <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-3 space-y-2">
             <div className="flex items-center space-x-1.5 text-amber-800 font-bold text-xs">
               <ShieldAlert size={16} className="text-amber-600" />
-              <span>ĐƠN HÀNG GIÁ TRỊ CAO (YÊU CẦU MÃ XÁC THỰC OTP)</span>
+              <span>
+                {order.requireOtp && !isHighValue
+                  ? 'ĐƠN HÀNG BẬT BẢO VỆ OTP CHỐNG BOM HÀNG (YÊU CẦU MÃ XÁC THỰC OTP)'
+                  : 'ĐƠN HÀNG GIÁ TRỊ CAO (YÊU CẦU MÃ XÁC THỰC OTP)'}
+              </span>
             </div>
             <p className="text-xs text-amber-900">
-              Đơn hàng có giá trị &gt; 2.000.000 đ. Vui lòng hỏi mã OTP 6 số từ người nhận để xác thực.
+              {order.requireOtp && !isHighValue
+                ? 'Người gửi đã bật xác thực OTP 6 số khi giao cho đơn hàng này. Vui lòng bấm "Gửi mã OTP" và hỏi mã 6 số từ người nhận để xác thực.'
+                : 'Đơn hàng có giá trị > 2.000.000 đ. Vui lòng hỏi mã OTP 6 số từ người nhận để xác thực.'}
             </p>
             <div className="flex items-center space-x-2">
               <Input

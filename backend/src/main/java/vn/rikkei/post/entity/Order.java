@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
+import vn.rikkei.post.util.PhoneNormalizationUtil;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -18,7 +19,8 @@ import java.time.LocalDateTime;
     @Index(name = "idx_orders_tracking_code", columnList = "tracking_code"),
     @Index(name = "idx_orders_merchant_id", columnList = "merchant_id"),
     @Index(name = "idx_orders_current_status", columnList = "current_status"),
-    @Index(name = "idx_orders_routing_code", columnList = "routing_code")
+    @Index(name = "idx_orders_routing_code", columnList = "routing_code"),
+    @Index(name = "idx_orders_normalized_receiver_phone", columnList = "normalized_receiver_phone")
 })
 @Getter
 @Setter
@@ -71,6 +73,9 @@ public class Order {
 
     @Column(name = "receiver_phone", nullable = false, length = 15)
     private String receiverPhone;
+
+    @Column(name = "normalized_receiver_phone", length = 20)
+    private String normalizedReceiverPhone;
 
     @Column(name = "receiver_address", nullable = false, columnDefinition = "TEXT")
     private String receiverAddress;
@@ -320,4 +325,10 @@ public class Order {
     @UpdateTimestamp
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
+
+    @PrePersist
+    @PreUpdate
+    private void syncNormalizedReceiverPhone() {
+        this.normalizedReceiverPhone = PhoneNormalizationUtil.normalizeCanonicalPhone(this.receiverPhone);
+    }
 }
