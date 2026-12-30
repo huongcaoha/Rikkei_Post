@@ -1639,13 +1639,22 @@ public class ShipperServiceImpl implements ShipperService {
         BigDecimal highValueThreshold = new BigDecimal("2000000");
         boolean isHighValue = (order.getItemValue() != null && order.getItemValue().compareTo(highValueThreshold) >= 0)
                 || (order.getCodAmount() != null && order.getCodAmount().compareTo(highValueThreshold) >= 0);
-        if (!isHighValue) {
+        boolean requireOtp = Boolean.TRUE.equals(order.getRequireOtp());
+        if (!requireOtp && !isHighValue) {
             return;
         }
         String enteredOtp = request.getOtpCode() != null ? request.getOtpCode().trim() : "";
         if (enteredOtp.isEmpty()) {
+            if (requireOtp && !isHighValue) {
+                throw new IllegalArgumentException(
+                        "Đơn hàng đã bật yêu cầu xác thực OTP chống bom hàng — bắt buộc phải nhập mã xác thực OTP 6 số từ người nhận!");
+            }
             throw new IllegalArgumentException(
                     "Đơn hàng giá trị cao (trên 2.000.000 đ) bắt buộc phải nhập mã xác thực OTP 6 số từ người nhận!");
+        }
+        if (!enteredOtp.matches("\\d{6}")) {
+            throw new IllegalArgumentException(
+                    "Mã xác thực OTP không hợp lệ! Vui lòng nhập đúng mã OTP gồm 6 chữ số từ người nhận.");
         }
         if (order.getDeliveryOtp() != null && !order.getDeliveryOtp().trim().equalsIgnoreCase(enteredOtp)) {
             throw new IllegalArgumentException(
@@ -2507,6 +2516,9 @@ public class ShipperServiceImpl implements ShipperService {
                 .podLongitude(order.getPodLongitude())
                 .podReceiverName(order.getPodReceiverName())
                 .deliveryOtp(order.getDeliveryOtp())
+                .requireOtp(order.getRequireOtp())
+                .riskScore(order.getRiskScore())
+                .riskLevel(order.getRiskLevel())
                 .rescheduledDeliveryDate(order.getRescheduledDeliveryDate())
                 .failureProofPhotoUrl(order.getFailureProofPhotoUrl())
                 .paymentMethod(order.getPaymentMethod())

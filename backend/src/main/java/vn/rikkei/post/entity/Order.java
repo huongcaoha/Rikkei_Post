@@ -224,6 +224,16 @@ public class Order {
     @Column(name = "delivery_otp", length = 10)
     private String deliveryOtp;
 
+    @Column(name = "require_otp")
+    @Builder.Default
+    private Boolean requireOtp = false;
+
+    @Column(name = "risk_score")
+    private Integer riskScore;
+
+    @Column(name = "risk_level", length = 20)
+    private String riskLevel;
+
     @Column(name = "rescheduled_delivery_date")
     private java.time.LocalDate rescheduledDeliveryDate;
 

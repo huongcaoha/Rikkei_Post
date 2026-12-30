@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space, Alert } from 'antd';
-import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink, Zap, Wallet } from 'lucide-react';
+import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space, Alert, Switch } from 'antd';
+import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink, Zap, Wallet, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import { pricingApi } from '../api/pricing';
@@ -8,7 +8,7 @@ import { orderApi } from '../api/order';
 import { locationApi } from '../api/location';
 import { aiApi, PredictEtaPayload } from '../api/ai';
 import { useAuth } from '../context/AuthContext';
-import { PriceEstimate, CreateOrderRequest, Ward, InstantQuoteResponse } from '../types';
+import { PriceEstimate, CreateOrderRequest, Ward, InstantQuoteResponse, OrderRiskAssessmentResponse } from '../types';
 import { LocationPickerModal, reverseGeocodeAddress } from '../components/LocationPickerModal';
 
 const STORAGE_SENDER_KEY = 'rkp_saved_sender_info';
@@ -38,9 +38,19 @@ export const CreateOrderPage: React.FC = () => {
     fallbackUsed?: boolean;
   } | null>(null);
   const [merchantTotalOrders, setMerchantTotalOrders] = useState<number>(0);
+  const [riskAssessment, setRiskAssessment] = useState<OrderRiskAssessmentResponse | null>(null);
+  const [assessingRisk, setAssessingRisk] = useState(false);
   const calcSeqRef = useRef(0);
+  const riskSeqRef = useRef(0);
+  const otpManualToggledRef = useRef(false);
   const watchedServiceType = Form.useWatch('serviceType', form);
   const watchedPaymentMethod = Form.useWatch('paymentMethod', form);
+  const watchedReceiverPhone = Form.useWatch('receiverPhone', form);
+  const watchedCodAmount = Form.useWatch('codAmount', form);
+  const watchedItemName = Form.useWatch('itemName', form);
+  const watchedItemValue = Form.useWatch('itemValue', form);
+  const watchedReceiverProvinceId = Form.useWatch('receiverProvinceId', form);
+  const watchedReceiverWardName = Form.useWatch('receiverWardName', form);
 
   // Tọa độ GPS & Modal bản đồ vị trí
   const [senderLocation, setSenderLocation] = useState<{ lat?: number; lng?: number } | null>(null);
@@ -253,6 +263,7 @@ export const CreateOrderPage: React.FC = () => {
         paymentMethod: 'CASH',
         distanceKm: undefined,
         notes: 'Cho xem hàng, không thử',
+        requireOtp: false,
       };
       if (initialValues.serviceType === 'INSTANT') {
         initialValues.codAmount = 0;
@@ -264,6 +275,61 @@ export const CreateOrderPage: React.FC = () => {
 
     loadInitialData();
   }, []);
+
+  useEffect(() => {
+    const trimmedPhone = typeof watchedReceiverPhone === 'string' ? watchedReceiverPhone.trim() : '';
+    const strippedPhone = trimmedPhone.replace(/[\s.\-()]+/g, '');
+    if (strippedPhone.length < 9) {
+      riskSeqRef.current += 1;
+      setRiskAssessment(null);
+      setAssessingRisk(false);
+      if (!otpManualToggledRef.current) {
+        form.setFieldValue('requireOtp', false);
+      }
+      return;
+    }
+
+    const seq = ++riskSeqRef.current;
+    const timer = window.setTimeout(async () => {
+      setAssessingRisk(true);
+      try {
+        const res = await orderApi.assessRisk({
+          receiverPhone: trimmedPhone,
+          codAmount: Number(watchedCodAmount) || 0,
+          itemValue: Number(watchedItemValue) || 0,
+          itemName: typeof watchedItemName === 'string' ? watchedItemName : '',
+          serviceType: watchedServiceType,
+          receiverProvinceId: watchedReceiverProvinceId,
+          receiverWardName: watchedReceiverWardName,
+        });
+        if (seq !== riskSeqRef.current) return;
+        setRiskAssessment(res);
+        if (!otpManualToggledRef.current) {
+          form.setFieldValue('requireOtp', Boolean(res.suggestRequireOtp));
+        }
+      } catch (err) {
+        if (seq !== riskSeqRef.current) return;
+        console.warn('Không thể đánh giá rủi ro hoàn hàng COD:', err);
+        setRiskAssessment(null);
+      } finally {
+        if (seq === riskSeqRef.current) {
+          setAssessingRisk(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    watchedReceiverPhone,
+    watchedCodAmount,
+    watchedItemName,
+    watchedItemValue,
+    watchedServiceType,
+    watchedReceiverProvinceId,
+    watchedReceiverWardName,
+  ]);
 
   const triggerPriceCalculation = async (values: any, totalOrdersParam?: number) => {
     const seq = ++calcSeqRef.current;
@@ -426,6 +492,10 @@ export const CreateOrderPage: React.FC = () => {
   };
 
   const handleValuesChange = async (changedValues: any) => {
+    if (changedValues && Object.keys(changedValues).length === 1 && 'requireOtp' in changedValues) {
+      return;
+    }
+
     // Khi chuyển gói dịch vụ sang Hỏa tốc (INSTANT) -> mặc định đặt lại COD về 0đ (vẫn cho phép người dùng nhập lại nếu cần)
     if (changedValues.serviceType === 'INSTANT') {
       form.setFieldValue('codAmount', 0);
@@ -522,6 +592,7 @@ export const CreateOrderPage: React.FC = () => {
         distanceKm: values.serviceType === 'INSTANT' ? (instantQuote?.distanceKm ?? values.distanceKm) : undefined,
         paymentMethod: values.serviceType === 'INSTANT' ? (values.paymentMethod || 'CASH') : undefined,
         saveAsDefaultSender: values.saveAsDefaultSender,
+        requireOtp: Boolean(values.requireOtp ?? form.getFieldValue('requireOtp')),
       };
 
       const order = await orderApi.createOrder(payload);
@@ -1034,6 +1105,100 @@ export const CreateOrderPage: React.FC = () => {
               <Form.Item name="notes" label="Ghi chú phát hàng">
                 <Input placeholder="Cho xem hàng, không thử..." />
               </Form.Item>
+            </div>
+
+            <div className="mt-2 space-y-3">
+              {assessingRisk && (
+                <div className="flex items-center gap-2 text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2">
+                  <Spin size="small" />
+                  <span>Đang phân tích rủi ro hoàn hàng / quy tắc 3-Strike theo SĐT người nhận...</span>
+                </div>
+              )}
+
+              {riskAssessment && (
+                <Alert
+                  type={
+                    riskAssessment.riskLevel === 'CRITICAL'
+                      ? 'error'
+                      : riskAssessment.riskLevel === 'HIGH' || riskAssessment.riskLevel === 'MEDIUM'
+                      ? 'warning'
+                      : 'success'
+                  }
+                  showIcon
+                  icon={<ShieldAlert size={18} />}
+                  className="rounded-xl"
+                  message={
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-sm">
+                        Đánh giá Rủi ro Bom hàng / Hoàn trả (3-Strike OMS)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Tag
+                          color={
+                            riskAssessment.riskLevel === 'CRITICAL'
+                              ? 'red'
+                              : riskAssessment.riskLevel === 'HIGH'
+                              ? 'volcano'
+                              : riskAssessment.riskLevel === 'MEDIUM'
+                              ? 'orange'
+                              : 'green'
+                          }
+                          className="font-bold m-0"
+                        >
+                          {riskAssessment.riskLevel} ({riskAssessment.riskScore}/100)
+                        </Tag>
+                        {riskAssessment.threeStrikeFlagged && (
+                          <Tag color="magenta" className="font-bold m-0">
+                            Cảnh báo 3-Strike
+                          </Tag>
+                        )}
+                      </div>
+                    </div>
+                  }
+                  description={
+                    <div className="space-y-2 mt-1 text-xs">
+                      <div className="text-gray-700">{riskAssessment.explanation}</div>
+                      {riskAssessment.historicalTotalOrders > 0 && (
+                        <div className="flex flex-wrap gap-3 text-gray-700 font-medium">
+                          <span>Tổng đơn lịch sử: <b>{riskAssessment.historicalTotalOrders}</b></span>
+                          <span>Đơn hoàn: <b className="text-red-600">{riskAssessment.historicalReturnCount}</b></span>
+                          <span>Lần phát thất bại: <b className="text-orange-600">{riskAssessment.historicalFailedAttempts}</b></span>
+                        </div>
+                      )}
+                      {riskAssessment.recommendedActions && riskAssessment.recommendedActions.length > 0 && (
+                        <ul className="list-disc pl-4 space-y-0.5 text-gray-800">
+                          {riskAssessment.recommendedActions.map((action, idx) => (
+                            <li key={idx}>{action}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  }
+                />
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+                <div>
+                  <div className="font-semibold text-sm text-gray-800 flex items-center gap-2">
+                    <span>Bật xác thực OTP 6 số khi giao</span>
+                    {riskAssessment?.suggestRequireOtp && (
+                      <Tag color="red" className="m-0 text-[11px] font-semibold">
+                        Khuyến nghị bật
+                      </Tag>
+                    )}
+                  </div>
+                  <div className="text-xs text-gray-500">
+                    Bưu tá bắt buộc phải nhập đúng mã OTP 6 số từ người nhận mới có thể hoàn tất giao hàng.
+                  </div>
+                </div>
+                <Form.Item name="requireOtp" valuePropName="checked" className="mb-0">
+                  <Switch
+                    onChange={() => {
+                      otpManualToggledRef.current = true;
+                    }}
+                  />
+                </Form.Item>
+              </div>
             </div>
           </Card>
         </div>

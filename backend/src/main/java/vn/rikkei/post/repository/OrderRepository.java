@@ -124,6 +124,15 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     @Query("SELECT COUNT(o) FROM Order o WHERE o.currentStatus = 'RETURNED'")
     long countAllTimeReturned();
 
+    @Query("SELECT COUNT(o), " +
+           "COALESCE(SUM(CASE WHEN o.currentStatus = 'DELIVERED' THEN 1L ELSE 0L END), 0L), " +
+           "COALESCE(SUM(CASE WHEN o.currentStatus IN ('RETURNED', 'RETURNING') THEN 1L ELSE 0L END), 0L), " +
+           "COALESCE(SUM(COALESCE(o.deliveryAttempts, 0)), 0L), " +
+           "COALESCE(SUM(CASE WHEN o.currentStatus = 'DELIVERY_FAILED' THEN 1L ELSE 0L END), 0L) " +
+           "FROM Order o " +
+           "WHERE REPLACE(REPLACE(REPLACE(TRIM(COALESCE(o.receiverPhone, '')), ' ', ''), '-', ''), '.', '') IN :phones")
+    List<Object[]> findReceiverRiskStatsByNormalizedPhones(@Param("phones") Collection<String> phones);
+
     interface EtaHistorySample {
         java.time.LocalDateTime getStartTime();
         java.time.LocalDateTime getDeliveredAt();

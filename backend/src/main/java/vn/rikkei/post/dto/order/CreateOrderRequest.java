@@ -99,4 +99,7 @@ public class CreateOrderRequest {
     private String paymentMethod = "CASH"; // "CASH", "ONLINE", "WALLET"
 
     private String notes;
+
+    @Builder.Default
+    private Boolean requireOtp = false;
 }

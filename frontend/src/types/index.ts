@@ -145,6 +145,9 @@ export interface Order {
   podLongitude?: number;
   podReceiverName?: string;
   deliveryOtp?: string;
+  requireOtp?: boolean;
+  riskScore?: number;
+  riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | string;
   rescheduledDeliveryDate?: string;
   failureProofPhotoUrl?: string;
   paymentMethod?: string;
@@ -282,6 +285,29 @@ export interface CreateOrderRequest {
   distanceKm?: number;
   paymentMethod?: 'CASH' | 'ONLINE' | 'WALLET' | string;
   notes?: string;
+  requireOtp?: boolean;
+}
+
+export interface OrderRiskAssessmentRequest {
+  receiverPhone?: string;
+  codAmount?: number;
+  itemValue?: number;
+  itemName?: string;
+  serviceType?: string;
+  receiverProvinceId?: number;
+  receiverWardName?: string;
+}
+
+export interface OrderRiskAssessmentResponse {
+  riskScore: number;
+  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | string;
+  threeStrikeFlagged: boolean;
+  historicalTotalOrders: number;
+  historicalReturnCount: number;
+  historicalFailedAttempts: number;
+  recommendedActions: string[];
+  suggestRequireOtp: boolean;
+  explanation: string;
 }
 
 export interface MerchantAddress {

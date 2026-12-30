@@ -15,6 +15,7 @@ import vn.rikkei.post.dto.common.ApiResponse;
 import vn.rikkei.post.dto.order.*;
 import vn.rikkei.post.entity.MerchantAddress;
 import vn.rikkei.post.security.CustomUserDetails;
+import vn.rikkei.post.service.OrderRiskScoringService;
 import vn.rikkei.post.service.OrderService;
 
 import java.util.Map;
@@ -25,6 +26,15 @@ import java.util.Map;
 public class OrderController {
 
     private final OrderService orderService;
+    private final OrderRiskScoringService orderRiskScoringService;
+
+    @PostMapping("/assess-risk")
+    @PreAuthorize("hasAnyRole('MERCHANT', 'CUSTOMER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<OrderRiskAssessmentResponse>> assessOrderRisk(
+            @Valid @RequestBody OrderRiskAssessmentRequest request) {
+        OrderRiskAssessmentResponse response = orderRiskScoringService.assessRisk(request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đánh giá rủi ro hoàn hàng / bom hàng thành công"));
+    }
 
     @PostMapping
     public ResponseEntity<ApiResponse<OrderResponse>> createOrder(

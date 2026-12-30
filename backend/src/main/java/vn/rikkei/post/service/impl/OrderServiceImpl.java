@@ -56,6 +56,7 @@ import vn.rikkei.post.service.DeliveryRouteService;
 import vn.rikkei.post.service.EmailService;
 import vn.rikkei.post.service.EtaPredictionService;
 import vn.rikkei.post.service.InstantPricingService;
+import vn.rikkei.post.service.OrderRiskScoringService;
 import vn.rikkei.post.service.OrderService;
 import vn.rikkei.post.service.PricingService;
 import vn.rikkei.post.service.RedisService;
@@ -134,6 +135,9 @@ public class OrderServiceImpl implements OrderService {
     @Autowired(required = false)
     private EtaPredictionService etaPredictionService;
 
+    @Autowired(required = false)
+    private OrderRiskScoringService orderRiskScoringService;
+
     @Value("${app.go-dispatch.url:http://go-dispatch:8085}")
     private String goDispatchUrl = "http://go-dispatch:8085";
 
@@ -180,8 +184,9 @@ public class OrderServiceImpl implements OrderService {
         User assignedShipper = findNearestShipper(nearestPostOffice, matchedRoute);
 
         Long finalPostOfficeId = resolveInitialPostOfficeId(nearestPostOffice, matchedRoute);
+        OrderRiskAssessmentResponse riskAssessment = evaluateOrderRiskSafe(request);
         NewOrderContext ctx = new NewOrderContext(
-                merchantId, trackingCode, routingCode, matchedRoute, finalPostOfficeId, assignedShipper);
+                merchantId, trackingCode, routingCode, matchedRoute, finalPostOfficeId, assignedShipper, riskAssessment);
         Order order = buildNewOrder(request, priceRes, ctx);
         final Order savedOrder = orderRepository.save(order);
 
@@ -234,6 +239,7 @@ public class OrderServiceImpl implements OrderService {
         int actualWeight = request.getActualWeightGram() != null ? request.getActualWeightGram() : 500;
         int volWeight = (int) Math.ceil(((length * width * height) / 6000.0) * 1000.0);
         int billableWeight = Math.max(actualWeight, volWeight);
+        OrderRiskAssessmentResponse riskAssessment = evaluateOrderRiskSafe(request);
 
         Order order = Order.builder()
                 .trackingCode(trackingCode)
@@ -285,6 +291,9 @@ public class OrderServiceImpl implements OrderService {
                 .currentStatus(STATUS_CREATED)
                 .deliveryAttempts(0)
                 .notes(request.getNotes())
+                .requireOtp(Boolean.TRUE.equals(request.getRequireOtp()))
+                .riskScore(riskAssessment != null ? riskAssessment.getRiskScore() : null)
+                .riskLevel(riskAssessment != null ? riskAssessment.getRiskLevel() : null)
                 .assignedRouteId(null)
                 .assignedPostOfficeId(null)
                 .assignedShipperId(null)
@@ -483,7 +492,28 @@ public class OrderServiceImpl implements OrderService {
             String routingCode,
             DeliveryRoute matchedRoute,
             Long finalPostOfficeId,
-            User assignedShipper) {
+            User assignedShipper,
+            OrderRiskAssessmentResponse riskAssessment) {
+    }
+
+    private OrderRiskAssessmentResponse evaluateOrderRiskSafe(CreateOrderRequest request) {
+        if (orderRiskScoringService == null || request == null) {
+            return null;
+        }
+        try {
+            return orderRiskScoringService.assessRisk(OrderRiskAssessmentRequest.builder()
+                    .receiverPhone(request.getReceiverPhone())
+                    .codAmount(request.getCodAmount())
+                    .itemValue(request.getItemValue())
+                    .itemName(request.getItemName())
+                    .serviceType(request.getServiceType())
+                    .receiverProvinceId(request.getReceiverProvinceId())
+                    .receiverWardName(request.getReceiverWardName())
+                    .build());
+        } catch (Exception ex) {
+            log.warn("Không thể đánh giá rủi ro hoàn hàng cho đơn mới: {}", ex.getMessage());
+            return null;
+        }
     }
 
     private int defaultInt(Integer value, int fallback) {
@@ -501,6 +531,7 @@ public class OrderServiceImpl implements OrderService {
     private Order buildNewOrder(CreateOrderRequest request, PriceEstimateResponse priceRes, NewOrderContext ctx) {
         DeliveryRoute route = ctx.matchedRoute();
         User shipper = ctx.assignedShipper();
+        OrderRiskAssessmentResponse risk = ctx.riskAssessment();
         return Order.builder()
                 .trackingCode(ctx.trackingCode())
                 .merchantId(ctx.merchantId())
@@ -544,6 +575,9 @@ public class OrderServiceImpl implements OrderService {
                 .currentStatus(STATUS_CREATED)
                 .deliveryAttempts(0)
                 .notes(request.getNotes())
+                .requireOtp(Boolean.TRUE.equals(request.getRequireOtp()))
+                .riskScore(risk != null ? risk.getRiskScore() : null)
+                .riskLevel(risk != null ? risk.getRiskLevel() : null)
                 .assignedRouteId(route != null ? route.getId() : null)
                 .assignedPostOfficeId(ctx.finalPostOfficeId())
                 .assignedShipperId(shipper != null ? shipper.getId() : null)
@@ -1472,6 +1506,9 @@ public class OrderServiceImpl implements OrderService {
                 .podLongitude(order.getPodLongitude())
                 .podReceiverName(order.getPodReceiverName())
                 .deliveryOtp(order.getDeliveryOtp())
+                .requireOtp(order.getRequireOtp())
+                .riskScore(order.getRiskScore())
+                .riskLevel(order.getRiskLevel())
                 .rescheduledDeliveryDate(order.getRescheduledDeliveryDate())
                 .failureProofPhotoUrl(order.getFailureProofPhotoUrl())
                 .paymentMethod(order.getPaymentMethod())

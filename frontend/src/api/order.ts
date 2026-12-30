@@ -1,5 +1,14 @@
 import apiClient from './client';
-import { CreateOrderRequest, Order, DashboardStats, OrderTrackingLog, MerchantAddress, RoleOverviewResponse } from '../types';
+import {
+  CreateOrderRequest,
+  Order,
+  DashboardStats,
+  OrderTrackingLog,
+  MerchantAddress,
+  RoleOverviewResponse,
+  OrderRiskAssessmentRequest,
+  OrderRiskAssessmentResponse,
+} from '../types';
 
 export const orderApi = {
   createOrder: async (data: CreateOrderRequest): Promise<Order> => {
@@ -69,6 +78,11 @@ export const orderApi = {
     const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/cancel`, {
       reason: reason?.trim() || undefined,
     });
+    return res.data.data;
+  },
+
+  assessRisk: async (data: OrderRiskAssessmentRequest): Promise<OrderRiskAssessmentResponse> => {
+    const res = await apiClient.post('/orders/assess-risk', data);
     return res.data.data;
   },
 };

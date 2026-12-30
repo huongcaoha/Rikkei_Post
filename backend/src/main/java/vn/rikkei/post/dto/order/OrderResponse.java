@@ -72,6 +72,9 @@ public class OrderResponse {
     private Double podLongitude;
     private String podReceiverName;
     private String deliveryOtp;
+    private Boolean requireOtp;
+    private Integer riskScore;
+    private String riskLevel;
     private java.time.LocalDate rescheduledDeliveryDate;
     private String failureProofPhotoUrl;
     private String paymentMethod;
