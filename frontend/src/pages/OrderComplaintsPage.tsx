@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Card, Table, Tag, Button, Select, Space, Modal, Form, Input, message, Descriptions, Divider } from 'antd';
-import { AlertTriangle, CheckCircle2, Eye, Phone, RefreshCw, Search, Truck, User as UserIcon } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Card, Table, Tag, Button, Select, Space, Modal, Form, Input, message, Descriptions, Divider, Spin } from 'antd';
+import { AlertTriangle, BookOpen, Bot, CheckCircle2, Eye, Phone, RefreshCw, Search, Sparkles, Truck, User as UserIcon, Wand2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { complaintApi, OrderComplaintItem } from '../api/complaint';
+import { complaintApi, ComplaintCopilotSuggestionResponse, OrderComplaintItem } from '../api/complaint';
 import { useAuth } from '../context/AuthContext';
 
 export const OrderComplaintsPage: React.FC = () => {
@@ -21,7 +21,22 @@ export const OrderComplaintsPage: React.FC = () => {
   const [detailItem, setDetailItem] = useState<OrderComplaintItem | null>(null);
   const [resolvingItem, setResolvingItem] = useState<OrderComplaintItem | null>(null);
   const [submittingResolve, setSubmittingResolve] = useState(false);
+  const [copilotAssist, setCopilotAssist] = useState<ComplaintCopilotSuggestionResponse | null>(null);
+  const [copilotLoading, setCopilotLoading] = useState(false);
+  const [copilotError, setCopilotError] = useState<string | null>(null);
+  const copilotRequestSeqRef = useRef(0);
+  const activeCopilotComplaintIdRef = useRef<number | null>(null);
   const [form] = Form.useForm();
+
+  const activeModalComplaintId = resolvingItem?.id ?? detailItem?.id ?? null;
+
+  useEffect(() => {
+    activeCopilotComplaintIdRef.current = activeModalComplaintId;
+    copilotRequestSeqRef.current += 1;
+    setCopilotLoading(false);
+    setCopilotError(null);
+    setCopilotAssist((prev) => (prev && prev.complaintId === activeModalComplaintId ? prev : null));
+  }, [activeModalComplaintId]);
 
   const fetchComplaints = async () => {
     setLoading(true);
@@ -95,6 +110,194 @@ export const OrderComplaintsPage: React.FC = () => {
       status: item.status === 'OPEN' || item.status === 'INVESTIGATING' ? 'RESOLVED' : item.status,
       resolutionNote: item.resolutionNote || '',
     });
+  };
+
+  const normalizeRecommendedStatus = (status?: string): 'INVESTIGATING' | 'RESOLVED' | 'REJECTED' => {
+    const upper = (status || '').trim().toUpperCase();
+    if (upper === 'INVESTIGATING' || upper === 'RESOLVED' || upper === 'REJECTED') {
+      return upper;
+    }
+    return 'INVESTIGATING';
+  };
+
+  const handleFetchCopilotAssist = async (item: OrderComplaintItem) => {
+    if (!isSupportOrManager) return;
+    const targetId = item.id;
+    const requestSeq = ++copilotRequestSeqRef.current;
+    activeCopilotComplaintIdRef.current = targetId;
+    setCopilotLoading(true);
+    setCopilotError(null);
+
+    try {
+      const result = await complaintApi.getAiCopilotAssist(targetId);
+      if (
+        copilotRequestSeqRef.current !== requestSeq ||
+        activeCopilotComplaintIdRef.current !== targetId
+      ) {
+        return;
+      }
+      setCopilotAssist(result);
+    } catch (err: any) {
+      if (
+        copilotRequestSeqRef.current !== requestSeq ||
+        activeCopilotComplaintIdRef.current !== targetId
+      ) {
+        return;
+      }
+      const errMsg = err?.response?.data?.message || 'Không thể tải gợi ý từ AI Copilot';
+      setCopilotError(errMsg);
+      message.error(errMsg);
+    } finally {
+      if (
+        copilotRequestSeqRef.current === requestSeq &&
+        activeCopilotComplaintIdRef.current === targetId
+      ) {
+        setCopilotLoading(false);
+      }
+    }
+  };
+
+  const handleApplyCopilotSuggestion = (
+    targetComplaint: OrderComplaintItem,
+    assist: ComplaintCopilotSuggestionResponse,
+    fromDetailModal: boolean
+  ) => {
+    const recommendedStatus = normalizeRecommendedStatus(assist.recommendedStatus);
+    const draftNote = assist.draftResolutionNote || '';
+    if (fromDetailModal) {
+      setDetailItem(null);
+      setResolvingItem(targetComplaint);
+    }
+    form.setFieldsValue({
+      status: recommendedStatus,
+      resolutionNote: draftNote,
+    });
+    message.success('Đã điền gợi ý vào biểu mẫu xử lý. Vui lòng rà soát và bấm "Lưu & Cập nhật trạng thái" để xác nhận.');
+  };
+
+  const renderCopilotPanel = (item: OrderComplaintItem, inDetailModal: boolean) => {
+    if (!isSupportOrManager) return null;
+    const currentAssist = copilotAssist && copilotAssist.complaintId === item.id ? copilotAssist : null;
+
+    return (
+      <div className="border border-indigo-200 bg-indigo-50/50 rounded-xl p-3.5 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 font-bold text-indigo-950 text-sm">
+              <Sparkles size={15} className="text-indigo-600" />
+              <span>AI Copilot Phân tích &amp; Đề xuất</span>
+            </span>
+            {currentAssist && (
+              <Tag color={currentAssist.aiPowered ? 'purple' : 'geekblue'} className="m-0 font-semibold">
+                {currentAssist.aiPowered ? 'AI Copilot (LLM)' : 'Tổng hợp tự động (Fallback)'}
+              </Tag>
+            )}
+          </div>
+          <Button
+            size="small"
+            type={currentAssist ? 'default' : 'primary'}
+            icon={<Bot size={13} />}
+            loading={copilotLoading}
+            onClick={() => handleFetchCopilotAssist(item)}
+          >
+            {currentAssist ? 'Phân tích lại' : 'Phân tích ngay'}
+          </Button>
+        </div>
+
+        {copilotLoading && (
+          <div className="flex items-center gap-2 text-indigo-800 py-2">
+            <Spin size="small" />
+            <span>Đang tổng hợp hành trình đơn hàng &amp; đối chiếu chính sách RAG...</span>
+          </div>
+        )}
+
+        {copilotError && !copilotLoading && (
+          <Alert type="warning" showIcon message={copilotError} />
+        )}
+
+        {!copilotLoading && !currentAssist && !copilotError && (
+          <div className="text-indigo-800/80">
+            Bấm <strong>&quot;Phân tích ngay&quot;</strong> để AI Copilot tóm tắt hành trình đơn #{item.trackingCode}, trích dẫn chính sách bồi thường liên quan và gợi ý nội dung phản hồi.
+          </div>
+        )}
+
+        {!copilotLoading && currentAssist && (
+          <div className="space-y-2.5">
+            <div className="bg-white border border-indigo-100 rounded-lg p-2.5 space-y-1">
+              <div className="font-bold text-gray-800">Tóm tắt hành trình đơn hàng</div>
+              <div className="text-gray-700 whitespace-pre-line leading-relaxed">
+                {currentAssist.timelineSummary}
+              </div>
+            </div>
+
+            {currentAssist.keyFindings && currentAssist.keyFindings.length > 0 && (
+              <div className="bg-white border border-indigo-100 rounded-lg p-2.5 space-y-1">
+                <div className="font-bold text-gray-800">Điểm cần lưu ý</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-gray-700 m-0">
+                  {currentAssist.keyFindings.map((finding, idx) => (
+                    <li key={idx}>{finding}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="bg-white border border-indigo-100 rounded-lg p-2.5 space-y-1.5">
+              <div className="font-bold text-gray-800 flex items-center gap-1.5">
+                <BookOpen size={13} className="text-indigo-600" />
+                <span>Chính sách RAG liên quan</span>
+              </div>
+              {currentAssist.matchedPolicies && currentAssist.matchedPolicies.length > 0 ? (
+                <div className="space-y-1.5">
+                  {currentAssist.matchedPolicies.map((policy, idx) => (
+                    <div key={idx} className="bg-slate-50 border border-slate-200 rounded-md p-2 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-semibold text-slate-900">{policy.title}</span>
+                        {policy.similarityScore !== undefined && policy.similarityScore !== null && (
+                          <Tag color="blue" className="m-0 text-[10px] rounded-full">
+                            Khớp {Math.round(policy.similarityScore * 100)}%
+                          </Tag>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-600 leading-relaxed">{policy.excerpt}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-gray-500 italic">Chưa tìm thấy đoạn trích chính sách RAG khớp trực tiếp.</div>
+              )}
+            </div>
+
+            <div className="bg-white border border-indigo-100 rounded-lg p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-gray-800">Trạng thái đề xuất:</span>
+                  {statusTag(normalizeRecommendedStatus(currentAssist.recommendedStatus))}
+                </div>
+                <Button
+                  type="primary"
+                  size="small"
+                  icon={<Wand2 size={13} />}
+                  onClick={() => handleApplyCopilotSuggestion(item, currentAssist, inDetailModal)}
+                >
+                  Áp dụng gợi ý vào Form xử lý
+                </Button>
+              </div>
+              <div>
+                <span className="font-semibold text-gray-800">Hướng xử lý gợi ý: </span>
+                <span className="text-gray-700">{currentAssist.suggestedAction}</span>
+              </div>
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-md p-2 space-y-0.5">
+                <div className="font-semibold text-emerald-900">Mẫu phản hồi đề xuất:</div>
+                <div className="text-emerald-900 whitespace-pre-line">{currentAssist.draftResolutionNote}</div>
+              </div>
+              <div className="text-[11px] text-gray-500">
+                * Gợi ý chỉ mang tính tham khảo; nhân viên CSKH kiểm tra lại và bấm &quot;Lưu &amp; Cập nhật trạng thái&quot; để lưu kết quả chính thức.
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleResolveSubmit = async (values: {
@@ -533,6 +736,8 @@ export const OrderComplaintsPage: React.FC = () => {
               </div>
             </div>
 
+            {isSupportOrManager && renderCopilotPanel(detailItem, true)}
+
             {detailItem.resolutionNote && (
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs space-y-1">
                 <div className="font-bold text-emerald-900">
@@ -553,20 +758,24 @@ export const OrderComplaintsPage: React.FC = () => {
       <Modal
         open={Boolean(resolvingItem)}
         onCancel={() => setResolvingItem(null)}
+        width={680}
         footer={null}
         destroyOnClose
         title={resolvingItem ? `Xử lý khiếu nại #${resolvingItem.trackingCode}` : 'Xử lý khiếu nại'}
       >
         {resolvingItem && (
-          <div className="mb-3 bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs space-y-1">
-            <div>
-              <strong>Chủ Shop:</strong> {resolvingItem.merchantName || resolvingItem.senderName} • SĐT:{' '}
-              <strong>{resolvingItem.merchantPhone || resolvingItem.senderPhone || '-'}</strong>
+          <div className="mb-3 space-y-3">
+            <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs space-y-1">
+              <div>
+                <strong>Chủ Shop:</strong> {resolvingItem.merchantName || resolvingItem.senderName} • SĐT:{' '}
+                <strong>{resolvingItem.merchantPhone || resolvingItem.senderPhone || '-'}</strong>
+              </div>
+              <div>
+                <strong>Tài xế:</strong> {resolvingItem.driverName || '-'} • SĐT:{' '}
+                <strong>{resolvingItem.driverPhone || '-'}</strong>
+              </div>
             </div>
-            <div>
-              <strong>Tài xế:</strong> {resolvingItem.driverName || '-'} • SĐT:{' '}
-              <strong>{resolvingItem.driverPhone || '-'}</strong>
-            </div>
+            {isSupportOrManager && renderCopilotPanel(resolvingItem, false)}
           </div>
         )}
         <Form form={form} layout="vertical" onFinish={handleResolveSubmit}>

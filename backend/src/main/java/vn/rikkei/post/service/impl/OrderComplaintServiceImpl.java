@@ -30,6 +30,7 @@ import vn.rikkei.post.service.OrderComplaintService;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -38,7 +39,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class OrderComplaintServiceImpl implements OrderComplaintService {
 
-    private static final Map<String, String> CATEGORY_LABELS = Map.of(
+    public static final Map<String, String> CATEGORY_LABELS = Map.of(
             "NOT_DELIVERED", "Tài xế chưa giao hàng nhưng đã bấm hoàn thành",
             "RUDE_BEHAVIOR", "Tài xế bất lịch sự / thái độ kém",
             "OVERCHARGED", "Tài xế thu thêm tiền / thu thừa tiền của khách",
@@ -47,7 +48,15 @@ public class OrderComplaintServiceImpl implements OrderComplaintService {
             "OTHER", "Khiếu nại khác"
     );
 
-    private static final Set<String> ALLOWED_RESOLVE_STATUSES = Set.of("INVESTIGATING", "RESOLVED", "REJECTED");
+    public static final Set<String> ALLOWED_RESOLVE_STATUSES = Set.of("INVESTIGATING", "RESOLVED", "REJECTED");
+
+    public static String resolveCategoryLabel(String category) {
+        if (category == null || category.isBlank()) {
+            return CATEGORY_LABELS.get("OTHER");
+        }
+        String normalized = category.trim().toUpperCase(Locale.ROOT);
+        return CATEGORY_LABELS.getOrDefault(normalized, category.trim());
+    }
 
     private final OrderComplaintRepository complaintRepository;
     private final OrderRepository orderRepository;
@@ -314,7 +323,7 @@ public class OrderComplaintServiceImpl implements OrderComplaintService {
                 .driverVehicleBrand(driverVehicleBrand)
                 .driverTypeLabel(driverTypeLabel)
                 .category(c.getCategory())
-                .categoryLabel(CATEGORY_LABELS.getOrDefault(c.getCategory(), c.getCategory()))
+                .categoryLabel(resolveCategoryLabel(c.getCategory()))
                 .title(c.getTitle())
                 .description(c.getDescription())
                 .evidenceUrls(c.getEvidenceUrls())

@@ -63,6 +63,24 @@ export interface ResolveOrderComplaintPayload {
   resolutionNote: string;
 }
 
+export interface ComplaintCopilotPolicyReference {
+  title: string;
+  excerpt: string;
+  similarityScore?: number;
+}
+
+export interface ComplaintCopilotSuggestionResponse {
+  complaintId: number;
+  trackingCode: string;
+  timelineSummary: string;
+  keyFindings: string[];
+  recommendedStatus: 'INVESTIGATING' | 'RESOLVED' | 'REJECTED' | string;
+  suggestedAction: string;
+  draftResolutionNote: string;
+  matchedPolicies: ComplaintCopilotPolicyReference[];
+  aiPowered: boolean;
+}
+
 export interface DriverCancelReasonEntry {
   attempt: number;
   driverId?: number;
@@ -130,6 +148,11 @@ export const complaintApi = {
     payload: ResolveOrderComplaintPayload
   ): Promise<OrderComplaintItem> => {
     const res = await apiClient.patch(`/complaints/${complaintId}/resolve`, payload);
+    return res.data.data;
+  },
+
+  getAiCopilotAssist: async (complaintId: number): Promise<ComplaintCopilotSuggestionResponse> => {
+    const res = await apiClient.post(`/complaints/${complaintId}/ai-assist`);
     return res.data.data;
   },
 };

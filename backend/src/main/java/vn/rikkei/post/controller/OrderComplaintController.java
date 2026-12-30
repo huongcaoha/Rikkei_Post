@@ -10,10 +10,12 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.rikkei.post.dto.common.ApiResponse;
+import vn.rikkei.post.dto.complaint.ComplaintCopilotSuggestionResponse;
 import vn.rikkei.post.dto.complaint.CreateOrderComplaintRequest;
 import vn.rikkei.post.dto.complaint.OrderComplaintResponse;
 import vn.rikkei.post.dto.complaint.ResolveOrderComplaintRequest;
 import vn.rikkei.post.security.CustomUserDetails;
+import vn.rikkei.post.service.ComplaintCopilotService;
 import vn.rikkei.post.service.OrderComplaintService;
 
 import java.util.List;
@@ -24,6 +26,7 @@ import java.util.List;
 public class OrderComplaintController {
 
     private final OrderComplaintService complaintService;
+    private final ComplaintCopilotService complaintCopilotService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('MERCHANT', 'ADMIN')")
@@ -79,5 +82,14 @@ public class OrderComplaintController {
     ) {
         OrderComplaintResponse response = complaintService.resolveComplaint(complaintId, request, currentUser);
         return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật xử lý khiếu nại thành công"));
+    }
+
+    @PostMapping("/{complaintId}/ai-assist")
+    @PreAuthorize("hasAnyRole('ADMIN', 'BRANCH_MANAGER', 'POST_OFFICE_MANAGER', 'SUPPORT')")
+    public ResponseEntity<ApiResponse<ComplaintCopilotSuggestionResponse>> getAiCopilotAssist(
+            @PathVariable Long complaintId
+    ) {
+        ComplaintCopilotSuggestionResponse response = complaintCopilotService.analyzeComplaint(complaintId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Phân tích AI Copilot hoàn tất"));
     }
 }
