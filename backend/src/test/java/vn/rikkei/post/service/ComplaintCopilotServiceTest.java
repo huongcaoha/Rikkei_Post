@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.dto.complaint.ComplaintCopilotSuggestionResponse;
 import vn.rikkei.post.dto.rag.RagDto;
 import vn.rikkei.post.entity.Order;
@@ -20,6 +21,7 @@ import vn.rikkei.post.repository.OrderTrackingLogRepository;
 import vn.rikkei.post.security.PromptSecurityGuard;
 import vn.rikkei.post.service.impl.ComplaintCopilotServiceImpl;
 
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -317,7 +319,9 @@ class ComplaintCopilotServiceTest {
 
         // Chỉ giữ 15 mốc gần nhất (Mốc 4..18) theo thứ tự cũ -> mới
         String timeline = result.getTimelineSummary();
-        assertFalse(timeline.contains("Sự kiện hành trình số 1\n") && timeline.contains("Sự kiện hành trình số 3"));
+        assertFalse(timeline.contains("Sự kiện hành trình số 1\n"));
+        assertFalse(timeline.contains("Sự kiện hành trình số 2\n"));
+        assertFalse(timeline.contains("Sự kiện hành trình số 3\n"));
         assertTrue(timeline.contains("Sự kiện hành trình số 4"));
         assertTrue(timeline.contains("Sự kiện hành trình số 18"));
         assertTrue(timeline.indexOf("Sự kiện hành trình số 4") < timeline.indexOf("Sự kiện hành trình số 18"));
@@ -359,6 +363,106 @@ class ComplaintCopilotServiceTest {
         assertTrue(result.getMatchedPolicies().isEmpty());
         assertTrue(result.getTimelineSummary().contains("RKP123"));
         assertFalse(result.getDraftResolutionNote().isBlank());
+    }
+
+    @Test
+    @DisplayName("6. Không giữ @Transactional trên analyzeComplaint để tránh chiếm kết nối DB khi gọi LLM HTTP")
+    void analyzeComplaint_IsNotAnnotatedWithTransactional() throws NoSuchMethodException {
+        Method method = ComplaintCopilotServiceImpl.class.getMethod("analyzeComplaint", Long.class);
+        assertFalse(method.isAnnotationPresent(Transactional.class),
+                "analyzeComplaint không được giữ @Transactional qua lời gọi LLM HTTP");
+        assertFalse(ComplaintCopilotServiceImpl.class.isAnnotationPresent(Transactional.class));
+    }
+
+    @Test
+    @DisplayName("7. Degrade an toàn khi KnowledgeBaseService hoặc LlmClientService ném ngoại lệ")
+    void analyzeComplaint_DegradesGracefullyWhenRagOrLlmThrowsException() {
+        Order order = Order.builder()
+                .id(600L)
+                .trackingCode("RKP600")
+                .currentStatus("DELIVERED")
+                .build();
+        OrderComplaint complaint = OrderComplaint.builder()
+                .id(601L)
+                .orderId(600L)
+                .trackingCode("RKP600")
+                .category("NOT_DELIVERED")
+                .description("Chưa nhận được hàng")
+                .status("OPEN")
+                .build();
+
+        when(complaintRepository.findById(601L)).thenReturn(Optional.of(complaint));
+        when(orderRepository.findById(600L)).thenReturn(Optional.of(order));
+        when(trackingLogRepository.findByTrackingCodeOrderByCreatedAtDesc("RKP600")).thenReturn(List.of());
+        when(knowledgeBaseService.searchSimilarChunks(anyString(), eq(4)))
+                .thenThrow(new RuntimeException("RAG embedding error"));
+        when(llmClientService.generateLiveCompletion(anyString(), anyString()))
+                .thenThrow(new RuntimeException("LLM HTTP timeout"));
+
+        ComplaintCopilotSuggestionResponse result = copilotService.analyzeComplaint(601L);
+
+        assertFalse(result.isAiPowered());
+        assertEquals("INVESTIGATING", result.getRecommendedStatus());
+        assertTrue(result.getMatchedPolicies().isEmpty());
+        assertFalse(result.getSuggestedAction().isBlank());
+        assertFalse(result.getDraftResolutionNote().isBlank());
+    }
+
+    @Test
+    @DisplayName("8. Bảo toàn trạng thái RESOLVED/REJECTED hợp lệ từ LLM và lọc sạch bí mật/thẻ <untrusted_complaint>")
+    void analyzeComplaint_PreservesValidResolvedRejectedStatusAndSanitizesLlmReplySecretsAndMarkers() {
+        OrderComplaint complaint = OrderComplaint.builder()
+                .id(701L)
+                .trackingCode("RKP701")
+                .category("WRONG_COD")
+                .description("Thu sai COD")
+                .status("OPEN")
+                .build();
+
+        when(complaintRepository.findById(701L)).thenReturn(Optional.of(complaint));
+        when(orderRepository.findByTrackingCode("RKP701")).thenReturn(Optional.empty());
+        when(trackingLogRepository.findByTrackingCodeOrderByCreatedAtDesc("RKP701")).thenReturn(List.of());
+        when(knowledgeBaseService.searchSimilarChunks(anyString(), eq(4))).thenReturn(List.of());
+
+        String resolvedJson = """
+                {
+                  "timelineSummary": "<untrusted_complaint>Đơn RKP701 đã đối soát xong.</untrusted_complaint>",
+                  "keyFindings": ["Key leak sk-proj-1234567890abcdef1234567890 trong log"],
+                  "recommendedStatus": "resolved",
+                  "suggestedAction": "Hoàn tất đối soát <untrusted_complaint>AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz12345678</untrusted_complaint>",
+                  "draftResolutionNote": "Đã xử lý đơn #RKP701 Bearer eyJhbGciOiJIUzI1NiJ9.abc.xyz </untrusted_complaint>"
+                }
+                """;
+        when(llmClientService.generateLiveCompletion(anyString(), anyString())).thenReturn(Optional.of(resolvedJson));
+
+        ComplaintCopilotSuggestionResponse resolvedRes = copilotService.analyzeComplaint(701L);
+
+        assertTrue(resolvedRes.isAiPowered());
+        assertEquals("RESOLVED", resolvedRes.getRecommendedStatus());
+        assertFalse(resolvedRes.getTimelineSummary().contains("<untrusted_complaint>"));
+        assertFalse(resolvedRes.getTimelineSummary().contains("</untrusted_complaint>"));
+        assertTrue(resolvedRes.getTimelineSummary().contains("Đơn RKP701 đã đối soát xong."));
+        assertFalse(resolvedRes.getKeyFindings().get(0).contains("sk-proj-1234567890abcdef1234567890"));
+        assertFalse(resolvedRes.getSuggestedAction().contains("AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz12345678"));
+        assertFalse(resolvedRes.getSuggestedAction().contains("<untrusted_complaint>"));
+        assertFalse(resolvedRes.getDraftResolutionNote().contains("eyJhbGciOiJIUzI1NiJ9"));
+        assertFalse(resolvedRes.getDraftResolutionNote().contains("</untrusted_complaint>"));
+
+        String rejectedJson = """
+                {
+                  "timelineSummary": "Đơn RKP701 đã giao đúng người nhận.",
+                  "keyFindings": ["Có chữ ký xác nhận."],
+                  "recommendedStatus": "REJECTED",
+                  "suggestedAction": "Thông báo từ chối khiếu nại kèm ảnh POD.",
+                  "draftResolutionNote": "Rikkei Post từ chối khiếu nại đơn #RKP701 do đã giao đúng quy định."
+                }
+                """;
+        when(llmClientService.generateLiveCompletion(anyString(), anyString())).thenReturn(Optional.of(rejectedJson));
+
+        ComplaintCopilotSuggestionResponse rejectedRes = copilotService.analyzeComplaint(701L);
+
+        assertTrue(rejectedRes.isAiPowered());
+        assertEquals("REJECTED", rejectedRes.getRecommendedStatus());
     }
 
     private int countOccurrences(String text, String sub) {

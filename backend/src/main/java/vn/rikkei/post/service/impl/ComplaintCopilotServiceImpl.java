@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.post.dto.complaint.ComplaintCopilotSuggestionResponse;
 import vn.rikkei.post.dto.complaint.ComplaintCopilotSuggestionResponse.PolicyReferenceDto;
 import vn.rikkei.post.dto.rag.RagDto;
@@ -60,7 +59,6 @@ public class ComplaintCopilotServiceImpl implements ComplaintCopilotService {
             .build();
 
     @Override
-    @Transactional(readOnly = true)
     public ComplaintCopilotSuggestionResponse analyzeComplaint(Long complaintId) {
         if (complaintId == null) {
             throw new ResourceNotFoundException("Không tìm thấy khiếu nại ID: null");
