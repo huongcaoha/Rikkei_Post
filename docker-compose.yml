@@ -116,7 +116,7 @@ services:
       dockerfile: Dockerfile
     container_name: rkp-backend
     restart: always
-    mem_limit: 650m
+    mem_limit: 550m
     depends_on:
       - postgres
       - redis
@@ -124,7 +124,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - JAVA_OPTS=-XX:+UseContainerSupport -Xmx512M -Xms256M -Xss2M -XX:+UseG1GC
+      - JAVA_OPTS=-XX:+UseContainerSupport -Xmx384M -Xms192M -Xss512k -XX:+UseG1GC
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-rkp_logistics}
       - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-rkp_admin}
       - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-rkp_password_2026}
@@ -229,11 +229,13 @@ services:
   # 9. GO DISPATCH SERVICE (Instant Delivery Matching, GEO, WS, Kafka)
   # =========================================================================
   go-dispatch:
+    image: ${DOCKER_USERNAME:-huongcaoha}/rkp-go-dispatch:latest
     build:
       context: ./go-dispatch
       dockerfile: Dockerfile
     container_name: rkp-go-dispatch
     restart: always
+    mem_limit: 96m
     ports:
       - "8085:8085"
     depends_on:

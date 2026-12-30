@@ -15,6 +15,27 @@ const STORAGE_SENDER_KEY = 'rkp_saved_sender_info';
 const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_OCR_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const ALLOWED_OCR_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
+const PRICE_DEBOUNCE_MS = 350;
+const IMMEDIATE_PRICE_FIELDS = new Set([
+  'serviceType',
+  'pickupType',
+  'senderProvinceId',
+  'receiverProvinceId',
+  'senderWardName',
+  'receiverWardName',
+  'senderLat',
+  'senderLng',
+  'receiverLat',
+  'receiverLng',
+]);
+const DEBOUNCED_PRICE_FIELDS = new Set([
+  'actualWeightGram',
+  'lengthCm',
+  'widthCm',
+  'heightCm',
+  'itemValue',
+  'codAmount',
+]);
 
 // Danh mục tỉnh thành khởi tạo nhanh trước khi API trả về
 const INITIAL_PROVINCES: { id: number; name: string }[] = [
@@ -47,6 +68,7 @@ export const CreateOrderPage: React.FC = () => {
   const [ocrResult, setOcrResult] = useState<OcrOrderExtractionResponse | null>(null);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const calcSeqRef = useRef(0);
+  const priceDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const riskSeqRef = useRef(0);
   const otpManualToggledRef = useRef(false);
   const ocrLoadingRef = useRef(false);
@@ -573,10 +595,19 @@ export const CreateOrderPage: React.FC = () => {
     window.addEventListener('paste', handleWindowPaste);
     return () => {
       window.removeEventListener('paste', handleWindowPaste);
+      if (priceDebounceTimerRef.current) {
+        clearTimeout(priceDebounceTimerRef.current);
+        priceDebounceTimerRef.current = null;
+      }
+      calcSeqRef.current += 1;
     };
   }, []);
 
   const triggerPriceCalculation = async (values: any, totalOrdersParam?: number) => {
+    if (priceDebounceTimerRef.current) {
+      clearTimeout(priceDebounceTimerRef.current);
+      priceDebounceTimerRef.current = null;
+    }
     const seq = ++calcSeqRef.current;
 
     if (values.serviceType === 'INSTANT') {
@@ -738,7 +769,8 @@ export const CreateOrderPage: React.FC = () => {
 
   const handleValuesChange = async (changedValues: any) => {
     skipRiskSignatureRef.current = null;
-    if (changedValues && Object.keys(changedValues).length === 1 && 'requireOtp' in changedValues) {
+    const changedKeys = changedValues ? Object.keys(changedValues) : [];
+    if (changedKeys.length === 1 && changedKeys[0] === 'requireOtp') {
       return;
     }
 
@@ -767,7 +799,24 @@ export const CreateOrderPage: React.FC = () => {
       form.setFieldValue('receiverWardName', nextReceiverWard);
     }
 
-    triggerPriceCalculation(form.getFieldsValue(true));
+    const shouldRecalcImmediate = changedKeys.some((key) => IMMEDIATE_PRICE_FIELDS.has(key));
+    if (shouldRecalcImmediate) {
+      triggerPriceCalculation(form.getFieldsValue(true));
+      return;
+    }
+
+    const shouldRecalcDebounced = changedKeys.some((key) => DEBOUNCED_PRICE_FIELDS.has(key));
+    if (!shouldRecalcDebounced) {
+      return;
+    }
+
+    if (priceDebounceTimerRef.current) {
+      clearTimeout(priceDebounceTimerRef.current);
+    }
+    priceDebounceTimerRef.current = setTimeout(() => {
+      priceDebounceTimerRef.current = null;
+      triggerPriceCalculation(form.getFieldsValue(true));
+    }, PRICE_DEBOUNCE_MS);
   };
 
   const handleReloadSavedSender = () => {

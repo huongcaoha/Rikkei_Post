@@ -64,8 +64,8 @@ USER spring:spring
 # Expose cổng mặc định của Spring Boot
 EXPOSE 8080
 
-# Cấu hình tối ưu bộ nhớ JVM khi chạy trong môi trường container (giới hạn 512M heap để tránh tràn RAM VPS)
-ENV JAVA_OPTS="-XX:+UseContainerSupport -Xmx512M -Xms256M -Xss2M -XX:+UseG1GC"
+# Cấu hình tối ưu bộ nhớ JVM khi chạy trong môi trường container (giới hạn 384M heap, -Xss512k để tiết kiệm RAM VPS)
+ENV JAVA_OPTS="-XX:+UseContainerSupport -Xmx384M -Xms192M -Xss512k -XX:+UseG1GC"
 
 # Lệnh khởi chạy ứng dụng
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
