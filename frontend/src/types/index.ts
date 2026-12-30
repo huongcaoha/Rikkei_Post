@@ -1632,11 +1632,20 @@ export interface StaffProfileSummary {
   approvedAt?: string;
 }
 
-
-
-
-
-
-
-
+export interface OcrOrderExtractionResponse {
+  receiverName?: string | null;
+  receiverPhone?: string | null;
+  receiverAddress?: string | null;
+  provinceText?: string | null;
+  matchedProvinceId?: number | null;
+  wardText?: string | null;
+  matchedWardName?: string | null;
+  itemName?: string | null;
+  actualWeightGram?: number | null;
+  codAmount?: number | null;
+  notes?: string | null;
+  confidence?: number | null;
+  warnings: string[];
+  requiresManualReview: boolean;
+}
 

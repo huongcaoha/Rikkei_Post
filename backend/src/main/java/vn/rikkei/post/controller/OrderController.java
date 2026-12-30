@@ -7,14 +7,17 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import vn.rikkei.post.dto.common.ApiResponse;
 import vn.rikkei.post.dto.order.*;
 import vn.rikkei.post.entity.MerchantAddress;
 import vn.rikkei.post.security.CustomUserDetails;
+import vn.rikkei.post.service.OrderOcrService;
 import vn.rikkei.post.service.OrderRiskScoringService;
 import vn.rikkei.post.service.OrderService;
 
@@ -27,6 +30,18 @@ public class OrderController {
 
     private final OrderService orderService;
     private final OrderRiskScoringService orderRiskScoringService;
+    private final OrderOcrService orderOcrService;
+
+    @PostMapping(value = "/ocr-extract", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('MERCHANT', 'CUSTOMER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<OcrOrderExtractionResponse>> extractOrderFromImage(
+            @RequestParam("file") MultipartFile file) {
+        OcrOrderExtractionResponse response = orderOcrService.extractOrderFromImage(file);
+        String message = response.isRequiresManualReview()
+                ? "Đã trích xuất ảnh đơn hàng — vui lòng kiểm tra lại các trường được cảnh báo"
+                : "Trích xuất thông tin đơn hàng từ ảnh thành công";
+        return ResponseEntity.ok(ApiResponse.success(response, message));
+    }
 
     @PostMapping("/assess-risk")
     @PreAuthorize("hasAnyRole('MERCHANT', 'CUSTOMER', 'ADMIN')")

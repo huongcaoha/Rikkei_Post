@@ -8,6 +8,7 @@ import {
   RoleOverviewResponse,
   OrderRiskAssessmentRequest,
   OrderRiskAssessmentResponse,
+  OcrOrderExtractionResponse,
 } from '../types';
 
 export const orderApi = {
@@ -83,6 +84,13 @@ export const orderApi = {
 
   assessRisk: async (data: OrderRiskAssessmentRequest): Promise<OrderRiskAssessmentResponse> => {
     const res = await apiClient.post('/orders/assess-risk', data);
+    return res.data.data;
+  },
+
+  extractOrderFromImage: async (file: File): Promise<OcrOrderExtractionResponse> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiClient.postForm('/orders/ocr-extract', formData);
     return res.data.data;
   },
 };

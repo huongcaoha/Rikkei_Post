@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space, Alert, Switch } from 'antd';
-import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink, Zap, Wallet, ShieldAlert } from 'lucide-react';
+import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space, Alert, Switch, Upload } from 'antd';
+import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink, Zap, Wallet, ShieldAlert, ScanText, ClipboardPaste } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import { pricingApi } from '../api/pricing';
@@ -8,10 +8,13 @@ import { orderApi } from '../api/order';
 import { locationApi } from '../api/location';
 import { aiApi, PredictEtaPayload } from '../api/ai';
 import { useAuth } from '../context/AuthContext';
-import { PriceEstimate, CreateOrderRequest, Ward, InstantQuoteResponse, OrderRiskAssessmentResponse } from '../types';
+import { PriceEstimate, CreateOrderRequest, Ward, InstantQuoteResponse, OrderRiskAssessmentResponse, OcrOrderExtractionResponse } from '../types';
 import { LocationPickerModal, reverseGeocodeAddress } from '../components/LocationPickerModal';
 
 const STORAGE_SENDER_KEY = 'rkp_saved_sender_info';
+const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_OCR_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const ALLOWED_OCR_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 
 // Danh mục tỉnh thành khởi tạo nhanh trước khi API trả về
 const INITIAL_PROVINCES: { id: number; name: string }[] = [
@@ -40,9 +43,16 @@ export const CreateOrderPage: React.FC = () => {
   const [merchantTotalOrders, setMerchantTotalOrders] = useState<number>(0);
   const [riskAssessment, setRiskAssessment] = useState<OrderRiskAssessmentResponse | null>(null);
   const [assessingRisk, setAssessingRisk] = useState(false);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrResult, setOcrResult] = useState<OcrOrderExtractionResponse | null>(null);
+  const [ocrError, setOcrError] = useState<string | null>(null);
   const calcSeqRef = useRef(0);
   const riskSeqRef = useRef(0);
   const otpManualToggledRef = useRef(false);
+  const ocrLoadingRef = useRef(false);
+  const pageContainerRef = useRef<HTMLDivElement | null>(null);
+  const skipRiskSignatureRef = useRef<string | null>(null);
+  const handleOcrImageFileRef = useRef<(file: File) => Promise<void>>(async () => {});
   const watchedServiceType = Form.useWatch('serviceType', form);
   const watchedPaymentMethod = Form.useWatch('paymentMethod', form);
   const watchedReceiverPhone = Form.useWatch('receiverPhone', form);
@@ -276,8 +286,37 @@ export const CreateOrderPage: React.FC = () => {
     loadInitialData();
   }, []);
 
-  useEffect(() => {
-    const trimmedPhone = typeof watchedReceiverPhone === 'string' ? watchedReceiverPhone.trim() : '';
+  const buildRiskSignature = (values: {
+    receiverPhone?: string;
+    codAmount?: number;
+    itemValue?: number;
+    itemName?: string;
+    serviceType?: string;
+    receiverProvinceId?: number;
+    receiverWardName?: string;
+  }) => {
+    const trimmedPhone = typeof values.receiverPhone === 'string' ? values.receiverPhone.trim() : '';
+    return JSON.stringify([
+      trimmedPhone,
+      Number(values.codAmount) || 0,
+      Number(values.itemValue) || 0,
+      typeof values.itemName === 'string' ? values.itemName : '',
+      values.serviceType || '',
+      values.receiverProvinceId ?? null,
+      values.receiverWardName || '',
+    ]);
+  };
+
+  const triggerRiskAssessment = async (values: {
+    receiverPhone?: string;
+    codAmount?: number;
+    itemValue?: number;
+    itemName?: string;
+    serviceType?: string;
+    receiverProvinceId?: number;
+    receiverWardName?: string;
+  }) => {
+    const trimmedPhone = typeof values.receiverPhone === 'string' ? values.receiverPhone.trim() : '';
     const strippedPhone = trimmedPhone.replace(/[\s.\-()]+/g, '');
     if (strippedPhone.length < 9) {
       riskSeqRef.current += 1;
@@ -290,34 +329,65 @@ export const CreateOrderPage: React.FC = () => {
     }
 
     const seq = ++riskSeqRef.current;
-    const timer = window.setTimeout(async () => {
-      setAssessingRisk(true);
-      try {
-        const res = await orderApi.assessRisk({
-          receiverPhone: trimmedPhone,
-          codAmount: Number(watchedCodAmount) || 0,
-          itemValue: Number(watchedItemValue) || 0,
-          itemName: typeof watchedItemName === 'string' ? watchedItemName : '',
-          serviceType: watchedServiceType,
-          receiverProvinceId: watchedReceiverProvinceId,
-          receiverWardName: watchedReceiverWardName,
-        });
-        if (seq !== riskSeqRef.current) return;
-        setRiskAssessment(res);
-        if (watchedServiceType === 'INSTANT') {
-          form.setFieldValue('requireOtp', false);
-        } else if (!otpManualToggledRef.current) {
-          form.setFieldValue('requireOtp', Boolean(res.suggestRequireOtp));
-        }
-      } catch (err) {
-        if (seq !== riskSeqRef.current) return;
-        console.warn('Không thể đánh giá rủi ro hoàn hàng COD:', err);
-        setRiskAssessment(null);
-      } finally {
-        if (seq === riskSeqRef.current) {
-          setAssessingRisk(false);
-        }
+    setAssessingRisk(true);
+    try {
+      const res = await orderApi.assessRisk({
+        receiverPhone: trimmedPhone,
+        codAmount: Number(values.codAmount) || 0,
+        itemValue: Number(values.itemValue) || 0,
+        itemName: typeof values.itemName === 'string' ? values.itemName : '',
+        serviceType: values.serviceType,
+        receiverProvinceId: values.receiverProvinceId,
+        receiverWardName: values.receiverWardName,
+      });
+      if (seq !== riskSeqRef.current) return;
+      setRiskAssessment(res);
+      if (values.serviceType === 'INSTANT') {
+        form.setFieldValue('requireOtp', false);
+      } else if (!otpManualToggledRef.current) {
+        form.setFieldValue('requireOtp', Boolean(res.suggestRequireOtp));
       }
+    } catch (err) {
+      if (seq !== riskSeqRef.current) return;
+      console.warn('Không thể đánh giá rủi ro hoàn hàng COD:', err);
+      setRiskAssessment(null);
+    } finally {
+      if (seq === riskSeqRef.current) {
+        setAssessingRisk(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const riskValues = {
+      receiverPhone: watchedReceiverPhone,
+      codAmount: watchedCodAmount,
+      itemValue: watchedItemValue,
+      itemName: watchedItemName,
+      serviceType: watchedServiceType,
+      receiverProvinceId: watchedReceiverProvinceId,
+      receiverWardName: watchedReceiverWardName,
+    };
+    const sig = buildRiskSignature(riskValues);
+    if (skipRiskSignatureRef.current === sig) {
+      skipRiskSignatureRef.current = null;
+      return;
+    }
+
+    const trimmedPhone = typeof watchedReceiverPhone === 'string' ? watchedReceiverPhone.trim() : '';
+    const strippedPhone = trimmedPhone.replace(/[\s.\-()]+/g, '');
+    if (strippedPhone.length < 9) {
+      riskSeqRef.current += 1;
+      setRiskAssessment(null);
+      setAssessingRisk(false);
+      if (!otpManualToggledRef.current) {
+        form.setFieldValue('requireOtp', false);
+      }
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void triggerRiskAssessment(riskValues);
     }, 450);
 
     return () => {
@@ -332,6 +402,147 @@ export const CreateOrderPage: React.FC = () => {
     watchedReceiverProvinceId,
     watchedReceiverWardName,
   ]);
+
+  const handleOcrImageFile = async (file: File) => {
+    if (ocrLoadingRef.current) {
+      return;
+    }
+
+    const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() || '' : '';
+    const mime = (file.type || '').toLowerCase();
+    const isMimeAllowed = mime ? ALLOWED_OCR_MIME_TYPES.has(mime) : false;
+    const isExtAllowed = ext ? ALLOWED_OCR_EXTENSIONS.has(ext) : false;
+
+    if ((!isMimeAllowed && !isExtAllowed) || (mime && !isMimeAllowed) || (ext && !isExtAllowed)) {
+      message.error('Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP để quét AI OCR.');
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_OCR_IMAGE_BYTES) {
+      message.error('Dung lượng ảnh OCR phải lớn hơn 0 và không vượt quá 5MB.');
+      return;
+    }
+
+    ocrLoadingRef.current = true;
+    setOcrLoading(true);
+    setOcrError(null);
+
+    try {
+      const res = await orderApi.extractOrderFromImage(file);
+      setOcrResult(res);
+
+      if (typeof res.matchedProvinceId === 'number') {
+        const loadedWards = await loadWardsForProvince(res.matchedProvinceId, false);
+        if (res.matchedWardName && !loadedWards.includes(res.matchedWardName)) {
+          setReceiverWards((prev) => (prev.includes(res.matchedWardName!) ? prev : [res.matchedWardName!, ...prev]));
+        }
+      }
+
+      const hasExtractedFields = Boolean(
+        res.receiverName ||
+          res.receiverPhone ||
+          res.receiverAddress ||
+          res.matchedProvinceId ||
+          res.itemName ||
+          res.actualWeightGram != null ||
+          res.codAmount != null ||
+          res.notes
+      );
+
+      if (hasExtractedFields) {
+        const patchValues: Record<string, any> = {};
+        if (res.receiverName) patchValues.receiverName = res.receiverName;
+        if (res.receiverPhone) patchValues.receiverPhone = res.receiverPhone;
+        if (res.receiverAddress) patchValues.receiverAddress = res.receiverAddress;
+        if (typeof res.matchedProvinceId === 'number') {
+          patchValues.receiverProvinceId = res.matchedProvinceId;
+          patchValues.receiverWardName = res.matchedWardName || undefined;
+        }
+        if (res.itemName) patchValues.itemName = res.itemName;
+        if (typeof res.actualWeightGram === 'number' && res.actualWeightGram > 0) {
+          patchValues.actualWeightGram = res.actualWeightGram;
+        }
+        if (typeof res.codAmount === 'number' && res.codAmount >= 0) {
+          patchValues.codAmount = res.codAmount;
+        } else if (form.getFieldValue('serviceType') !== 'INSTANT') {
+          patchValues.codAmount = 0;
+        }
+        if (res.notes) patchValues.notes = res.notes;
+
+        const mergedValues = {
+          ...form.getFieldsValue(true),
+          ...patchValues,
+        };
+        skipRiskSignatureRef.current = buildRiskSignature(mergedValues);
+        form.setFieldsValue(patchValues);
+        void triggerPriceCalculation(mergedValues);
+        void triggerRiskAssessment(mergedValues);
+      }
+
+      if (res.requiresManualReview) {
+        message.warning('AI OCR đã điền dữ liệu, vui lòng kiểm tra lại các mục được cảnh báo.');
+      } else {
+        message.success('Đã trích xuất ảnh và tự động điền thông tin đơn hàng!');
+      }
+    } catch (err: any) {
+      const errorMsg = err?.response?.data?.message || 'Không thể trích xuất ảnh đơn hàng. Vui lòng thử lại với ảnh rõ nét hơn.';
+      setOcrError(errorMsg);
+      setOcrResult(null);
+      message.error(errorMsg);
+    } finally {
+      ocrLoadingRef.current = false;
+      setOcrLoading(false);
+    }
+  };
+
+  const extractClipboardImageFile = (clipboardData: DataTransfer | null): File | null => {
+    if (!clipboardData) return null;
+    const items = Array.from(clipboardData.items || []);
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const rawFile = item.getAsFile();
+        if (rawFile) {
+          if (rawFile.name && rawFile.name.includes('.')) {
+            return rawFile;
+          }
+          const ext = rawFile.type === 'image/jpeg' ? 'jpg' : rawFile.type === 'image/webp' ? 'webp' : 'png';
+          return new File([rawFile], `clipboard-ocr.${ext}`, { type: rawFile.type || 'image/png' });
+        }
+      }
+    }
+    const files = Array.from(clipboardData.files || []);
+    for (const file of files) {
+      if (file.type.startsWith('image/')) {
+        return file;
+      }
+    }
+    return null;
+  };
+
+  const handlePasteImage = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const pastedFile = extractClipboardImageFile(event.clipboardData);
+    if (!pastedFile) return;
+    event.preventDefault();
+    void handleOcrImageFile(pastedFile);
+  };
+
+  handleOcrImageFileRef.current = handleOcrImageFile;
+
+  useEffect(() => {
+    const handleWindowPaste = (event: ClipboardEvent) => {
+      const target = event.target as Node | null;
+      if (target && pageContainerRef.current && pageContainerRef.current.contains(target)) {
+        return;
+      }
+      const pastedFile = extractClipboardImageFile(event.clipboardData);
+      if (!pastedFile) return;
+      event.preventDefault();
+      void handleOcrImageFileRef.current(pastedFile);
+    };
+    window.addEventListener('paste', handleWindowPaste);
+    return () => {
+      window.removeEventListener('paste', handleWindowPaste);
+    };
+  }, []);
 
   const triggerPriceCalculation = async (values: any, totalOrdersParam?: number) => {
     const seq = ++calcSeqRef.current;
@@ -494,6 +705,7 @@ export const CreateOrderPage: React.FC = () => {
   };
 
   const handleValuesChange = async (changedValues: any) => {
+    skipRiskSignatureRef.current = null;
     if (changedValues && Object.keys(changedValues).length === 1 && 'requireOtp' in changedValues) {
       return;
     }
@@ -640,9 +852,9 @@ export const CreateOrderPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div ref={pageContainerRef} onPaste={handlePasteImage} className="space-y-6">
       {/* Top Header */}
-      <div className="flex items-center justify-between bg-white p-6 rounded-2xl border border-gray-200 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-gray-200 shadow-xs">
         <div className="flex items-center space-x-3">
           <Button
             icon={<ArrowLeft size={16} />}
@@ -653,20 +865,119 @@ export const CreateOrderPage: React.FC = () => {
           </Button>
           <div>
             <h1 className="text-2xl font-black text-gray-900 tracking-tight">Tạo Đơn Hàng Mới</h1>
-            <p className="text-gray-500 text-sm mt-0.5">Nhập thông tin bưu gửi, tính cước phí tự động và ghi nhớ địa chỉ kho gửi.</p>
+            <p className="text-gray-500 text-sm mt-0.5">Nhập thông tin bưu gửi, tải ảnh hoặc nhấn Ctrl+V để dán ảnh hóa đơn / tin nhắn tự điền AI.</p>
           </div>
         </div>
 
-        <Tooltip title="Nạp lại thông tin người gửi đã lưu gần nhất">
-          <Button
-            icon={<RotateCcw size={15} />}
-            onClick={handleReloadSavedSender}
-            className="flex items-center text-xs font-semibold"
-          >
-            Dùng địa chỉ gửi đã lưu
-          </Button>
-        </Tooltip>
+        <Space wrap>
+          <Tooltip title="Tải ảnh hóa đơn/chat Zalo hoặc nhấn Ctrl+V để dán ảnh chụp màn hình">
+            <Upload
+              showUploadList={false}
+              accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+              beforeUpload={(file) => {
+                void handleOcrImageFile(file);
+                return false;
+              }}
+              disabled={ocrLoading}
+            >
+              <Button
+                loading={ocrLoading}
+                icon={<ScanText size={15} />}
+                className="flex items-center text-xs font-semibold border-red-200 text-red-600 hover:text-red-700 hover:border-red-400 bg-red-50/60"
+              >
+                Ảnh hóa đơn / Tin nhắn (AI OCR)
+              </Button>
+            </Upload>
+          </Tooltip>
+
+          <Tooltip title="Nạp lại thông tin người gửi đã lưu gần nhất">
+            <Button
+              icon={<RotateCcw size={15} />}
+              onClick={handleReloadSavedSender}
+              className="flex items-center text-xs font-semibold"
+            >
+              Dùng địa chỉ gửi đã lưu
+            </Button>
+          </Tooltip>
+        </Space>
       </div>
+
+      {ocrLoading && (
+        <Alert
+          type="info"
+          showIcon
+          icon={<Spin size="small" />}
+          className="rounded-2xl"
+          message="Đang phân tích ảnh hóa đơn / tin nhắn bằng AI Vision..."
+          description="Hệ thống đang trích xuất thông tin người nhận, chuẩn hóa số điện thoại và đối chiếu Tỉnh/Thành phố, Xã/Phường."
+        />
+      )}
+
+      {ocrError && (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          onClose={() => setOcrError(null)}
+          className="rounded-2xl"
+          message="Không thể đọc ảnh AI OCR"
+          description={ocrError}
+        />
+      )}
+
+      {ocrResult && !ocrLoading && (
+        <Alert
+          type={ocrResult.requiresManualReview || (ocrResult.warnings && ocrResult.warnings.length > 0) ? 'warning' : 'success'}
+          showIcon
+          closable
+          onClose={() => setOcrResult(null)}
+          className="rounded-2xl"
+          message={
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-sm flex items-center gap-1.5">
+                <ClipboardPaste size={15} />
+                {ocrResult.requiresManualReview
+                  ? 'Kết quả AI OCR — Vui lòng kiểm tra lại thông tin'
+                  : 'Đã tự động điền thông tin từ ảnh bằng AI OCR'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {typeof ocrResult.confidence === 'number' && (
+                  <Tag color={ocrResult.confidence >= 0.7 ? 'green' : 'orange'} className="m-0 font-semibold">
+                    Độ tin cậy: {Math.round(ocrResult.confidence * 100)}%
+                  </Tag>
+                )}
+                {ocrResult.requiresManualReview && (
+                  <Tag color="warning" className="m-0 font-semibold">
+                    Cần rà soát thủ công
+                  </Tag>
+                )}
+              </div>
+            </div>
+          }
+          description={
+            <div className="space-y-1.5 text-xs mt-1">
+              {(ocrResult.provinceText || ocrResult.wardText) && (
+                <div className="text-gray-700">
+                  Địa danh nhận diện từ ảnh:{' '}
+                  <b>{[ocrResult.wardText, ocrResult.provinceText].filter(Boolean).join(', ')}</b>
+                  {ocrResult.matchedProvinceId ? ' → Đã khớp danh mục hệ thống' : ' → Chưa khớp Tỉnh/Thành phố'}
+                </div>
+              )}
+              {ocrResult.warnings && ocrResult.warnings.length > 0 ? (
+                <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                  {ocrResult.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="text-emerald-800">
+                  Thông tin người nhận, địa chỉ và cước tạm tính đã được cập nhật tự động. Vui lòng kiểm tra nhanh trước khi xác nhận tạo đơn.
+                </div>
+              )}
+            </div>
+          }
+        />
+      )}
 
       <Form
         form={form}
