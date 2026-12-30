@@ -1,10 +1,14 @@
 package vn.rikkei.post.service;
 
 import vn.rikkei.post.dto.llm.LlmDto;
+import vn.rikkei.post.dto.llm.LlmToolCallResult;
+import vn.rikkei.post.dto.llm.LlmToolDefinition;
 import vn.rikkei.post.entity.LlmConfiguration;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 public interface LlmClientService {
 
@@ -29,6 +33,28 @@ public interface LlmClientService {
      * (không trả về câu trả lời fallback cứng).
      */
     Optional<String> generateLiveCompletion(String systemPrompt, String userMessage);
+
+    /**
+     * Gọi LLM hỗ trợ Native Function/Tool Calling theo vòng lặp tối đa {@code maxTurns} (tối đa 4 lượt).
+     */
+    Optional<LlmToolCallResult> generateWithTools(
+            String systemPrompt,
+            List<Map<String, String>> history,
+            String userMessage,
+            List<LlmToolDefinition> tools,
+            Function<LlmToolCallResult.ToolInvocation, String> toolExecutor,
+            int maxTurns
+    );
+
+    /**
+     * Gọi LLM Vision phân tích ảnh trực tiếp (Gemini inline_data hoặc OpenAI image_url data URI).
+     */
+    Optional<String> generateVisionCompletion(
+            String systemPrompt,
+            String userPrompt,
+            byte[] imageBytes,
+            String mimeType
+    );
 
     /**
      * Tìm kiếm web thực tế bằng Gemini Google Search Grounding (khi có Gemini API Key hoạt động).

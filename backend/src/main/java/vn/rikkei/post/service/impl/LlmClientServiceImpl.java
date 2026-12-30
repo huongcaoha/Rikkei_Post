@@ -1,9 +1,10 @@
 package vn.rikkei.post.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
@@ -11,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 import vn.rikkei.post.config.RedisConfig;
 import vn.rikkei.post.dto.llm.LlmDto;
+import vn.rikkei.post.dto.llm.LlmToolCallResult;
+import vn.rikkei.post.dto.llm.LlmToolDefinition;
 import vn.rikkei.post.entity.LlmConfiguration;
 import vn.rikkei.post.exception.ResourceNotFoundException;
 import vn.rikkei.post.exception.ServiceOperationException;
@@ -23,17 +26,27 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class LlmClientServiceImpl implements LlmClientService {
 
     private static final String PROVIDER_GEMINI = "GEMINI";
     private static final String PROVIDER_SERPER = "SERPER";
     private static final String PROVIDER_OPENAI = "OPENAI";
+    private static final String PROVIDER_DEEPSEEK = "DEEPSEEK";
     private static final String JSON_KEY_PARTS = "parts";
     private static final String JSON_KEY_CONTENT = "content";
+    private static final String JSON_KEY_ROLE = "role";
+    private static final String JSON_KEY_TEXT = "text";
+    private static final String JSON_KEY_CANDIDATES = "candidates";
+    private static final String JSON_KEY_CHOICES = "choices";
+    private static final String JSON_KEY_MESSAGE = "message";
+    private static final String ROLE_USER = "user";
+    private static final String ROLE_MODEL = "model";
+    private static final String ROLE_ASSISTANT = "assistant";
     private static final String ERR_LLM_NOT_FOUND = "Không tìm thấy cấu hình LLM ID: ";
     private static final String LOCAL_FALLBACK_REPLY =
             "Dạ em là Trợ lý AI Rikkei Post! Em đã ghi nhận câu hỏi của Anh/Chị. Hệ thống chuyển phát Rikkei Post cam kết giao nhận hỏa tốc toàn quốc, thu hộ COD minh bạch và hỗ trợ khách hàng 24/7 qua hotline 1900 6868.";
@@ -41,7 +54,28 @@ public class LlmClientServiceImpl implements LlmClientService {
     private final LlmConfigurationRepository configRepository;
     private final RedisService redisService;
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final RestTemplate restTemplate = new RestTemplate();
+    private RestTemplate restTemplate;
+
+    @Autowired
+    public LlmClientServiceImpl(LlmConfigurationRepository configRepository,
+                                RedisService redisService) {
+        this(configRepository, redisService, null);
+    }
+
+    public LlmClientServiceImpl(LlmConfigurationRepository configRepository,
+                                RedisService redisService,
+                                RestTemplate restTemplate) {
+        this.configRepository = configRepository;
+        this.redisService = redisService;
+        this.restTemplate = restTemplate != null ? restTemplate : new RestTemplate();
+    }
+
+    @Autowired(required = false)
+    void setRestTemplate(RestTemplate restTemplate) {
+        if (restTemplate != null) {
+            this.restTemplate = restTemplate;
+        }
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -244,6 +278,476 @@ public class LlmClientServiceImpl implements LlmClientService {
                     log.info("ℹ️ Chuyển sang chế độ trợ lý AI cục bộ do chưa có LLM API Key hoạt động hoặc hết quota.");
                     return LOCAL_FALLBACK_REPLY;
                 });
+    }
+
+    @Override
+    public Optional<LlmToolCallResult> generateWithTools(
+            String systemPrompt,
+            List<Map<String, String>> history,
+            String userMessage,
+            List<LlmToolDefinition> tools,
+            Function<LlmToolCallResult.ToolInvocation, String> toolExecutor,
+            int maxTurns) {
+        LlmConfiguration config = getActiveConfiguration();
+        if (!hasUsableConfig(config)) {
+            return Optional.empty();
+        }
+        String provider = config.getProvider().trim().toUpperCase(Locale.ROOT);
+        int maxIterations = Math.min(Math.max(maxTurns, 1), 4);
+        try {
+            if (PROVIDER_GEMINI.equals(provider)) {
+                return callGeminiWithTools(config, systemPrompt, history, userMessage, tools, toolExecutor, maxIterations);
+            }
+            if (PROVIDER_OPENAI.equals(provider) || PROVIDER_DEEPSEEK.equals(provider)) {
+                return callOpenAiWithTools(config, provider, systemPrompt, history, userMessage, tools, toolExecutor, maxIterations);
+            }
+            log.debug("Provider {} chưa hỗ trợ native tool calling", provider);
+            return Optional.empty();
+        } catch (Exception e) {
+            log.warn("⚠️ Gọi LLM với tools thất bại ({}): {}", provider, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Optional<String> generateVisionCompletion(
+            String systemPrompt,
+            String userPrompt,
+            byte[] imageBytes,
+            String mimeType) {
+        if (imageBytes == null || imageBytes.length == 0) {
+            return Optional.empty();
+        }
+        LlmConfiguration config = getActiveConfiguration();
+        if (!hasUsableConfig(config)) {
+            return Optional.empty();
+        }
+        String provider = config.getProvider().trim().toUpperCase(Locale.ROOT);
+        String resolvedMimeType = (mimeType != null && !mimeType.isBlank()) ? mimeType.trim() : "image/jpeg";
+        String base64Image = Base64.getEncoder().encodeToString(imageBytes);
+
+        try {
+            if (PROVIDER_GEMINI.equals(provider)) {
+                return callGeminiVision(config, systemPrompt, userPrompt, base64Image, resolvedMimeType);
+            }
+            if (PROVIDER_OPENAI.equals(provider)) {
+                return callOpenAiVision(config, systemPrompt, userPrompt, base64Image, resolvedMimeType);
+            }
+            log.debug("Provider {} chưa hỗ trợ Vision completion", provider);
+            return Optional.empty();
+        } catch (Exception e) {
+            log.warn("⚠️ Gọi LLM Vision thất bại ({}): {}", provider, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private Optional<LlmToolCallResult> callGeminiWithTools(
+            LlmConfiguration config,
+            String systemPrompt,
+            List<Map<String, String>> history,
+            String userMessage,
+            List<LlmToolDefinition> tools,
+            Function<LlmToolCallResult.ToolInvocation, String> toolExecutor,
+            int maxIterations) {
+        String url = buildGeminiUrl(config);
+        String model = resolveModelName(config, PROVIDER_GEMINI);
+        List<Map<String, Object>> contents = buildGeminiContents(history, userMessage);
+        List<Map<String, Object>> geminiTools = buildGeminiTools(tools);
+        Map<String, Object> generationConfig = buildGeminiGenerationConfig(config);
+        List<LlmToolCallResult.ExecutedToolCall> executedTools = new ArrayList<>();
+
+        for (int turn = 0; turn < maxIterations; turn++) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            if (systemPrompt != null && !systemPrompt.isBlank()) {
+                body.put("system_instruction", Map.of(JSON_KEY_PARTS, List.of(Map.of(JSON_KEY_TEXT, systemPrompt))));
+            }
+            body.put("contents", contents);
+            if (!geminiTools.isEmpty()) {
+                body.put("tools", geminiTools);
+            }
+            if (!generationConfig.isEmpty()) {
+                body.put("generationConfig", generationConfig);
+            }
+
+            ResponseEntity<String> response = restTemplate.postForEntity(
+                    url, new HttpEntity<>(body, jsonHeaders(null)), String.class);
+            JsonNode firstCandidate = readJson(response.getBody()).path(JSON_KEY_CANDIDATES).path(0);
+            JsonNode partsNode = firstCandidate.path(JSON_KEY_CONTENT).path(JSON_KEY_PARTS);
+            if (!partsNode.isArray() || partsNode.isEmpty()) {
+                return Optional.empty();
+            }
+
+            List<JsonNode> functionCalls = new ArrayList<>();
+            StringBuilder textReply = new StringBuilder();
+            for (JsonNode part : partsNode) {
+                if (part.has("functionCall")) {
+                    functionCalls.add(part.path("functionCall"));
+                } else if (part.has(JSON_KEY_TEXT)) {
+                    textReply.append(part.path(JSON_KEY_TEXT).asText());
+                }
+            }
+
+            if (functionCalls.isEmpty()) {
+                String finalText = textReply.toString().trim();
+                return finalText.isBlank()
+                        ? Optional.empty()
+                        : Optional.of(LlmToolCallResult.builder()
+                                .finalReply(finalText)
+                                .executedTools(executedTools)
+                                .providerUsed(PROVIDER_GEMINI)
+                                .modelUsed(model)
+                                .build());
+            }
+
+            List<Map<String, Object>> modelParts = objectMapper.convertValue(
+                    partsNode, new TypeReference<List<Map<String, Object>>>() {});
+            contents.add(Map.of(JSON_KEY_ROLE, ROLE_MODEL, JSON_KEY_PARTS, modelParts));
+
+            List<Map<String, Object>> functionResponseParts = new ArrayList<>();
+            for (JsonNode fc : functionCalls) {
+                String toolName = fc.path("name").asText("").trim();
+                Map<String, Object> args = parseArgumentsMap(fc.path("args"));
+                String rawResultJson = invokeToolSafely(toolExecutor, toolName, args);
+                executedTools.add(LlmToolCallResult.ExecutedToolCall.builder()
+                        .toolName(toolName)
+                        .arguments(args)
+                        .rawResultJson(rawResultJson)
+                        .build());
+                functionResponseParts.add(Map.of(
+                        "functionResponse", Map.of(
+                                "name", toolName,
+                                "response", parseToolResultAsObject(rawResultJson)
+                        )
+                ));
+            }
+            contents.add(Map.of(JSON_KEY_ROLE, ROLE_USER, JSON_KEY_PARTS, functionResponseParts));
+        }
+
+        return Optional.empty();
+    }
+
+    private Optional<LlmToolCallResult> callOpenAiWithTools(
+            LlmConfiguration config,
+            String provider,
+            String systemPrompt,
+            List<Map<String, String>> history,
+            String userMessage,
+            List<LlmToolDefinition> tools,
+            Function<LlmToolCallResult.ToolInvocation, String> toolExecutor,
+            int maxIterations) {
+        String url = resolveOpenAiUrl(config, provider);
+        String model = resolveModelName(config, provider);
+        String apiKey = config.getApiKey().trim();
+        List<Map<String, Object>> messages = buildOpenAiMessages(systemPrompt, history, userMessage);
+        List<Map<String, Object>> openAiTools = buildOpenAiTools(tools);
+        List<LlmToolCallResult.ExecutedToolCall> executedTools = new ArrayList<>();
+
+        for (int turn = 0; turn < maxIterations; turn++) {
+            Map<String, Object> body = buildOpenAiBaseBody(config, model, messages);
+            if (!openAiTools.isEmpty()) {
+                body.put("tools", openAiTools);
+            }
+
+            ResponseEntity<String> response = restTemplate.postForEntity(
+                    url, new HttpEntity<>(body, jsonHeaders(apiKey)), String.class);
+            JsonNode choices = readJson(response.getBody()).path(JSON_KEY_CHOICES);
+            if (!choices.isArray() || choices.isEmpty()) {
+                return Optional.empty();
+            }
+
+            JsonNode messageNode = choices.get(0).path(JSON_KEY_MESSAGE);
+            JsonNode toolCallsNode = messageNode.path("tool_calls");
+            if (!toolCallsNode.isArray() || toolCallsNode.isEmpty()) {
+                String finalText = messageNode.path(JSON_KEY_CONTENT).asText("").trim();
+                return finalText.isBlank()
+                        ? Optional.empty()
+                        : Optional.of(LlmToolCallResult.builder()
+                                .finalReply(finalText)
+                                .executedTools(executedTools)
+                                .providerUsed(provider)
+                                .modelUsed(model)
+                                .build());
+            }
+
+            Map<String, Object> assistantMsg = new LinkedHashMap<>();
+            assistantMsg.put(JSON_KEY_ROLE, ROLE_ASSISTANT);
+            assistantMsg.put(JSON_KEY_CONTENT, messageNode.path(JSON_KEY_CONTENT).isNull()
+                    ? null
+                    : messageNode.path(JSON_KEY_CONTENT).asText(null));
+            assistantMsg.put("tool_calls", objectMapper.convertValue(
+                    toolCallsNode, new TypeReference<List<Map<String, Object>>>() {}));
+            messages.add(assistantMsg);
+
+            for (JsonNode toolCall : toolCallsNode) {
+                String callId = toolCall.path("id").asText("");
+                JsonNode functionNode = toolCall.path("function");
+                String toolName = functionNode.path("name").asText("").trim();
+                Map<String, Object> args = parseArgumentsMap(functionNode.path("arguments"));
+                String rawResultJson = invokeToolSafely(toolExecutor, toolName, args);
+                executedTools.add(LlmToolCallResult.ExecutedToolCall.builder()
+                        .toolName(toolName)
+                        .arguments(args)
+                        .rawResultJson(rawResultJson)
+                        .build());
+
+                Map<String, Object> toolMsg = new LinkedHashMap<>();
+                toolMsg.put(JSON_KEY_ROLE, "tool");
+                toolMsg.put("tool_call_id", callId.isBlank() ? "call_" + toolName : callId);
+                toolMsg.put(JSON_KEY_CONTENT, rawResultJson != null ? rawResultJson : "{}");
+                messages.add(toolMsg);
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private Optional<String> callGeminiVision(
+            LlmConfiguration config,
+            String systemPrompt,
+            String userPrompt,
+            String base64Image,
+            String mimeType) {
+        String url = buildGeminiUrl(config);
+        List<Map<String, Object>> parts = List.of(
+                Map.of(JSON_KEY_TEXT, userPrompt != null ? userPrompt : ""),
+                Map.of("inline_data", Map.of(
+                        "mime_type", mimeType,
+                        "data", base64Image
+                ))
+        );
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            body.put("system_instruction", Map.of(JSON_KEY_PARTS, List.of(Map.of(JSON_KEY_TEXT, systemPrompt))));
+        }
+        body.put("contents", List.of(Map.of(JSON_KEY_ROLE, ROLE_USER, JSON_KEY_PARTS, parts)));
+        Map<String, Object> generationConfig = buildGeminiGenerationConfig(config);
+        if (!generationConfig.isEmpty()) {
+            body.put("generationConfig", generationConfig);
+        }
+
+        ResponseEntity<String> response = restTemplate.postForEntity(
+                url, new HttpEntity<>(body, jsonHeaders(null)), String.class);
+        JsonNode firstCandidate = readJson(response.getBody()).path(JSON_KEY_CANDIDATES).path(0);
+        String text = extractGeminiCandidateText(firstCandidate);
+        return text.isBlank() ? Optional.empty() : Optional.of(text);
+    }
+
+    private Optional<String> callOpenAiVision(
+            LlmConfiguration config,
+            String systemPrompt,
+            String userPrompt,
+            String base64Image,
+            String mimeType) {
+        String url = resolveOpenAiUrl(config, PROVIDER_OPENAI);
+        String model = resolveModelName(config, PROVIDER_OPENAI);
+        List<Map<String, Object>> messages = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.add(Map.of(JSON_KEY_ROLE, "system", JSON_KEY_CONTENT, systemPrompt));
+        }
+        String dataUrl = "data:" + mimeType + ";base64," + base64Image;
+        List<Map<String, Object>> userParts = List.of(
+                Map.of("type", JSON_KEY_TEXT, JSON_KEY_TEXT, userPrompt != null ? userPrompt : ""),
+                Map.of("type", "image_url", "image_url", Map.of("url", dataUrl))
+        );
+        messages.add(Map.of(JSON_KEY_ROLE, ROLE_USER, JSON_KEY_CONTENT, userParts));
+
+        Map<String, Object> body = buildOpenAiBaseBody(config, model, messages);
+        ResponseEntity<String> response = restTemplate.postForEntity(
+                url, new HttpEntity<>(body, jsonHeaders(config.getApiKey().trim())), String.class);
+        JsonNode choices = readJson(response.getBody()).path(JSON_KEY_CHOICES);
+        if (choices.isArray() && !choices.isEmpty()) {
+            String text = choices.get(0).path(JSON_KEY_MESSAGE).path(JSON_KEY_CONTENT).asText("").trim();
+            if (!text.isBlank()) {
+                return Optional.of(text);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private boolean hasUsableConfig(LlmConfiguration config) {
+        return config != null
+                && config.getProvider() != null && !config.getProvider().isBlank()
+                && config.getApiKey() != null && !config.getApiKey().isBlank();
+    }
+
+    private String resolveModelName(LlmConfiguration config, String provider) {
+        return (config.getModelName() != null && !config.getModelName().isBlank())
+                ? config.getModelName().trim()
+                : getDefaultModelForProvider(provider);
+    }
+
+    private String resolveOpenAiUrl(LlmConfiguration config, String provider) {
+        return (config.getApiEndpoint() != null && !config.getApiEndpoint().isBlank())
+                ? config.getApiEndpoint().trim()
+                : resolveChatCompletionEndpoint(provider);
+    }
+
+    private Map<String, Object> buildOpenAiBaseBody(
+            LlmConfiguration config,
+            String model,
+            List<Map<String, Object>> messages) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", model);
+        body.put("messages", messages);
+        if (config.getTemperature() != null) {
+            body.put("temperature", config.getTemperature());
+        }
+        if (config.getMaxTokens() != null) {
+            body.put("max_tokens", config.getMaxTokens());
+        }
+        return body;
+    }
+
+    private List<Map<String, Object>> buildGeminiContents(List<Map<String, String>> history, String userMessage) {
+        List<Map<String, Object>> contents = new ArrayList<>();
+        appendNormalizedHistory(history, ROLE_MODEL, (role, text) ->
+                contents.add(Map.of(JSON_KEY_ROLE, role, JSON_KEY_PARTS, List.of(Map.of(JSON_KEY_TEXT, text)))));
+        contents.add(Map.of(JSON_KEY_ROLE, ROLE_USER, JSON_KEY_PARTS, List.of(Map.of(JSON_KEY_TEXT, userMessage != null ? userMessage : ""))));
+        return contents;
+    }
+
+    private List<Map<String, Object>> buildOpenAiMessages(
+            String systemPrompt,
+            List<Map<String, String>> history,
+            String userMessage) {
+        List<Map<String, Object>> messages = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.add(Map.of(JSON_KEY_ROLE, "system", JSON_KEY_CONTENT, systemPrompt));
+        }
+        appendNormalizedHistory(history, ROLE_ASSISTANT, (role, text) ->
+                messages.add(Map.of(JSON_KEY_ROLE, role, JSON_KEY_CONTENT, text)));
+        messages.add(Map.of(JSON_KEY_ROLE, ROLE_USER, JSON_KEY_CONTENT, userMessage != null ? userMessage : ""));
+        return messages;
+    }
+
+    private void appendNormalizedHistory(
+            List<Map<String, String>> history,
+            String assistantRoleName,
+            BiConsumer<String, String> turnConsumer) {
+        if (history == null) {
+            return;
+        }
+        for (Map<String, String> turn : history) {
+            if (turn == null) {
+                continue;
+            }
+            String role = turn.get(JSON_KEY_ROLE);
+            String text = turn.get(JSON_KEY_CONTENT);
+            if (text == null || text.isBlank() || "system".equalsIgnoreCase(role)) {
+                continue;
+            }
+            String normalizedRole = (ROLE_ASSISTANT.equalsIgnoreCase(role) || ROLE_MODEL.equalsIgnoreCase(role))
+                    ? assistantRoleName
+                    : ROLE_USER;
+            turnConsumer.accept(normalizedRole, text);
+        }
+    }
+
+    private List<Map<String, Object>> buildGeminiTools(List<LlmToolDefinition> tools) {
+        List<Map<String, Object>> declarations = buildToolSchemas(tools);
+        return declarations.isEmpty() ? List.of() : List.of(Map.of("functionDeclarations", declarations));
+    }
+
+    private List<Map<String, Object>> buildOpenAiTools(List<LlmToolDefinition> tools) {
+        return buildToolSchemas(tools).stream()
+                .map(fn -> Map.<String, Object>of("type", "function", "function", fn))
+                .toList();
+    }
+
+    private List<Map<String, Object>> buildToolSchemas(List<LlmToolDefinition> tools) {
+        if (tools == null || tools.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> declarations = new ArrayList<>();
+        for (LlmToolDefinition tool : tools) {
+            if (tool == null || tool.getName() == null || tool.getName().isBlank()) {
+                continue;
+            }
+            Map<String, Object> schema = new LinkedHashMap<>();
+            schema.put("name", tool.getName().trim());
+            if (tool.getDescription() != null) {
+                schema.put("description", tool.getDescription());
+            }
+            schema.put("parameters", tool.getParametersSchema() != null
+                    ? tool.getParametersSchema()
+                    : Map.of("type", "object", "properties", Map.of()));
+            declarations.add(schema);
+        }
+        return declarations;
+    }
+
+    private Map<String, Object> buildGeminiGenerationConfig(LlmConfiguration config) {
+        Map<String, Object> generationConfig = new LinkedHashMap<>();
+        if (config.getTemperature() != null) {
+            generationConfig.put("temperature", config.getTemperature());
+        }
+        if (config.getMaxTokens() != null) {
+            generationConfig.put("maxOutputTokens", config.getMaxTokens());
+        }
+        return generationConfig;
+    }
+
+    private Map<String, Object> parseArgumentsMap(JsonNode argsNode) {
+        if (argsNode == null || argsNode.isMissingNode() || argsNode.isNull()) {
+            return Map.of();
+        }
+        try {
+            if (argsNode.isObject()) {
+                return objectMapper.convertValue(argsNode, new TypeReference<Map<String, Object>>() {});
+            }
+            if (argsNode.isTextual()) {
+                String raw = argsNode.asText("").trim();
+                if (raw.isEmpty()) {
+                    return Map.of();
+                }
+                JsonNode parsed = objectMapper.readTree(raw);
+                if (parsed.isObject()) {
+                    return objectMapper.convertValue(parsed, new TypeReference<Map<String, Object>>() {});
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Không thể parse tool arguments thành Map: {}", e.getMessage());
+        }
+        return Map.of();
+    }
+
+    private String invokeToolSafely(
+            Function<LlmToolCallResult.ToolInvocation, String> toolExecutor,
+            String toolName,
+            Map<String, Object> args) {
+        if (toolExecutor == null) {
+            return "{\"error\":\"Tool executor not provided\"}";
+        }
+        try {
+            String result = toolExecutor.apply(LlmToolCallResult.ToolInvocation.builder()
+                    .toolName(toolName)
+                    .arguments(args != null ? args : Map.of())
+                    .build());
+            return result != null ? result : "{}";
+        } catch (Exception e) {
+            log.warn("⚠️ Thực thi tool '{}' thất bại: {}", toolName, e.getMessage());
+            try {
+                return objectMapper.writeValueAsString(
+                        Map.of("error", e.getMessage() != null ? e.getMessage() : "Tool execution failed"));
+            } catch (Exception ignored) {
+                return "{\"error\":\"Tool execution failed\"}";
+            }
+        }
+    }
+
+    private Map<String, Object> parseToolResultAsObject(String rawResultJson) {
+        if (rawResultJson == null || rawResultJson.isBlank()) {
+            return Map.of("result", "");
+        }
+        try {
+            JsonNode parsed = objectMapper.readTree(rawResultJson);
+            if (parsed.isObject()) {
+                return objectMapper.convertValue(parsed, new TypeReference<Map<String, Object>>() {});
+            }
+            return Map.of("result", objectMapper.convertValue(parsed, Object.class));
+        } catch (Exception e) {
+            return Map.of("result", rawResultJson);
+        }
     }
 
     @Override
