@@ -13,10 +13,10 @@ import vn.rikkei.post.repository.WarehouseRepository;
 import vn.rikkei.post.security.PromptSecurityGuard;
 import vn.rikkei.post.service.AiCustomerSupportService;
 import vn.rikkei.post.service.AiToolsService;
+import vn.rikkei.post.service.EtaPredictionService;
 import vn.rikkei.post.service.KnowledgeBaseService;
 import vn.rikkei.post.service.LlmClientService;
 
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +33,7 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
     private final AiToolsService aiToolsService;
     private final KnowledgeBaseService knowledgeBaseService;
     private final LlmClientService llmClientService;
+    private final EtaPredictionService etaPredictionService;
 
     private static final Pattern TRACKING_CODE_PATTERN = Pattern.compile("(?i)\\b(RKP[A-Z0-9]+)\\b");
     private static final String SUGGESTION_PRICE_CALC = "Biểu phí cước vận chuyển";
@@ -232,61 +233,6 @@ public class AiCustomerSupportServiceImpl implements AiCustomerSupportService {
 
     @Override
     public PredictEtaResponse predictEta(PredictEtaRequest request) {
-        boolean sameProvince = request.getSenderProvinceId() != null && request.getSenderProvinceId().equals(request.getReceiverProvinceId());
-        String serviceType = request.getServiceType() != null ? request.getServiceType().toUpperCase() : SERVICE_STANDARD;
-
-        int minHours;
-        int maxHours;
-        String desc;
-
-        if (sameProvince) {
-            switch (serviceType) {
-                case "EXPRESS":
-                    minHours = 4;
-                    maxHours = 12;
-                    desc = "Giao hỏa tốc trong ngày cùng tỉnh/thành";
-                    break;
-                case "ROAD_FREIGHT":
-                    minHours = 12;
-                    maxHours = 24;
-                    desc = "Vận tải hàng nặng nội tỉnh";
-                    break;
-                case SERVICE_STANDARD:
-                default:
-                    minHours = 8;
-                    maxHours = 24;
-                    desc = "Chuyển phát tiêu chuẩn nội tỉnh trong vòng 24h";
-                    break;
-            }
-        } else {
-            switch (serviceType) {
-                case "EXPRESS":
-                    minHours = 24;
-                    maxHours = 36;
-                    desc = "Chuyển phát đường bay hỏa tốc liên tỉnh (24-36h)";
-                    break;
-                case "ROAD_FREIGHT":
-                    minHours = 72;
-                    maxHours = 120;
-                    desc = "Vận tải đường bộ đường dài liên tỉnh (3-5 ngày)";
-                    break;
-                case SERVICE_STANDARD:
-                default:
-                    minHours = 48;
-                    maxHours = 72;
-                    desc = "Chuyển phát tiêu chuẩn liên tỉnh (48-72h)";
-                    break;
-            }
-        }
-
-        LocalDateTime eta = LocalDateTime.now().plusHours(maxHours);
-
-        return PredictEtaResponse.builder()
-                .estimatedDeliveryAt(eta)
-                .minHours(minHours)
-                .maxHours(maxHours)
-                .transitDescription(desc)
-                .confidenceLevel("HIGH")
-                .build();
+        return etaPredictionService.predictEta(request);
     }
 }

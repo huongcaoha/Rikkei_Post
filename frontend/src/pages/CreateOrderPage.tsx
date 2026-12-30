@@ -6,6 +6,7 @@ import apiClient from '../api/client';
 import { pricingApi } from '../api/pricing';
 import { orderApi } from '../api/order';
 import { locationApi } from '../api/location';
+import { aiApi, PredictEtaPayload } from '../api/ai';
 import { useAuth } from '../context/AuthContext';
 import { PriceEstimate, CreateOrderRequest, Ward, InstantQuoteResponse } from '../types';
 import { LocationPickerModal, reverseGeocodeAddress } from '../components/LocationPickerModal';
@@ -29,6 +30,7 @@ export const CreateOrderPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [calculating, setCalculating] = useState(false);
   const [priceEstimate, setPriceEstimate] = useState<PriceEstimate | null>(null);
+  const [etaPrediction, setEtaPrediction] = useState<PredictEtaPayload | null>(null);
   const [instantQuote, setInstantQuote] = useState<InstantQuoteResponse | null>(null);
   const [instantRouteMeta, setInstantRouteMeta] = useState<{
     distanceKm: number;
@@ -278,6 +280,7 @@ export const CreateOrderPage: React.FC = () => {
       if (!hasCoords) {
         setInstantQuote(null);
         setInstantRouteMeta(null);
+        setEtaPrediction(null);
         return;
       }
 
@@ -327,6 +330,25 @@ export const CreateOrderPage: React.FC = () => {
           fallbackUsed: routeDistanceKm ? fallbackUsed : true,
         });
         form.setFieldValue('distanceKm', quote.distanceKm);
+
+        try {
+          const etaRes = await aiApi.predictEta({
+            senderProvinceId: values.senderProvinceId || 1,
+            receiverProvinceId: values.receiverProvinceId || values.senderProvinceId || 1,
+            serviceType: 'INSTANT',
+            distanceKm: quote.distanceKm,
+            senderWardName: values.senderWardName,
+            receiverWardName: values.receiverWardName,
+            senderLat: sLat,
+            senderLng: sLng,
+            receiverLat: rLat,
+            receiverLng: rLng,
+          });
+          setEtaPrediction(etaRes.data?.data ?? null);
+        } catch (etaErr) {
+          console.warn('Không thể tải dự báo ETA lịch sử:', etaErr);
+          setEtaPrediction(null);
+        }
       } catch (e) {
         console.error('Lỗi tính cước Hỏa tốc (Instant):', e);
       } finally {
@@ -336,24 +358,50 @@ export const CreateOrderPage: React.FC = () => {
     }
 
     if (!values.senderProvinceId || !values.receiverProvinceId) {
+      setEtaPrediction(null);
       return;
     }
     setCalculating(true);
     try {
-      const estimate = await pricingApi.calculatePrice({
-        senderProvinceId: values.senderProvinceId,
-        receiverProvinceId: values.receiverProvinceId,
-        actualWeightGram: values.actualWeightGram || 500,
-        lengthCm: values.lengthCm || 10,
-        widthCm: values.widthCm || 10,
-        heightCm: values.heightCm || 10,
-        itemValue: values.itemValue || 0,
-        codAmount: values.codAmount || 0,
-        serviceType: values.serviceType || 'STANDARD',
-        pickupType: values.pickupType || 'DROP_OFF',
-        merchantTotalOrders: typeof totalOrdersParam === 'number' ? totalOrdersParam : merchantTotalOrders,
-      });
+      const sLat = values.senderLat ?? senderLocation?.lat;
+      const sLng = values.senderLng ?? senderLocation?.lng;
+      const rLat = values.receiverLat ?? receiverLocation?.lat;
+      const rLng = values.receiverLng ?? receiverLocation?.lng;
+
+      const [estimate, etaRes] = await Promise.all([
+        pricingApi.calculatePrice({
+          senderProvinceId: values.senderProvinceId,
+          receiverProvinceId: values.receiverProvinceId,
+          actualWeightGram: values.actualWeightGram || 500,
+          lengthCm: values.lengthCm || 10,
+          widthCm: values.widthCm || 10,
+          heightCm: values.heightCm || 10,
+          itemValue: values.itemValue || 0,
+          codAmount: values.codAmount || 0,
+          serviceType: values.serviceType || 'STANDARD',
+          pickupType: values.pickupType || 'DROP_OFF',
+          merchantTotalOrders: typeof totalOrdersParam === 'number' ? totalOrdersParam : merchantTotalOrders,
+        }),
+        aiApi
+          .predictEta({
+            senderProvinceId: values.senderProvinceId,
+            receiverProvinceId: values.receiverProvinceId,
+            serviceType: values.serviceType || 'STANDARD',
+            distanceKm: values.distanceKm,
+            senderWardName: values.senderWardName,
+            receiverWardName: values.receiverWardName,
+            senderLat: typeof sLat === 'number' ? sLat : undefined,
+            senderLng: typeof sLng === 'number' ? sLng : undefined,
+            receiverLat: typeof rLat === 'number' ? rLat : undefined,
+            receiverLng: typeof rLng === 'number' ? rLng : undefined,
+          })
+          .catch((etaErr) => {
+            console.warn('Không thể tải dự báo ETA lịch sử:', etaErr);
+            return null;
+          }),
+      ]);
       setPriceEstimate(estimate);
+      setEtaPrediction(etaRes?.data?.data ?? null);
     } catch (e) {
       console.error('Lỗi tính cước tạm tính:', e);
     } finally {
@@ -373,21 +421,17 @@ export const CreateOrderPage: React.FC = () => {
     // Khi thay đổi Tỉnh người gửi -> tự động tải danh sách Xã/Phường người gửi
     if (changedValues.senderProvinceId) {
       const wardList = await loadWardsForProvince(changedValues.senderProvinceId, true);
-      if (wardList.length > 0) {
-        form.setFieldValue('senderWardName', wardList[0]);
-      } else {
-        form.setFieldValue('senderWardName', 'Phường Trung Tâm');
-      }
+      const nextSenderWard = wardList.length > 0 ? wardList[0] : 'Phường Trung Tâm';
+      form.setFieldValue('senderWardName', nextSenderWard);
+      nextValues = { ...nextValues, senderWardName: nextSenderWard };
     }
 
     // Khi thay đổi Tỉnh người nhận -> tự động tải danh sách Xã/Phường người nhận
     if (changedValues.receiverProvinceId) {
       const wardList = await loadWardsForProvince(changedValues.receiverProvinceId, false);
-      if (wardList.length > 0) {
-        form.setFieldValue('receiverWardName', wardList[0]);
-      } else {
-        form.setFieldValue('receiverWardName', 'Phường Trung Tâm');
-      }
+      const nextReceiverWard = wardList.length > 0 ? wardList[0] : 'Phường Trung Tâm';
+      form.setFieldValue('receiverWardName', nextReceiverWard);
+      nextValues = { ...nextValues, receiverWardName: nextReceiverWard };
     }
 
     triggerPriceCalculation(nextValues);
@@ -473,6 +517,33 @@ export const CreateOrderPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const renderEtaInsightCard = (eta: PredictEtaPayload | null) => {
+    if (!eta) return null;
+    const confidenceColor =
+      eta.confidenceLevel === 'HIGH' ? 'green' : eta.confidenceLevel === 'MEDIUM' ? 'blue' : 'gold';
+    return (
+      <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-1.5 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-blue-900">Dự báo ETA lịch sử (AI)</span>
+          <Tag color={confidenceColor} className="m-0 font-semibold text-[10px]">
+            {eta.confidenceLevel}
+          </Tag>
+        </div>
+        <div className="flex justify-between text-blue-800">
+          <span>Mẫu lịch sử:</span>
+          <span className="font-semibold">{eta.sampleSize ?? 0} đơn</span>
+        </div>
+        {typeof eta.osrmDistanceKm === 'number' && eta.osrmDistanceKm > 0 && (
+          <div className="flex justify-between text-blue-800">
+            <span>Quãng đường định tuyến:</span>
+            <span className="font-semibold">{eta.osrmDistanceKm} km</span>
+          </div>
+        )}
+        {eta.basisSummary && <div className="text-blue-900 leading-relaxed">{eta.basisSummary}</div>}
+      </div>
+    );
   };
 
   return (
@@ -988,9 +1059,15 @@ export const CreateOrderPage: React.FC = () => {
                     </div>
                     <div className="flex justify-between text-gray-700">
                       <span>Thời gian giao dự kiến:</span>
-                      <span className="font-bold text-green-700">Trong 1 – 2 giờ</span>
+                      <span className="font-bold text-green-700">
+                        {etaPrediction
+                          ? `${etaPrediction.minHours} – ${etaPrediction.maxHours} giờ`
+                          : 'Trong 1 – 2 giờ'}
+                      </span>
                     </div>
                   </div>
+
+                  {renderEtaInsightCard(etaPrediction)}
 
                   <Divider className="my-2" />
 
@@ -1088,14 +1165,16 @@ export const CreateOrderPage: React.FC = () => {
                   <div className="flex justify-between text-gray-600">
                     <span>Thời gian giao dự kiến:</span>
                     <span className="font-bold text-green-700">
-                      {priceEstimate.estimatedDeliveryText || `${priceEstimate.estimatedDeliveryHours} giờ`}
+                      {etaPrediction
+                        ? `${etaPrediction.minHours} – ${etaPrediction.maxHours} giờ`
+                        : priceEstimate.estimatedDeliveryText || `${priceEstimate.estimatedDeliveryHours} giờ`}
                     </span>
                   </div>
-                  {priceEstimate.estimatedDeliveryAt && (
+                  {(etaPrediction?.estimatedDeliveryAt || priceEstimate.estimatedDeliveryAt) && (
                     <div className="flex justify-between text-gray-600">
                       <span>Dự kiến giao trước:</span>
                       <span className="font-semibold text-emerald-700">
-                        {new Date(priceEstimate.estimatedDeliveryAt).toLocaleString('vi-VN', {
+                        {new Date(etaPrediction?.estimatedDeliveryAt || priceEstimate.estimatedDeliveryAt!).toLocaleString('vi-VN', {
                           hour: '2-digit',
                           minute: '2-digit',
                           day: '2-digit',
@@ -1106,6 +1185,8 @@ export const CreateOrderPage: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {renderEtaInsightCard(etaPrediction)}
 
                 <Divider className="my-2" />
 

@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -16,5 +17,10 @@ public class PredictEtaResponse {
     private Integer minHours;
     private Integer maxHours;
     private String transitDescription;
-    private String confidenceLevel; // "HIGH", "MEDIUM"
+    private String confidenceLevel; // "HIGH", "MEDIUM", "LOW_COLD_START"
+    private Integer sampleSize;
+    private Double osrmDistanceKm;
+    private Double weatherFactor;
+    private String basisSummary;
+    private List<String> appliedFactors;
 }

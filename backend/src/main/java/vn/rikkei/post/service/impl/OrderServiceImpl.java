@@ -23,6 +23,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.exception.ResourceNotFoundException;
+import vn.rikkei.post.dto.ai.PredictEtaRequest;
+import vn.rikkei.post.dto.ai.PredictEtaResponse;
 import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.order.*;
 import vn.rikkei.post.dto.pricing.CalculatePriceRequest;
@@ -52,6 +54,7 @@ import vn.rikkei.post.repository.WarehouseRepository;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.DeliveryRouteService;
 import vn.rikkei.post.service.EmailService;
+import vn.rikkei.post.service.EtaPredictionService;
 import vn.rikkei.post.service.InstantPricingService;
 import vn.rikkei.post.service.OrderService;
 import vn.rikkei.post.service.PricingService;
@@ -127,6 +130,9 @@ public class OrderServiceImpl implements OrderService {
 
     @Autowired(required = false)
     private EmployeeFaceProfileRepository employeeFaceProfileRepository;
+
+    @Autowired(required = false)
+    private EtaPredictionService etaPredictionService;
 
     @Value("${app.go-dispatch.url:http://go-dispatch:8085}")
     private String goDispatchUrl = "http://go-dispatch:8085";
@@ -274,7 +280,7 @@ public class OrderServiceImpl implements OrderService {
                 .driverCommissionAmount(defaultDecimal(quote.getDriverCommissionAmount()))
                 .instantDriverId(null)
                 .instantDispatchStatus("SEARCHING")
-                .estimatedDeliveryAt(LocalDateTime.now().plusHours(2))
+                .estimatedDeliveryAt(resolveInstantEstimatedDeliveryAt(request, quote))
                 .routingCode(routingCode)
                 .currentStatus(STATUS_CREATED)
                 .deliveryAttempts(0)
@@ -555,6 +561,34 @@ public class OrderServiceImpl implements OrderService {
                         ? priceRes.getEstimatedDeliveryHours()
                         : 48;
         return LocalDateTime.now().plusHours(hours);
+    }
+
+    private LocalDateTime resolveInstantEstimatedDeliveryAt(CreateOrderRequest request, InstantQuoteResponse quote) {
+        if (etaPredictionService == null) {
+            return LocalDateTime.now().plusHours(2);
+        }
+        try {
+            PredictEtaResponse eta = etaPredictionService.predictEta(PredictEtaRequest.builder()
+                    .senderProvinceId(request.getSenderProvinceId())
+                    .receiverProvinceId(request.getReceiverProvinceId())
+                    .senderDistrictId(request.getSenderDistrictId())
+                    .receiverDistrictId(request.getReceiverDistrictId())
+                    .senderWardName(request.getSenderWardName())
+                    .receiverWardName(request.getReceiverWardName())
+                    .senderLat(request.getSenderLat())
+                    .senderLng(request.getSenderLng())
+                    .receiverLat(request.getReceiverLat())
+                    .receiverLng(request.getReceiverLng())
+                    .distanceKm(quote != null ? quote.getDistanceKm() : request.getDistanceKm())
+                    .serviceType("INSTANT")
+                    .build());
+            if (eta != null && eta.getEstimatedDeliveryAt() != null) {
+                return eta.getEstimatedDeliveryAt();
+            }
+        } catch (Exception ex) {
+            log.warn("Không thể dự báo ETA động cho đơn Hỏa tốc, dùng mặc định +2h: {}", ex.getMessage());
+        }
+        return LocalDateTime.now().plusHours(2);
     }
 
     private void createInitialShipperAssignment(Long shipperId, String trackingCode) {

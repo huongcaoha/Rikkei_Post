@@ -123,4 +123,32 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     // Tổng đơn hoàn hàng từ trước đến nay
     @Query("SELECT COUNT(o) FROM Order o WHERE o.currentStatus = 'RETURNED'")
     long countAllTimeReturned();
+
+    interface EtaHistorySample {
+        java.time.LocalDateTime getStartTime();
+        java.time.LocalDateTime getDeliveredAt();
+        Integer getReceiverDistrictId();
+        String getReceiverWardName();
+        Double getDistanceKm();
+    }
+
+    @Query("SELECT COALESCE(o.pickupCompletedAt, o.createdAt) AS startTime, " +
+           "o.deliveredAt AS deliveredAt, " +
+           "o.receiverDistrictId AS receiverDistrictId, " +
+           "o.receiverWardName AS receiverWardName, " +
+           "o.distanceKm AS distanceKm " +
+           "FROM Order o " +
+           "WHERE o.currentStatus = 'DELIVERED' " +
+           "AND o.deliveredAt IS NOT NULL " +
+           "AND o.deliveredAt >= :since " +
+           "AND o.senderProvinceId = :senderProvinceId " +
+           "AND o.receiverProvinceId = :receiverProvinceId " +
+           "AND (:serviceType IS NULL OR UPPER(o.serviceType) = UPPER(:serviceType)) " +
+           "ORDER BY o.deliveredAt DESC")
+    List<EtaHistorySample> findDeliveredOrderHistoryForEta(
+            @Param("senderProvinceId") Integer senderProvinceId,
+            @Param("receiverProvinceId") Integer receiverProvinceId,
+            @Param("serviceType") String serviceType,
+            @Param("since") java.time.LocalDateTime since,
+            Pageable pageable);
 }
