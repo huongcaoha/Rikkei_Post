@@ -52,6 +52,7 @@ export const CreateOrderPage: React.FC = () => {
   const ocrLoadingRef = useRef(false);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
   const skipRiskSignatureRef = useRef<string | null>(null);
+  const ocrFilledFieldsRef = useRef<Set<string>>(new Set());
   const handleOcrImageFileRef = useRef<(file: File) => Promise<void>>(async () => {});
   const watchedServiceType = Form.useWatch('serviceType', form);
   const watchedPaymentMethod = Form.useWatch('paymentMethod', form);
@@ -449,24 +450,55 @@ export const CreateOrderPage: React.FC = () => {
       );
 
       if (hasExtractedFields) {
+        const previousOcrFields = ocrFilledFieldsRef.current;
+        const nextOcrFields = new Set<string>();
         const patchValues: Record<string, any> = {};
-        if (res.receiverName) patchValues.receiverName = res.receiverName;
-        if (res.receiverPhone) patchValues.receiverPhone = res.receiverPhone;
-        if (res.receiverAddress) patchValues.receiverAddress = res.receiverAddress;
+
+        const assignOcrTextField = (field: string, value?: string | null) => {
+          if (value) {
+            patchValues[field] = value;
+            nextOcrFields.add(field);
+          } else if (previousOcrFields.has(field)) {
+            patchValues[field] = undefined;
+          }
+        };
+
+        assignOcrTextField('receiverName', res.receiverName);
+        assignOcrTextField('receiverPhone', res.receiverPhone);
+        assignOcrTextField('receiverAddress', res.receiverAddress);
+        assignOcrTextField('itemName', res.itemName);
+        assignOcrTextField('notes', res.notes);
+
         if (typeof res.matchedProvinceId === 'number') {
           patchValues.receiverProvinceId = res.matchedProvinceId;
           patchValues.receiverWardName = res.matchedWardName || undefined;
+          nextOcrFields.add('receiverProvinceId');
+          if (res.matchedWardName) {
+            nextOcrFields.add('receiverWardName');
+          }
+        } else {
+          patchValues.receiverProvinceId = undefined;
+          patchValues.receiverWardName = undefined;
+          setReceiverWards([]);
         }
-        if (res.itemName) patchValues.itemName = res.itemName;
+
         if (typeof res.actualWeightGram === 'number' && res.actualWeightGram > 0) {
           patchValues.actualWeightGram = res.actualWeightGram;
+          nextOcrFields.add('actualWeightGram');
+        } else if (previousOcrFields.has('actualWeightGram')) {
+          patchValues.actualWeightGram = undefined;
         }
+
         if (typeof res.codAmount === 'number' && res.codAmount >= 0) {
           patchValues.codAmount = res.codAmount;
+          nextOcrFields.add('codAmount');
+        } else if (previousOcrFields.has('codAmount')) {
+          patchValues.codAmount = undefined;
         } else if (form.getFieldValue('serviceType') !== 'INSTANT') {
           patchValues.codAmount = 0;
         }
-        if (res.notes) patchValues.notes = res.notes;
+
+        ocrFilledFieldsRef.current = nextOcrFields;
 
         const mergedValues = {
           ...form.getFieldsValue(true),

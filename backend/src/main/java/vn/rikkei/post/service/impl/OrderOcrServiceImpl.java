@@ -47,10 +47,17 @@ public class OrderOcrServiceImpl implements OrderOcrService {
     private static final Pattern STYLE_BLOCK_PATTERN = Pattern.compile("(?is)<style\\b[^>]*>.*?(?:</style>|$)");
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("(?s)<[^>]*>");
     private static final Pattern CONTROL_CHAR_PATTERN = Pattern.compile("\\p{Cntrl}");
+    private static final Pattern GUARD_PLACEHOLDER_PATTERN = Pattern.compile(
+            "\\[(?:STRIPPED_(?:INJECTION|UNTRUSTED_INJECTION|DIRECTIVE|BASE64_INJECTION)|ESCAPED_TAG)\\]"
+    );
     private static final Pattern COMBINING_MARKS_PATTERN = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
     private static final Pattern PHONE_CANDIDATE_PATTERN = Pattern.compile("(?:\\+?84|0)[1-9](?:[\\s.\\-()]*\\d){7,9}");
     private static final Pattern MARKDOWN_FENCE_START = Pattern.compile("^```[a-zA-Z0-9_-]*\\s*");
     private static final Pattern MARKDOWN_FENCE_END = Pattern.compile("\\s*```$");
+    private static final Pattern STREET_OR_HOUSE_PREFIX_PATTERN = Pattern.compile(
+            "^(?:so\\s+nha|so|duong|pho|ngo|hem|ngach|xa\\s+lo|quoc\\s+lo|dai\\s+lo|kiet|\\d+)\\b.*"
+    );
+    private static final Pattern COUNTRY_SUFFIX_PATTERN = Pattern.compile("(?:,\\s*|\\s+)(?:viet\\s*nam|vn)$");
 
     private static final Map<String, String> PROVINCE_ALIASES = Map.ofEntries(
             Map.entry("hn", "ha noi"),
@@ -386,7 +393,8 @@ public class OrderOcrServiceImpl implements OrderOcrService {
         }
 
         String guarded = promptSecurityGuard.sanitizeUntrustedDataForPrompt(withoutAnglesAndControls);
-        String collapsed = guarded.replaceAll("\\s+", " ").trim();
+        String withoutPlaceholders = GUARD_PLACEHOLDER_PATTERN.matcher(guarded).replaceAll(" ");
+        String collapsed = withoutPlaceholders.replaceAll("\\s+", " ").trim();
         return collapsed.isBlank() ? null : collapsed;
     }
 
@@ -551,29 +559,84 @@ public class OrderOcrServiceImpl implements OrderOcrService {
         }
 
         String expandedTarget = expandProvinceAliasesInText(aliased);
+        if (expandedTarget.length() < 4) {
+            return Optional.empty();
+        }
         return provinces.stream()
                 .filter(p -> {
                     String pNorm = stripProvincePrefix(normalizeVietnamese(p.getName()));
-                    if (pNorm.length() < 3) {
-                        return false;
-                    }
-                    return (expandedTarget.length() >= 3 && pNorm.contains(expandedTarget))
-                            || expandedTarget.contains(pNorm);
+                    return pNorm.length() >= 3 && matchesWholeWords(expandedTarget, pNorm);
                 })
                 .max(Comparator.comparingInt(p -> stripProvincePrefix(normalizeVietnamese(p.getName())).length()));
     }
 
     private Optional<Province> resolveProvinceFromAddressTail(String receiverAddress) {
-        String expanded = expandProvinceAliasesInText(normalizeVietnamese(receiverAddress));
+        if (receiverAddress == null || receiverAddress.isBlank()) {
+            return Optional.empty();
+        }
+        List<String> segments = Arrays.stream(receiverAddress.split("[,;|]+"))
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .toList();
+        if (segments.isEmpty()) {
+            return Optional.empty();
+        }
+
+        List<Province> provinces = loadActiveProvinces();
+        if (provinces.isEmpty()) {
+            return Optional.empty();
+        }
+
+        int lastIdx = segments.size() - 1;
+        Optional<Province> lastMatch = matchTrailingSegmentToProvince(segments.get(lastIdx), provinces);
+        if (lastMatch.isPresent()) {
+            return lastMatch;
+        }
+
+        if (lastIdx - 1 >= 0) {
+            String prevSegment = segments.get(lastIdx - 1);
+            String normPrev = normalizeVietnamese(prevSegment);
+            if (!STREET_OR_HOUSE_PREFIX_PATTERN.matcher(normPrev).matches()) {
+                return matchTrailingSegmentToProvince(prevSegment, provinces);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<Province> matchTrailingSegmentToProvince(String segment, List<Province> provinces) {
+        String normSeg = normalizeVietnamese(segment);
+        if (normSeg.isBlank() || STREET_OR_HOUSE_PREFIX_PATTERN.matcher(normSeg).matches()) {
+            return Optional.empty();
+        }
+        String withoutCountry = COUNTRY_SUFFIX_PATTERN.matcher(normSeg).replaceFirst("").trim();
+        String stripped = stripProvincePrefix(withoutCountry);
+        String aliased = PROVINCE_ALIASES.getOrDefault(stripped, stripped);
+        String expanded = expandProvinceAliasesInText(aliased);
         if (expanded.isBlank()) {
             return Optional.empty();
         }
-        return loadActiveProvinces().stream()
+
+        for (Province p : provinces) {
+            String pNorm = stripProvincePrefix(normalizeVietnamese(p.getName()));
+            if (pNorm.equals(stripped) || pNorm.equals(aliased)) {
+                return Optional.of(p);
+            }
+        }
+
+        return provinces.stream()
                 .filter(p -> {
                     String pNorm = stripProvincePrefix(normalizeVietnamese(p.getName()));
-                    return pNorm.length() >= 3 && expanded.matches(".*(?<![a-z0-9])" + Pattern.quote(pNorm) + "(?![a-z0-9]).*");
+                    return pNorm.length() >= 3
+                            && expanded.matches(".*(?<![a-z0-9])" + Pattern.quote(pNorm) + "$");
                 })
                 .max(Comparator.comparingInt(p -> stripProvincePrefix(normalizeVietnamese(p.getName())).length()));
+    }
+
+    private boolean matchesWholeWords(String text, String token) {
+        if (text == null || text.isBlank() || token == null || token.isBlank()) {
+            return false;
+        }
+        return text.matches(".*(?<![a-z0-9])" + Pattern.quote(token) + "(?![a-z0-9]).*");
     }
 
     private List<Province> loadActiveProvinces() {
