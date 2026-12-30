@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Form, Input, InputNumber, Select, Radio, Button, Card, Divider, message, Spin, Checkbox, Tooltip, Tag, Space, Alert } from 'antd';
 import { Package, User, MapPin, Calculator, CheckCircle, ArrowLeft, BookmarkCheck, RotateCcw, Truck, Crosshair, Navigation, ExternalLink, Zap, Wallet } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -38,6 +38,7 @@ export const CreateOrderPage: React.FC = () => {
     fallbackUsed?: boolean;
   } | null>(null);
   const [merchantTotalOrders, setMerchantTotalOrders] = useState<number>(0);
+  const calcSeqRef = useRef(0);
   const watchedServiceType = Form.useWatch('serviceType', form);
   const watchedPaymentMethod = Form.useWatch('paymentMethod', form);
 
@@ -265,6 +266,8 @@ export const CreateOrderPage: React.FC = () => {
   }, []);
 
   const triggerPriceCalculation = async (values: any, totalOrdersParam?: number) => {
+    const seq = ++calcSeqRef.current;
+
     if (values.serviceType === 'INSTANT') {
       const sLat = values.senderLat ?? senderLocation?.lat;
       const sLng = values.senderLng ?? senderLocation?.lng;
@@ -278,9 +281,12 @@ export const CreateOrderPage: React.FC = () => {
         typeof rLng === 'number';
 
       if (!hasCoords) {
-        setInstantQuote(null);
-        setInstantRouteMeta(null);
-        setEtaPrediction(null);
+        if (seq === calcSeqRef.current) {
+          setInstantQuote(null);
+          setInstantRouteMeta(null);
+          setEtaPrediction(null);
+          setCalculating(false);
+        }
         return;
       }
 
@@ -303,12 +309,14 @@ export const CreateOrderPage: React.FC = () => {
               destLng: rLng,
             },
           });
+          if (seq !== calcSeqRef.current) return;
           if (typeof routeRes.data?.distanceKm === 'number' && routeRes.data.distanceKm > 0) {
             routeDistanceKm = Number(routeRes.data.distanceKm.toFixed(2));
             durationMinutes = routeRes.data.durationMinutes;
             fallbackUsed = Boolean(routeRes.data.fallbackUsed);
           }
         } catch (routeErr) {
+          if (seq !== calcSeqRef.current) return;
           console.warn('OSRM dispatch/route tạm thời không phản hồi, chuyển sang tính tự động từ tọa độ GPS:', routeErr);
         }
 
@@ -323,6 +331,8 @@ export const CreateOrderPage: React.FC = () => {
           codAmount: values.codAmount || 0,
           itemValue: values.itemValue || 0,
         });
+        if (seq !== calcSeqRef.current) return;
+
         setInstantQuote(quote);
         setInstantRouteMeta({
           distanceKm: quote.distanceKm,
@@ -344,30 +354,35 @@ export const CreateOrderPage: React.FC = () => {
             receiverLat: rLat,
             receiverLng: rLng,
           });
+          if (seq !== calcSeqRef.current) return;
           setEtaPrediction(etaRes.data?.data ?? null);
         } catch (etaErr) {
+          if (seq !== calcSeqRef.current) return;
           console.warn('Không thể tải dự báo ETA lịch sử:', etaErr);
           setEtaPrediction(null);
         }
       } catch (e) {
-        console.error('Lỗi tính cước Hỏa tốc (Instant):', e);
+        if (seq === calcSeqRef.current) {
+          console.error('Lỗi tính cước Hỏa tốc (Instant):', e);
+        }
       } finally {
-        setCalculating(false);
+        if (seq === calcSeqRef.current) {
+          setCalculating(false);
+        }
       }
       return;
     }
 
     if (!values.senderProvinceId || !values.receiverProvinceId) {
-      setEtaPrediction(null);
+      if (seq === calcSeqRef.current) {
+        setPriceEstimate(null);
+        setEtaPrediction(null);
+        setCalculating(false);
+      }
       return;
     }
     setCalculating(true);
     try {
-      const sLat = values.senderLat ?? senderLocation?.lat;
-      const sLng = values.senderLng ?? senderLocation?.lng;
-      const rLat = values.receiverLat ?? receiverLocation?.lat;
-      const rLng = values.receiverLng ?? receiverLocation?.lng;
-
       const [estimate, etaRes] = await Promise.all([
         pricingApi.calculatePrice({
           senderProvinceId: values.senderProvinceId,
@@ -387,35 +402,37 @@ export const CreateOrderPage: React.FC = () => {
             senderProvinceId: values.senderProvinceId,
             receiverProvinceId: values.receiverProvinceId,
             serviceType: values.serviceType || 'STANDARD',
-            distanceKm: values.distanceKm,
+            distanceKm: undefined,
             senderWardName: values.senderWardName,
             receiverWardName: values.receiverWardName,
-            senderLat: typeof sLat === 'number' ? sLat : undefined,
-            senderLng: typeof sLng === 'number' ? sLng : undefined,
-            receiverLat: typeof rLat === 'number' ? rLat : undefined,
-            receiverLng: typeof rLng === 'number' ? rLng : undefined,
           })
           .catch((etaErr) => {
             console.warn('Không thể tải dự báo ETA lịch sử:', etaErr);
             return null;
           }),
       ]);
+      if (seq !== calcSeqRef.current) return;
       setPriceEstimate(estimate);
       setEtaPrediction(etaRes?.data?.data ?? null);
     } catch (e) {
-      console.error('Lỗi tính cước tạm tính:', e);
+      if (seq === calcSeqRef.current) {
+        console.error('Lỗi tính cước tạm tính:', e);
+      }
     } finally {
-      setCalculating(false);
+      if (seq === calcSeqRef.current) {
+        setCalculating(false);
+      }
     }
   };
 
-  const handleValuesChange = async (changedValues: any, allValues: any) => {
-    let nextValues = allValues;
-
+  const handleValuesChange = async (changedValues: any) => {
     // Khi chuyển gói dịch vụ sang Hỏa tốc (INSTANT) -> mặc định đặt lại COD về 0đ (vẫn cho phép người dùng nhập lại nếu cần)
     if (changedValues.serviceType === 'INSTANT') {
       form.setFieldValue('codAmount', 0);
-      nextValues = { ...allValues, codAmount: 0 };
+    } else if (changedValues.serviceType) {
+      form.setFieldValue('distanceKm', undefined);
+      setInstantQuote(null);
+      setInstantRouteMeta(null);
     }
 
     // Khi thay đổi Tỉnh người gửi -> tự động tải danh sách Xã/Phường người gửi
@@ -423,7 +440,6 @@ export const CreateOrderPage: React.FC = () => {
       const wardList = await loadWardsForProvince(changedValues.senderProvinceId, true);
       const nextSenderWard = wardList.length > 0 ? wardList[0] : 'Phường Trung Tâm';
       form.setFieldValue('senderWardName', nextSenderWard);
-      nextValues = { ...nextValues, senderWardName: nextSenderWard };
     }
 
     // Khi thay đổi Tỉnh người nhận -> tự động tải danh sách Xã/Phường người nhận
@@ -431,10 +447,9 @@ export const CreateOrderPage: React.FC = () => {
       const wardList = await loadWardsForProvince(changedValues.receiverProvinceId, false);
       const nextReceiverWard = wardList.length > 0 ? wardList[0] : 'Phường Trung Tâm';
       form.setFieldValue('receiverWardName', nextReceiverWard);
-      nextValues = { ...nextValues, receiverWardName: nextReceiverWard };
     }
 
-    triggerPriceCalculation(nextValues);
+    triggerPriceCalculation(form.getFieldsValue(true));
   };
 
   const handleReloadSavedSender = () => {

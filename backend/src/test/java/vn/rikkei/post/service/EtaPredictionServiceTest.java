@@ -14,6 +14,7 @@ import vn.rikkei.post.dto.ai.PredictEtaResponse;
 import vn.rikkei.post.dto.order.CreateOrderRequest;
 import vn.rikkei.post.dto.order.OrderResponse;
 import vn.rikkei.post.entity.Order;
+import vn.rikkei.post.entity.PricingMatrix;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.repository.OrderRepository.EtaHistorySample;
 import vn.rikkei.post.service.impl.AiCustomerSupportServiceImpl;
@@ -412,5 +413,177 @@ class EtaPredictionServiceTest {
         assertNotNull(predictedOrder.getEstimatedDeliveryAt());
         assertTrue(predictedOrder.getEstimatedDeliveryAt().isAfter(beforeEta.plusHours(2).plusMinutes(50)),
                 "Expected predicted ETA >= ~3h for 36km instant order, got " + predictedOrder.getEstimatedDeliveryAt());
+    }
+
+    @Test
+    @DisplayName("Tier B: fallback về nhóm giờ cao điểm/thấp điểm tuyến Tỉnh khi Phường không khớp")
+    void predictEta_FallsBackToTierBProvincePeriodWhenWardDoesNotMatch() {
+        when(pricingService.determineZone(1, 79)).thenReturn("INTER_REGION_FAR");
+        List<EtaHistorySample> history = List.of(
+                sample(7, 14, 0, "Phường Khác", null),
+                sample(8, 15, 0, "Phường Khác", null),
+                sample(17, 16, 0, "Phường Khác", null),
+                sample(18, 17, 0, "Phường Khác", null),
+                sample(19, 18, 0, "Phường Khác", null),
+                sample(11, 6, 0, "Phường Khác", null),
+                sample(12, 7, 0, "Phường Khác", null),
+                sample(13, 8, 0, "Phường Khác", null)
+        );
+        when(orderRepository.findDeliveredOrderHistoryForEta(eq(1), eq(79), eq("STANDARD"), any(), any()))
+                .thenReturn(history);
+
+        PredictEtaResponse res = etaPredictionService.predictEta(PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(79)
+                .receiverDistrictId(0)
+                .receiverWardName("Phường Cầu Giấy")
+                .departureHour(18)
+                .serviceType("STANDARD")
+                .weatherCondition("CLEAR")
+                .build());
+
+        assertEquals("MEDIUM", res.getConfidenceLevel());
+        assertEquals(5, res.getSampleSize());
+        assertTrue(res.getAppliedFactors().contains("TIER_B_PROVINCE_PERIOD"));
+        assertTrue(res.getMinHours() >= 14 && res.getMaxHours() <= 18,
+                "Expected Tier B peak hours [14..18], got " + res.getMinHours() + "-" + res.getMaxHours());
+    }
+
+    @Test
+    @DisplayName("Khớp theo receiverDistrictId > 0 khi wardName trống và chặn trùng tên Phường khác quận")
+    void predictEta_MatchesValidDistrictIdWhenWardBlankAndRejectsCrossDistrictWardCollision() {
+        when(pricingService.determineZone(1, 1)).thenReturn("INTRA_PROVINCE");
+
+        // 1. receiverWardName trống -> khớp đúng 5 mẫu cùng districtId = 12 (bỏ qua districtId = 99)
+        List<EtaHistorySample> byDistrict = List.of(
+                sample(14, 10, 12, "Phường Dịch Vọng", null),
+                sample(14, 11, 12, null, null),
+                sample(14, 11, 12, "   ", null),
+                sample(15, 12, 12, "Phường Nghĩa Đô", null),
+                sample(15, 12, 12, "Phường Yên Hòa", null),
+                sample(14, 30, 99, "Phường Khác", null)
+        );
+        when(orderRepository.findDeliveredOrderHistoryForEta(eq(1), eq(1), eq("STANDARD"), any(), any()))
+                .thenReturn(byDistrict);
+
+        PredictEtaResponse districtRes = etaPredictionService.predictEta(PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(1)
+                .receiverDistrictId(12)
+                .receiverWardName("   ")
+                .departureHour(14)
+                .serviceType("STANDARD")
+                .weatherCondition("CLEAR")
+                .build());
+
+        assertEquals("HIGH", districtRes.getConfidenceLevel());
+        assertEquals(5, districtRes.getSampleSize());
+        assertTrue(districtRes.getAppliedFactors().contains("TIER_A_WARD_HOUR"));
+        assertTrue(districtRes.getMaxHours() <= 12,
+                "Expected district 12 samples <= 12h, got " + districtRes.getMaxHours());
+
+        // 2. Cả hai đều có districtId > 0 nhưng khác nhau (12 vs 99) và trùng tên "Phường 1" -> không được khớp Tier A
+        List<EtaHistorySample> crossDistrictSameWard = List.of(
+                sample(14, 20, 99, "Phường 1", null),
+                sample(14, 21, 99, "Phường 1", null),
+                sample(14, 22, 99, "Phường 1", null),
+                sample(15, 22, 99, "Phường 1", null),
+                sample(15, 24, 99, "Phường 1", null)
+        );
+        when(orderRepository.findDeliveredOrderHistoryForEta(eq(1), eq(1), eq("STANDARD"), any(), any()))
+                .thenReturn(crossDistrictSameWard);
+
+        PredictEtaResponse crossRes = etaPredictionService.predictEta(PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(1)
+                .receiverDistrictId(12)
+                .receiverWardName("Phường 1")
+                .departureHour(14)
+                .serviceType("STANDARD")
+                .weatherCondition("CLEAR")
+                .build());
+
+        assertFalse(crossRes.getAppliedFactors().contains("TIER_A_WARD_HOUR"));
+        assertTrue(crossRes.getAppliedFactors().contains("TIER_B_PROVINCE_PERIOD"));
+        assertEquals("MEDIUM", crossRes.getConfidenceLevel());
+    }
+
+    @Test
+    @DisplayName("Tier A hỗ trợ khung giờ vắt qua nửa đêm (23h vs 0h-1h)")
+    void predictEta_MatchesMidnightWraparoundInTierAWindow() {
+        when(pricingService.determineZone(1, 79)).thenReturn("INTER_REGION_FAR");
+        List<EtaHistorySample> midnightSamples = List.of(
+                sample(22, 20, 0, "Phường Bến Thành", null),
+                sample(23, 21, 0, "Phường Bến Thành", null),
+                sample(0, 22, 0, "Phường Bến Thành", null),
+                sample(1, 23, 0, "Phường Bến Thành", null),
+                sample(1, 24, 0, "Phường Bến Thành", null),
+                sample(12, 48, 0, "Phường Bến Thành", null),
+                sample(13, 50, 0, "Phường Bến Thành", null)
+        );
+        when(orderRepository.findDeliveredOrderHistoryForEta(eq(1), eq(79), eq("EXPRESS"), any(), any()))
+                .thenReturn(midnightSamples);
+
+        PredictEtaResponse res = etaPredictionService.predictEta(PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(79)
+                .receiverDistrictId(0)
+                .receiverWardName("Phường Bến Thành")
+                .departureHour(23)
+                .serviceType("EXPRESS")
+                .weatherCondition("CLEAR")
+                .build());
+
+        assertEquals("HIGH", res.getConfidenceLevel());
+        assertEquals(5, res.getSampleSize());
+        assertTrue(res.getAppliedFactors().contains("TIER_A_WARD_HOUR"));
+        assertTrue(res.getMaxHours() <= 24, "Expected midnight bucket maxHours <= 24, got " + res.getMaxHours());
+    }
+
+    @Test
+    @DisplayName("Cold-start non-INSTANT kết hợp PricingMatrix từ PricingService và điều chỉnh theo distanceKm > 0")
+    void predictEta_BlendsNonInstantColdStartWithDistanceAndPricingMatrix() {
+        when(pricingService.determineZone(1, 79)).thenReturn("INTER_REGION_FAR");
+        when(pricingService.getPricingMatrix("STANDARD", "INTER_REGION_FAR"))
+                .thenReturn(PricingMatrix.builder()
+                        .serviceType("STANDARD")
+                        .zoneType("INTER_REGION_FAR")
+                        .estimatedDeliveryMinHours(40)
+                        .estimatedDeliveryHours(60)
+                        .build());
+        when(orderRepository.findDeliveredOrderHistoryForEta(eq(1), eq(79), eq("STANDARD"), any(), any()))
+                .thenReturn(List.of());
+
+        // Also verify 2-arg Spring constructor configures explicit OSRM timeouts instead of zero-timeout global bean
+        EtaPredictionServiceImpl springCtorService = new EtaPredictionServiceImpl(orderRepository, pricingService);
+        Object springRt = ReflectionTestUtils.getField(springCtorService, "restTemplate");
+        assertInstanceOf(RestTemplate.class, springRt);
+
+        PredictEtaResponse slaOnly = springCtorService.predictEta(PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(79)
+                .serviceType("STANDARD")
+                .departureHour(10)
+                .weatherCondition("CLEAR")
+                .build());
+
+        assertEquals("LOW_COLD_START", slaOnly.getConfidenceLevel());
+        assertEquals(40, slaOnly.getMinHours());
+        assertEquals(60, slaOnly.getMaxHours());
+
+        PredictEtaResponse withDistance = springCtorService.predictEta(PredictEtaRequest.builder()
+                .senderProvinceId(1)
+                .receiverProvinceId(79)
+                .serviceType("STANDARD")
+                .distanceKm(2100.0)
+                .departureHour(10)
+                .weatherCondition("CLEAR")
+                .build());
+
+        assertEquals("LOW_COLD_START", withDistance.getConfidenceLevel());
+        assertEquals(2100.0, withDistance.getOsrmDistanceKm());
+        // distanceDrivenMax = 2100/42 + 18 = 68.0 -> blendedMax = 0.65*60 + 0.35*68 = 62.8 -> ceil = 63
+        assertEquals(63, withDistance.getMaxHours());
+        assertTrue(withDistance.getMinHours() >= 40 && withDistance.getMinHours() <= withDistance.getMaxHours());
     }
 }

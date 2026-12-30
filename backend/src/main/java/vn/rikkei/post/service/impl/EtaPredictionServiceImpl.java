@@ -53,8 +53,14 @@ public class EtaPredictionServiceImpl implements EtaPredictionService {
     @Autowired
     public EtaPredictionServiceImpl(
             OrderRepository orderRepository,
+            PricingService pricingService) {
+        this(orderRepository, pricingService, createDefaultTimeoutRestTemplate());
+    }
+
+    public EtaPredictionServiceImpl(
+            OrderRepository orderRepository,
             PricingService pricingService,
-            @Autowired(required = false) RestTemplate restTemplate) {
+            RestTemplate restTemplate) {
         this.orderRepository = orderRepository;
         this.pricingService = pricingService;
         this.restTemplate = restTemplate != null ? restTemplate : createDefaultTimeoutRestTemplate();
@@ -414,6 +420,11 @@ public class EtaPredictionServiceImpl implements EtaPredictionService {
     }
 
     private boolean matchesWardOrValidDistrict(CleanedSample sample, Integer reqDistrictId, String reqWardNorm) {
+        if (reqDistrictId != null && reqDistrictId > 0
+                && sample.districtId() != null && sample.districtId() > 0
+                && !reqDistrictId.equals(sample.districtId())) {
+            return false;
+        }
         if (!reqWardNorm.isEmpty() && !sample.wardNorm().isEmpty()) {
             return wardsMatch(reqWardNorm, sample.wardNorm());
         }
