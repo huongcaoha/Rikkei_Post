@@ -51,6 +51,7 @@ import {
   InstantPricingConfig,
   PricingSurgeRule,
   PricingSurgeRuleRequest,
+  SurgeSuggestionResponse,
 } from '../types';
 
 const { Title, Text, Paragraph } = Typography;
@@ -103,6 +104,10 @@ export const PricingManagementPage: React.FC = () => {
   const [instantConfigForm] = Form.useForm();
   const [savingInstantConfig, setSavingInstantConfig] = useState<boolean>(false);
   const [surgeRules, setSurgeRules] = useState<PricingSurgeRule[]>([]);
+  const [surgeSuggestions, setSurgeSuggestions] = useState<SurgeSuggestionResponse | null>(null);
+  const [loadingSurgeSuggestions, setLoadingSurgeSuggestions] = useState<boolean>(false);
+  const [applyingSurgeSuggestion, setApplyingSurgeSuggestion] = useState<boolean>(false);
+  const [togglingSurgeRuleId, setTogglingSurgeRuleId] = useState<number | null>(null);
   const [surgeModalVisible, setSurgeModalVisible] = useState<boolean>(false);
   const [editingSurgeRule, setEditingSurgeRule] = useState<PricingSurgeRule | null>(null);
   const [surgeForm] = Form.useForm();
@@ -117,18 +122,20 @@ export const PricingManagementPage: React.FC = () => {
   const fetchInitialData = async () => {
     setLoading(true);
     try {
-      const [matrixData, policyData, provsData, instantCfgData, surgeRulesData] = await Promise.all([
+      const [matrixData, policyData, provsData, instantCfgData, surgeRulesData, surgeSuggestionData] = await Promise.all([
         pricingApi.getAllPricingMatrices(),
         pricingApi.getPricingPolicy(),
         locationApi.getProvinces().catch(() => []),
         pricingApi.getInstantConfig().catch(() => null),
         pricingApi.getSurgeRules().catch(() => []),
+        pricingApi.getSurgeSuggestions().catch(() => null),
       ]);
       setMatrices(matrixData || []);
       setPolicy(policyData);
       setProvinces(provsData || []);
       setInstantConfig(instantCfgData);
       setSurgeRules(surgeRulesData || []);
+      setSurgeSuggestions(surgeSuggestionData);
 
       if (instantCfgData) {
         instantConfigForm.setFieldsValue({
@@ -375,8 +382,12 @@ export const PricingManagementPage: React.FC = () => {
         message.success('Thêm quy tắc phụ thu động mới thành công!');
       }
       setSurgeModalVisible(false);
-      const updated = await pricingApi.getSurgeRules();
+      const [updated, refreshedSuggestions] = await Promise.all([
+        pricingApi.getSurgeRules(),
+        pricingApi.getSurgeSuggestions().catch(() => null),
+      ]);
       setSurgeRules(updated || []);
+      if (refreshedSuggestions) setSurgeSuggestions(refreshedSuggestions);
     } catch (err: any) {
       message.error('Không thể lưu quy tắc phụ thu: ' + (err.response?.data?.message || err.message));
     } finally {
@@ -385,19 +396,66 @@ export const PricingManagementPage: React.FC = () => {
   };
 
   const handleToggleSurgeRule = async (id: number) => {
+    if (togglingSurgeRuleId !== null) return;
+    setTogglingSurgeRuleId(id);
     try {
       const updated = await pricingApi.toggleSurgeRule(id);
-      setSurgeRules(surgeRules.map((r) => (r.id === id ? updated : r)));
+      setSurgeRules((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      const refreshedSuggestions = await pricingApi.getSurgeSuggestions().catch(() => null);
+      if (refreshedSuggestions) setSurgeSuggestions(refreshedSuggestions);
       message.success(`Đã ${updated.isActive ? 'bật' : 'tắt'} quy tắc "${updated.name}"`);
     } catch (err: any) {
       message.error('Không thể đổi trạng thái quy tắc: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setTogglingSurgeRuleId(null);
+    }
+  };
+
+  const handleRefreshSurgeSuggestions = async () => {
+    if (loadingSurgeSuggestions) return;
+    setLoadingSurgeSuggestions(true);
+    try {
+      const next = await pricingApi.getSurgeSuggestions();
+      setSurgeSuggestions(next);
+    } catch (err: any) {
+      message.error('Không thể tải đề xuất phụ thu AI: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setLoadingSurgeSuggestions(false);
+    }
+  };
+
+  const handleApplySurgeSuggestion = async (action: 'ENABLE' | 'DISABLE') => {
+    if (applyingSurgeSuggestion) return;
+    setApplyingSurgeSuggestion(true);
+    try {
+      await pricingApi.applySurgeSuggestion({
+        action,
+        multiplier: action === 'ENABLE' ? surgeSuggestions?.recommendedMultiplier : undefined,
+      });
+      const [updatedRules, updatedSuggestions] = await Promise.all([
+        pricingApi.getSurgeRules(),
+        pricingApi.getSurgeSuggestions().catch(() => null),
+      ]);
+      setSurgeRules(updatedRules || []);
+      if (updatedSuggestions) setSurgeSuggestions(updatedSuggestions);
+      message.success(
+        action === 'ENABLE'
+          ? 'Đã áp dụng đề xuất bật phụ thu giờ cao điểm!'
+          : 'Đã tắt quy tắc phụ thu giờ cao điểm!'
+      );
+    } catch (err: any) {
+      message.error('Không thể áp dụng đề xuất AI: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setApplyingSurgeSuggestion(false);
     }
   };
 
   const handleDeleteSurgeRule = async (id: number) => {
     try {
       await pricingApi.deleteSurgeRule(id);
-      setSurgeRules(surgeRules.filter((r) => r.id !== id));
+      setSurgeRules((prev) => prev.filter((r) => r.id !== id));
+      const refreshedSuggestions = await pricingApi.getSurgeSuggestions().catch(() => null);
+      if (refreshedSuggestions) setSurgeSuggestions(refreshedSuggestions);
       message.success('Đã xóa quy tắc phụ thu');
     } catch (err: any) {
       message.error('Không thể xóa quy tắc phụ thu: ' + (err.response?.data?.message || err.message));
@@ -1320,6 +1378,99 @@ export const PricingManagementPage: React.FC = () => {
                   <Card
                     title={
                       <span className="flex items-center gap-2 font-bold text-gray-800">
+                        <Sparkles size={18} className="text-red-600" />
+                        Đề xuất Phụ thu Giờ cao điểm (AI Dispatch)
+                      </span>
+                    }
+                    extra={
+                      <Space size="small">
+                        <Button
+                          size="small"
+                          icon={<RotateCcw size={14} />}
+                          loading={loadingSurgeSuggestions}
+                          onClick={handleRefreshSurgeSuggestions}
+                        >
+                          Làm mới AI
+                        </Button>
+                        {surgeSuggestions?.shouldEnableSurge && (
+                          <Button
+                            type="primary"
+                            size="small"
+                            icon={<Zap size={14} />}
+                            loading={applyingSurgeSuggestion}
+                            disabled={applyingSurgeSuggestion}
+                            onClick={() => handleApplySurgeSuggestion('ENABLE')}
+                            className="bg-red-600 hover:bg-red-700 font-semibold"
+                          >
+                            Áp dụng đề xuất (×{surgeSuggestions.recommendedMultiplier})
+                          </Button>
+                        )}
+                        {surgeSuggestions?.shouldDisableSurge && (
+                          <Button
+                            size="small"
+                            danger
+                            loading={applyingSurgeSuggestion}
+                            disabled={applyingSurgeSuggestion}
+                            onClick={() => handleApplySurgeSuggestion('DISABLE')}
+                          >
+                            Tắt phụ thu cao điểm
+                          </Button>
+                        )}
+                      </Space>
+                    }
+                    className="rounded-2xl border border-amber-200 bg-amber-50/40"
+                  >
+                    {surgeSuggestions ? (
+                      <div className="space-y-3">
+                        <Alert
+                          type={
+                            surgeSuggestions.shouldEnableSurge
+                              ? 'warning'
+                              : surgeSuggestions.shouldDisableSurge
+                                ? 'info'
+                                : surgeSuggestions.goDispatchAvailable === false
+                                  ? 'info'
+                                  : 'success'
+                          }
+                          showIcon
+                          message={surgeSuggestions.summary}
+                        />
+                        {surgeSuggestions.hotZones && surgeSuggestions.hotZones.length > 0 && (
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            {surgeSuggestions.hotZones.slice(0, 3).map((zone) => (
+                              <div
+                                key={zone.zoneId}
+                                className="rounded-xl border border-amber-200 bg-white p-3 text-xs space-y-1"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <Tag color={zone.intensity === 'SURGE' ? 'red' : 'orange'}>
+                                    {zone.intensity}
+                                  </Tag>
+                                  <span className="font-bold text-red-600">
+                                    Đề xuất ×{zone.recommendedMultiplier}
+                                  </span>
+                                </div>
+                                <div className="text-gray-700">
+                                  Đơn chờ: <b>{zone.waitingOrders}</b> • Tài xế: <b>{zone.onlineDrivers}</b>
+                                </div>
+                                <div className="text-gray-500">
+                                  Tỷ lệ cung/cầu: <b>{Number(zone.demandRatio).toFixed(2)}x</b>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <Text type="secondary" className="text-sm">
+                        Chưa có dữ liệu mật độ khu vực từ AI Dispatch. Bấm &quot;Làm mới AI&quot; để kiểm tra lại.
+                      </Text>
+                    )}
+                  </Card>
+
+                  <Card
+                    title={
+                      <span className="flex items-center gap-2 font-bold text-gray-800">
                         <Sliders size={18} className="text-red-600" />
                         Quy tắc Phụ thu Động (Surge Rules) ({surgeRules.length})
                       </span>
@@ -1408,6 +1559,8 @@ export const PricingManagementPage: React.FC = () => {
                               checked={isActive}
                               checkedChildren="Bật"
                               unCheckedChildren="Tắt"
+                              loading={togglingSurgeRuleId === record.id}
+                              disabled={togglingSurgeRuleId !== null}
                               onChange={() => handleToggleSurgeRule(record.id)}
                             />
                           ),

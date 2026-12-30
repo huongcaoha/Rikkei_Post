@@ -9,6 +9,7 @@ import {
   PricingSurgeRuleRequest,
   InstantQuoteRequest,
   InstantQuoteResponse,
+  SurgeSuggestionResponse,
 } from '../types';
 
 export const pricingApi = {
@@ -107,6 +108,19 @@ export const pricingApi = {
 
   quoteInstant: async (data: InstantQuoteRequest): Promise<InstantQuoteResponse> => {
     const res = await apiClient.post('/pricing/instant/quote', data);
+    return res.data.data;
+  },
+
+  getSurgeSuggestions: async (): Promise<SurgeSuggestionResponse> => {
+    const res = await apiClient.get('/pricing/instant/surge-suggestions');
+    return res.data.data;
+  },
+
+  applySurgeSuggestion: async (data?: {
+    action?: 'ENABLE' | 'DISABLE';
+    multiplier?: number;
+  }): Promise<PricingSurgeRule | null> => {
+    const res = await apiClient.post('/pricing/instant/surge-suggestions/apply', data || {});
     return res.data.data;
   },
 };

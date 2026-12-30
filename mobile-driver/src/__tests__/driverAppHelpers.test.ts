@@ -369,6 +369,67 @@ describe('R2/R3/R4 Boundary: transition sequences, validation, malformed coords 
     expect(active?.itemName).toBe('Tài liệu');
   });
 
+  it('includes valid hotspots circles in buildMapStatePayload and filters invalid coords/radii', () => {
+    const payload = buildMapStatePayload({
+      driverLocation: { lat: 21.0285, lng: 105.8542 },
+      hotspots: [
+        {
+          zoneId: 'zone_ok',
+          lat: 21.031,
+          lng: 105.855,
+          radiusMeters: 1000,
+          waitingOrders: 4,
+          onlineDrivers: 1,
+          demandRatio: 4.0,
+          recommendedMultiplier: 1.4,
+          intensity: 'SURGE',
+        },
+        {
+          zoneId: 'zone_zero_origin',
+          lat: 0,
+          lng: 0,
+          radiusMeters: 1000,
+          waitingOrders: 3,
+          intensity: 'SURGE',
+        },
+        {
+          zoneId: 'zone_bad_radius',
+          lat: 21.04,
+          lng: 105.86,
+          radiusMeters: 0,
+          waitingOrders: 3,
+          intensity: 'HIGH',
+        },
+        {
+          zoneId: 'zone_nan_lat',
+          lat: Number.NaN,
+          lng: 105.86,
+          radiusMeters: 1000,
+          waitingOrders: 3,
+          intensity: 'HIGH',
+        },
+        {
+          zoneId: 'zone_out_of_range',
+          lat: 95,
+          lng: 105.86,
+          radiusMeters: 1000,
+          waitingOrders: 2,
+          intensity: 'HIGH',
+        },
+      ],
+    });
+
+    expect(payload.hotspots).toHaveLength(1);
+    expect(payload.hotspots[0].zoneId).toBe('zone_ok');
+    expect(payload.hotspots[0].radiusMeters).toBe(1000);
+
+    const html = buildDriverMapStaticHtml();
+    expect(html).toContain('hotspotLayers');
+    expect(html).toContain('L.circle');
+    expect(html).toContain('🔥 Vùng nóng:');
+    expect(html).toContain('circle.bindPopup(textPopup(');
+  });
+
   it('enforces daily cancel lock until midnight and unlocks automatically after lock timestamp', () => {
     const now = Date.parse('2026-12-27T18:00:00');
     expect(isDriverCancelLockedNow('2026-12-28T00:00:00', now)).toBe(true);

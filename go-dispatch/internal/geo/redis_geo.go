@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,12 @@ type WaitingOrderMatch struct {
 	DistanceKm float64                 `json:"distanceKm"`
 }
 
+type GeoCoord struct {
+	ID  int64   `json:"id"`
+	Lat float64 `json:"lat"`
+	Lng float64 `json:"lng"`
+}
+
 type Store interface {
 	UpdateDriverLocation(ctx context.Context, driverID int64, lat, lng float64) error
 	RemoveDriver(ctx context.Context, driverID int64) error
@@ -57,6 +64,8 @@ type Store interface {
 	RemoveWaitingOrder(ctx context.Context, orderID int64) error
 	FindWaitingOrdersNear(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]client.InternalOrderDto, error)
 	FindWaitingOrdersNearWithDistance(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]WaitingOrderMatch, error)
+	ListActiveOnlineDriversWithCoords(ctx context.Context) ([]GeoCoord, error)
+	ListActiveWaitingOrdersWithCoords(ctx context.Context) ([]GeoCoord, error)
 }
 
 type RedisGeoStore struct {
@@ -401,4 +410,82 @@ func (s *RedisGeoStore) ReleaseOrderLock(ctx context.Context, orderID int64, own
 		return nil
 	}
 	return releaseOrderLockScript.Run(ctx, s.client, []string{orderLockKey(orderID)}, owner).Err()
+}
+
+func (s *RedisGeoStore) ListActiveOnlineDriversWithCoords(ctx context.Context) ([]GeoCoord, error) {
+	return s.listActiveGeoCoords(ctx, OnlineDriversGeoKey, driverHeartbeatKey)
+}
+
+func (s *RedisGeoStore) ListActiveWaitingOrdersWithCoords(ctx context.Context) ([]GeoCoord, error) {
+	return s.listActiveGeoCoords(ctx, WaitingOrdersGeoKey, waitingOrderKey)
+}
+
+func (s *RedisGeoStore) listActiveGeoCoords(ctx context.Context, geoKey string, keyBuilder func(int64) string) ([]GeoCoord, error) {
+	members, err := s.client.ZRange(ctx, geoKey, 0, -1).Result()
+	if err != nil {
+		if err == redis.Nil {
+			return []GeoCoord{}, nil
+		}
+		return nil, err
+	}
+	if len(members) == 0 {
+		return []GeoCoord{}, nil
+	}
+
+	type parsedMember struct {
+		raw string
+		id  int64
+	}
+	valid := make([]parsedMember, 0, len(members))
+	rawNames := make([]string, 0, len(members))
+	for _, m := range members {
+		id, parseErr := strconv.ParseInt(strings.TrimSpace(m), 10, 64)
+		if parseErr != nil || id <= 0 {
+			continue
+		}
+		valid = append(valid, parsedMember{raw: m, id: id})
+		rawNames = append(rawNames, m)
+	}
+	if len(valid) == 0 {
+		return []GeoCoord{}, nil
+	}
+
+	positions, err := s.client.GeoPos(ctx, geoKey, rawNames...).Result()
+	if err != nil && err != redis.Nil {
+		return nil, err
+	}
+
+	pipe := s.client.Pipeline()
+	existsCmds := make([]*redis.IntCmd, len(valid))
+	for i, pm := range valid {
+		existsCmds[i] = pipe.Exists(ctx, keyBuilder(pm.id))
+	}
+	if _, pipeErr := pipe.Exec(ctx); pipeErr != nil && pipeErr != redis.Nil {
+		return nil, pipeErr
+	}
+
+	coords := make([]GeoCoord, 0, len(valid))
+	for i, pm := range valid {
+		if i >= len(positions) || positions[i] == nil {
+			continue
+		}
+		lat := positions[i].Latitude
+		lng := positions[i].Longitude
+		if math.IsNaN(lat) || math.IsNaN(lng) || math.IsInf(lat, 0) || math.IsInf(lng, 0) {
+			continue
+		}
+		if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+			continue
+		}
+		existsVal, existsErr := existsCmds[i].Result()
+		if existsErr != nil || existsVal == 0 {
+			continue
+		}
+		coords = append(coords, GeoCoord{
+			ID:  pm.id,
+			Lat: lat,
+			Lng: lng,
+		})
+	}
+	return coords, nil
 }

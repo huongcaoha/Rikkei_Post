@@ -208,3 +208,52 @@ func TestRedisGeo_WaitingOrderQueueAddFindRemove(t *testing.T) {
 		t.Fatalf("expected stale member 202 pruned from %s, got err=%v", WaitingOrdersGeoKey, scoreErr)
 	}
 }
+
+func TestRedisGeo_ListActiveCoordsExcludesExpiredTTLs(t *testing.T) {
+	mr, rdb, store := setupTestGeoStore(t)
+	ctx := context.Background()
+
+	if err := store.UpdateDriverLocation(ctx, 1, 21.0285, 105.8542); err != nil {
+		t.Fatalf("UpdateDriverLocation failed: %v", err)
+	}
+	// Stale driver in GEO set without heartbeat key
+	if err := rdb.GeoAdd(ctx, OnlineDriversGeoKey, &redis.GeoLocation{
+		Name:      "2",
+		Latitude:  21.0300,
+		Longitude: 105.8550,
+	}).Err(); err != nil {
+		t.Fatalf("GeoAdd stale driver failed: %v", err)
+	}
+
+	if err := store.AddWaitingOrder(ctx, client.InternalOrderDto{
+		OrderID:   301,
+		SenderLat: 21.0290,
+		SenderLng: 105.8545,
+	}); err != nil {
+		t.Fatalf("AddWaitingOrder 301 failed: %v", err)
+	}
+	if err := store.AddWaitingOrder(ctx, client.InternalOrderDto{
+		OrderID:   302,
+		SenderLat: 21.0310,
+		SenderLng: 105.8560,
+	}); err != nil {
+		t.Fatalf("AddWaitingOrder 302 failed: %v", err)
+	}
+	mr.Del(waitingOrderKey(302))
+
+	drivers, err := store.ListActiveOnlineDriversWithCoords(ctx)
+	if err != nil {
+		t.Fatalf("ListActiveOnlineDriversWithCoords failed: %v", err)
+	}
+	if len(drivers) != 1 || drivers[0].ID != 1 {
+		t.Fatalf("expected only active driver 1, got %+v", drivers)
+	}
+
+	orders, err := store.ListActiveWaitingOrdersWithCoords(ctx)
+	if err != nil {
+		t.Fatalf("ListActiveWaitingOrdersWithCoords failed: %v", err)
+	}
+	if len(orders) != 1 || orders[0].ID != 301 {
+		t.Fatalf("expected only active waiting order 301, got %+v", orders)
+	}
+}

@@ -15,6 +15,7 @@ import {
   claimWaitingOrder,
   extractApiErrorMessage,
   getActiveInstantDriverOrder,
+  getDemandHotspots,
   getWaitingOrders,
 } from '../services/api';
 import {
@@ -41,7 +42,7 @@ import {
   saveActiveOrder,
 } from '../services/tokenStorage';
 import { driverWsClient, WsConnectionStatus } from '../services/wsClient';
-import { ActiveInstantOrder, DriverLocation, OrderOfferPayload, WaitingOrderSummary } from '../types';
+import { ActiveInstantOrder, DemandHotspotZone, DriverLocation, OrderOfferPayload, WaitingOrderSummary } from '../types';
 import { useAuth } from './AuthContext';
 
 const DEFAULT_FALLBACK_LOCATION: DriverLocation = {
@@ -58,6 +59,7 @@ interface DriverDispatchContextValue {
   offerState: OfferState;
   activeOrder: ActiveInstantOrder | null;
   waitingOrders: WaitingOrderSummary[];
+  hotspots: DemandHotspotZone[];
   loadingWaitingOrders: boolean;
   claimingOrderId: number | null;
   toggleOnline: () => Promise<void>;
@@ -87,6 +89,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
   const [offerState, dispatchOffer] = useReducer(offerReducer, initialOfferState);
   const [activeOrder, setActiveOrder] = useState<ActiveInstantOrder | null>(null);
   const [waitingOrders, setWaitingOrders] = useState<WaitingOrderSummary[]>([]);
+  const [hotspots, setHotspots] = useState<DemandHotspotZone[]>([]);
   const [loadingWaitingOrders, setLoadingWaitingOrders] = useState(false);
   const [claimingOrderId, setClaimingOrderId] = useState<number | null>(null);
 
@@ -117,6 +120,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
       setIsOnline(false);
       setHasRealGps(false);
       setWaitingOrders([]);
+      setHotspots([]);
       stopOrderRingtone();
       void dismissIncomingOrderNotification();
       void stopBackgroundDispatchTracking();
@@ -169,8 +173,14 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
       const targetLoc = locOverride || locationRef.current;
       setLoadingWaitingOrders(true);
       try {
-        const list = await getWaitingOrders(targetLoc.lat, targetLoc.lng, 50);
+        const [list, hotspotList] = await Promise.all([
+          getWaitingOrders(targetLoc.lat, targetLoc.lng, 50),
+          getDemandHotspots(targetLoc.lat, targetLoc.lng, 20).catch(() => null),
+        ]);
         setWaitingOrders(list);
+        if (hotspotList !== null) {
+          setHotspots(hotspotList);
+        }
       } catch {
         // Keep previous list on transient network failure
       } finally {
@@ -637,6 +647,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         offerState,
         activeOrder,
         waitingOrders,
+        hotspots,
         loadingWaitingOrders,
         claimingOrderId,
         toggleOnline,

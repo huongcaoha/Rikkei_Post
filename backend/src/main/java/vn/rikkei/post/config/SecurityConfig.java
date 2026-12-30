@@ -87,6 +87,7 @@ public class SecurityConfig {
                                 "/actuator/info",
                                 "/error"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/pricing/instant/surge-suggestions").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/pricing/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/pricing/calculate", "/api/v1/pricing/instant/quote", "/api/v1/media/upload-driver-doc", "/api/v1/media/upload-driver-doc-async").permitAll()
                         // Protected endpoints

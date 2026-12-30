@@ -1545,6 +1545,32 @@ export interface InstantQuoteResponse {
   requiredDriverWalletBalance: number;
 }
 
+export interface DemandZoneSummary {
+  zoneId: string;
+  centerLat: number;
+  centerLng: number;
+  radiusMeters: number;
+  waitingOrders: number;
+  onlineDrivers: number;
+  demandRatio: number;
+  recommendedMultiplier: number;
+  intensity: 'SURGE' | 'HIGH' | 'NORMAL' | string;
+}
+
+export interface SurgeSuggestionResponse {
+  shouldEnableSurge: boolean;
+  shouldDisableSurge: boolean;
+  recommendedRuleType: string;
+  recommendedMultiplier: number;
+  summary: string;
+  hotZones: DemandZoneSummary[];
+  activePeakRules: PricingSurgeRule[];
+  goDispatchAvailable?: boolean;
+  totalWaitingOrders?: number;
+  totalOnlineDrivers?: number;
+  generatedAt?: string;
+}
+
 export interface EmployeeProfile {
   id?: number;
   userId: number;

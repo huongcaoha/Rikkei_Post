@@ -147,12 +147,25 @@ export interface WaitingOrderMapMarker {
   pickupAddress?: string;
 }
 
+export interface HotspotMapCircle {
+  zoneId: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  waitingOrders: number;
+  onlineDrivers?: number;
+  demandRatio?: number;
+  recommendedMultiplier?: number;
+  intensity: string;
+}
+
 export interface MapStatePayload {
   driver: MapPoint | null;
   pickup: MapPoint | null;
   dropoff: MapPoint | null;
   route: [number, number][];
   waitingOrders: WaitingOrderMapMarker[];
+  hotspots: HotspotMapCircle[];
 }
 
 export function buildMapStatePayload(opts: {
@@ -162,6 +175,7 @@ export function buildMapStatePayload(opts: {
   polyline?: [number, number][];
   polylineOrder?: 'lnglat' | 'latlng';
   waitingOrders?: WaitingOrderMapMarker[];
+  hotspots?: HotspotMapCircle[];
 }): MapStatePayload {
   const order = opts.polylineOrder ?? 'lnglat';
   const route: [number, number][] = (opts.polyline || [])
@@ -175,6 +189,21 @@ export function buildMapStatePayload(opts: {
     route,
     waitingOrders: (opts.waitingOrders || []).filter(
       (w) => Number.isFinite(w.lat) && Number.isFinite(w.lng) && (w.lat !== 0 || w.lng !== 0)
+    ),
+    hotspots: (opts.hotspots || []).filter(
+      (h) =>
+        Boolean(h) &&
+        Number.isFinite(h.lat) &&
+        Number.isFinite(h.lng) &&
+        h.lat >= -90 &&
+        h.lat <= 90 &&
+        h.lng >= -180 &&
+        h.lng <= 180 &&
+        (h.lat !== 0 || h.lng !== 0) &&
+        Number.isFinite(h.radiusMeters) &&
+        h.radiusMeters > 0 &&
+        Number.isFinite(h.waitingOrders) &&
+        h.waitingOrders > 0
     ),
   };
 }
@@ -308,6 +337,7 @@ export function buildDriverMapStaticHtml(): string {
       var pickupMarker = null;
       var dropoffMarker = null;
       var waitingMarkers = [];
+      var hotspotLayers = [];
       var routeCasing = null;
       var routeLine = null;
       var userInteracted = false;
@@ -462,6 +492,39 @@ export function buildDriverMapStaticHtml(): string {
           map.removeLayer(waitingMarkers[wi]);
         }
         waitingMarkers = [];
+
+        for (var hi = 0; hi < hotspotLayers.length; hi++) {
+          map.removeLayer(hotspotLayers[hi]);
+        }
+        hotspotLayers = [];
+
+        if (Array.isArray(payload.hotspots) && payload.hotspots.length > 0) {
+          for (var j = 0; j < payload.hotspots.length; j++) {
+            (function(hs) {
+              if (!Number.isFinite(hs.lat) || !Number.isFinite(hs.lng) || !Number.isFinite(hs.radiusMeters) || hs.radiusMeters <= 0) return;
+              var isSurge = String(hs.intensity || '').toUpperCase() === 'SURGE';
+              var strokeColor = isSurge ? '#dc2626' : '#f59e0b';
+              var fillColor = isSurge ? '#ef4444' : '#f59e0b';
+              var circle = L.circle([hs.lat, hs.lng], {
+                radius: hs.radiusMeters,
+                color: strokeColor,
+                weight: 2,
+                opacity: 0.75,
+                fillColor: fillColor,
+                fillOpacity: isSurge ? 0.24 : 0.16
+              }).addTo(map);
+              var multText = (Number.isFinite(hs.recommendedMultiplier) && hs.recommendedMultiplier > 1)
+                ? ' • Đề xuất x' + Number(hs.recommendedMultiplier).toFixed(1)
+                : '';
+              var driversText = Number.isFinite(hs.onlineDrivers)
+                ? ' • ' + hs.onlineDrivers + ' tài xế'
+                : '';
+              var hsLabel = '🔥 Vùng nóng: ' + hs.waitingOrders + ' đơn chờ' + driversText + multText;
+              circle.bindPopup(textPopup(hsLabel));
+              hotspotLayers.push(circle);
+            })(payload.hotspots[j]);
+          }
+        }
 
         if (Array.isArray(payload.waitingOrders) && payload.waitingOrders.length > 0) {
           for (var i = 0; i < payload.waitingOrders.length; i++) {

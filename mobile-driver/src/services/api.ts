@@ -7,6 +7,7 @@ import {
   CompleteOrderPodRequest,
   CompleteReturnOrderRequest,
   CreatePayOsTopupRequest,
+  DemandHotspotZone,
   DispatchRouteResponse,
   DriverCancelOrderResponse,
   DriverEarningsStatsResponse,
@@ -330,6 +331,23 @@ export async function getWaitingOrders(
     }
   );
   return Array.isArray(res.data?.orders) ? res.data.orders : [];
+}
+
+export async function getDemandHotspots(
+  lat?: number,
+  lng?: number,
+  radiusKm: number = 20
+): Promise<DemandHotspotZone[]> {
+  const res = await dispatchApiClient.get<{ zones?: DemandHotspotZone[] }>(
+    '/api/v1/driver/hotspots',
+    {
+      params: {
+        ...(typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : {}),
+        radiusKm,
+      },
+    }
+  );
+  return Array.isArray(res.data?.zones) ? res.data.zones : [];
 }
 
 export async function claimWaitingOrder(orderId: number): Promise<{

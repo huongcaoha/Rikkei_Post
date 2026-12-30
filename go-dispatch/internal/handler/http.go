@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"rkp-go-dispatch/internal/auth"
 	"rkp-go-dispatch/internal/client"
 	"rkp-go-dispatch/internal/dispatch"
+	"rkp-go-dispatch/internal/geo"
 	"rkp-go-dispatch/internal/kafka"
 	"rkp-go-dispatch/internal/routing"
 	"rkp-go-dispatch/internal/ws"
@@ -39,6 +41,7 @@ type Server struct {
 	dispatcher     OrderDispatcher
 	publisher      kafka.EventPublisher
 	hub            *ws.Hub
+	geoStore       geo.Store
 }
 
 func NewServer(
@@ -61,6 +64,20 @@ func NewServer(
 	}
 }
 
+func (s *Server) SetGeoStore(store geo.Store) {
+	s.geoStore = store
+}
+
+func (s *Server) resolveGeoStore() geo.Store {
+	if s.geoStore != nil {
+		return s.geoStore
+	}
+	if s.hub != nil {
+		return s.hub.GeoStore()
+	}
+	return nil
+}
+
 func (s *Server) SetupRouter() *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
@@ -81,12 +98,14 @@ func (s *Server) SetupRouter() *gin.Engine {
 		{
 			internal.POST("/orders", s.StartDispatch)
 			internal.POST("/orders/:orderId/cancel", s.CancelDispatchOrder)
+			internal.GET("/demand-zones", s.GetDemandZones)
 		}
 
 		driver := v1.Group("/driver")
 		driver.Use(s.requireDriverJWT())
 		{
 			driver.GET("/waiting-orders", s.GetWaitingOrders)
+			driver.GET("/hotspots", s.GetDriverHotspots)
 			driver.POST("/orders/:orderId/claim", s.ClaimOrder)
 			driver.POST("/orders/:orderId/cancel", s.DriverCancelOrder)
 			driver.POST("/orders/:orderId/pickup", s.PickupOrder)
@@ -575,5 +594,212 @@ func writeBackendError(c *gin.Context, err error) {
 }
 
 func validCoords(lat, lng float64) bool {
-	return !math.IsNaN(lat) && !math.IsNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+	return !math.IsNaN(lat) && !math.IsNaN(lng) && !math.IsInf(lat, 0) && !math.IsInf(lng, 0) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+}
+
+const (
+	demandCellDegrees      = 0.018
+	demandZoneRadiusMeters = 1000.0
+)
+
+type DemandZoneSummary struct {
+	ZoneID                string  `json:"zoneId"`
+	CenterLat             float64 `json:"centerLat"`
+	CenterLng             float64 `json:"centerLng"`
+	RadiusMeters          float64 `json:"radiusMeters"`
+	WaitingOrders         int     `json:"waitingOrders"`
+	OnlineDrivers         int     `json:"onlineDrivers"`
+	DemandRatio           float64 `json:"demandRatio"`
+	RecommendedMultiplier float64 `json:"recommendedMultiplier"`
+	Intensity             string  `json:"intensity"`
+}
+
+type DemandZonesResponse struct {
+	GeneratedAt        string              `json:"generatedAt"`
+	TotalWaitingOrders int                 `json:"totalWaitingOrders"`
+	TotalOnlineDrivers int                 `json:"totalOnlineDrivers"`
+	Zones              []DemandZoneSummary `json:"zones"`
+}
+
+func (s *Server) GetDemandZones(c *gin.Context) {
+	zones, totalWaiting, totalDrivers, err := s.computeDemandZones(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, DemandZonesResponse{
+		GeneratedAt:        time.Now().UTC().Format(time.RFC3339),
+		TotalWaitingOrders: totalWaiting,
+		TotalOnlineDrivers: totalDrivers,
+		Zones:              zones,
+	})
+}
+
+func (s *Server) GetDriverHotspots(c *gin.Context) {
+	driverID := c.GetInt64("driverId")
+	lat, err1 := strconv.ParseFloat(c.Query("lat"), 64)
+	lng, err2 := strconv.ParseFloat(c.Query("lng"), 64)
+	radiusKm, errR := strconv.ParseFloat(c.Query("radiusKm"), 64)
+	if errR != nil || math.IsNaN(radiusKm) || math.IsInf(radiusKm, 0) || radiusKm <= 0 {
+		radiusKm = 20.0
+	}
+
+	if err1 != nil || err2 != nil || !validCoords(lat, lng) {
+		if s.hub != nil && driverID > 0 {
+			if loc, ok, err := s.hub.GetDriverLocation(c.Request.Context(), driverID); err == nil && ok && loc != nil {
+				lat = loc.Lat
+				lng = loc.Lng
+				err1, err2 = nil, nil
+			}
+		}
+	}
+	if err1 != nil || err2 != nil || !validCoords(lat, lng) {
+		lat = 21.0285
+		lng = 105.8542
+	}
+
+	zones, _, _, err := s.computeDemandZones(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+
+	filtered := make([]DemandZoneSummary, 0, len(zones))
+	for _, z := range zones {
+		if z.Intensity != "HIGH" && z.Intensity != "SURGE" {
+			continue
+		}
+		if routing.HaversineKm(lat, lng, z.CenterLat, z.CenterLng) <= radiusKm {
+			filtered = append(filtered, z)
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"zones": filtered})
+}
+
+func (s *Server) computeDemandZones(ctx context.Context) ([]DemandZoneSummary, int, int, error) {
+	store := s.resolveGeoStore()
+	if store == nil {
+		return []DemandZoneSummary{}, 0, 0, nil
+	}
+
+	waitingOrders, err := store.ListActiveWaitingOrdersWithCoords(ctx)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	onlineDrivers, err := store.ListActiveOnlineDriversWithCoords(ctx)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
+	zones := aggregateDemandZones(waitingOrders, onlineDrivers)
+	return zones, len(waitingOrders), len(onlineDrivers), nil
+}
+
+type gridCellKey struct {
+	latIdx int64
+	lngIdx int64
+}
+
+type gridCellStats struct {
+	latSum        float64
+	lngSum        float64
+	waitingOrders int
+	onlineDrivers int
+}
+
+func aggregateDemandZones(waitingOrders, onlineDrivers []geo.GeoCoord) []DemandZoneSummary {
+	cells := make(map[gridCellKey]*gridCellStats)
+
+	getCell := func(lat, lng float64) (gridCellKey, *gridCellStats, bool) {
+		if !validCoords(lat, lng) {
+			return gridCellKey{}, nil, false
+		}
+		k := gridCellKey{
+			latIdx: int64(math.Floor(lat / demandCellDegrees)),
+			lngIdx: int64(math.Floor(lng / demandCellDegrees)),
+		}
+		st, ok := cells[k]
+		if !ok {
+			st = &gridCellStats{}
+			cells[k] = st
+		}
+		return k, st, true
+	}
+
+	for _, o := range waitingOrders {
+		if _, st, ok := getCell(o.Lat, o.Lng); ok {
+			st.latSum += o.Lat
+			st.lngSum += o.Lng
+			st.waitingOrders++
+		}
+	}
+	for _, d := range onlineDrivers {
+		if _, st, ok := getCell(d.Lat, d.Lng); ok {
+			st.onlineDrivers++
+		}
+	}
+
+	zones := make([]DemandZoneSummary, 0, len(cells))
+	for k, st := range cells {
+		if st.waitingOrders <= 0 {
+			continue
+		}
+		centerLat := math.Round((st.latSum/float64(st.waitingOrders))*1e6) / 1e6
+		centerLng := math.Round((st.lngSum/float64(st.waitingOrders))*1e6) / 1e6
+		if !validCoords(centerLat, centerLng) {
+			continue
+		}
+
+		denom := math.Max(float64(st.onlineDrivers), 1.0)
+		ratio := math.Round((float64(st.waitingOrders)/denom)*100) / 100
+		if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+			ratio = 0
+		}
+
+		intensity, multiplier := classifyDemandZone(st.waitingOrders, ratio)
+		zones = append(zones, DemandZoneSummary{
+			ZoneID:                fmt.Sprintf("zone_%d_%d", k.latIdx, k.lngIdx),
+			CenterLat:             centerLat,
+			CenterLng:             centerLng,
+			RadiusMeters:          demandZoneRadiusMeters,
+			WaitingOrders:         st.waitingOrders,
+			OnlineDrivers:         st.onlineDrivers,
+			DemandRatio:           ratio,
+			RecommendedMultiplier: multiplier,
+			Intensity:             intensity,
+		})
+	}
+
+	sort.Slice(zones, func(i, j int) bool {
+		if zones[i].DemandRatio != zones[j].DemandRatio {
+			return zones[i].DemandRatio > zones[j].DemandRatio
+		}
+		if zones[i].WaitingOrders != zones[j].WaitingOrders {
+			return zones[i].WaitingOrders > zones[j].WaitingOrders
+		}
+		return zones[i].ZoneID < zones[j].ZoneID
+	})
+
+	return zones
+}
+
+func classifyDemandZone(waitingOrders int, demandRatio float64) (string, float64) {
+	if waitingOrders >= 4 || demandRatio >= 3.0 {
+		switch {
+		case demandRatio >= 5.0 || waitingOrders >= 8:
+			return "SURGE", 1.5
+		case demandRatio >= 4.0 || waitingOrders >= 6:
+			return "SURGE", 1.4
+		default:
+			return "SURGE", 1.3
+		}
+	}
+	if waitingOrders >= 2 || demandRatio >= 2.0 {
+		if demandRatio >= 2.5 || waitingOrders >= 3 {
+			return "HIGH", 1.3
+		}
+		return "HIGH", 1.2
+	}
+	return "NORMAL", 1.0
 }

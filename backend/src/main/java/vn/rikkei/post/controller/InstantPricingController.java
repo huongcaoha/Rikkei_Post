@@ -11,9 +11,11 @@ import vn.rikkei.post.dto.pricing.InstantPricingConfigRequest;
 import vn.rikkei.post.dto.pricing.InstantQuoteRequest;
 import vn.rikkei.post.dto.pricing.InstantQuoteResponse;
 import vn.rikkei.post.dto.pricing.PricingSurgeRuleRequest;
+import vn.rikkei.post.dto.pricing.SurgeSuggestionResponse;
 import vn.rikkei.post.entity.InstantPricingConfig;
 import vn.rikkei.post.entity.PricingSurgeRule;
 import vn.rikkei.post.service.InstantPricingService;
+import vn.rikkei.post.service.SurgeAdvisorService;
 
 import java.util.List;
 
@@ -23,6 +25,7 @@ import java.util.List;
 public class InstantPricingController {
 
     private final InstantPricingService instantPricingService;
+    private final SurgeAdvisorService surgeAdvisorService;
 
     @GetMapping("/config")
     public ResponseEntity<ApiResponse<InstantPricingConfig>> getConfig() {
@@ -85,5 +88,21 @@ public class InstantPricingController {
     ) {
         InstantQuoteResponse quote = instantPricingService.calculateInstantQuote(request);
         return ResponseEntity.ok(ApiResponse.success(quote, "Báo giá giao hàng Hỏa tốc thành công"));
+    }
+
+    @GetMapping("/surge-suggestions")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<SurgeSuggestionResponse>> getSurgeSuggestions() {
+        SurgeSuggestionResponse suggestion = surgeAdvisorService.evaluateSurgeSuggestions();
+        return ResponseEntity.ok(ApiResponse.success(suggestion, "Đánh giá đề xuất phụ thu giờ cao điểm thành công"));
+    }
+
+    @PostMapping("/surge-suggestions/apply")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<PricingSurgeRule>> applySurgeSuggestion(
+            @RequestBody(required = false) SurgeSuggestionResponse.ApplyRequest request
+    ) {
+        PricingSurgeRule rule = surgeAdvisorService.applySuggestedAction(request);
+        return ResponseEntity.ok(ApiResponse.success(rule, "Đã áp dụng đề xuất phụ thu giờ cao điểm"));
     }
 }

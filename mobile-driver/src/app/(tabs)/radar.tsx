@@ -69,6 +69,7 @@ export default function RadarScreen() {
     offerState,
     activeOrder,
     waitingOrders,
+    hotspots,
     loadingWaitingOrders,
     claimingOrderId,
     toggleOnline,
@@ -685,6 +686,17 @@ export default function RadarScreen() {
               pickupDistanceKm: w.pickupDistanceKm,
               driverNetAmount: w.driverNetAmount,
               pickupAddress: w.pickupAddress,
+            }))}
+            hotspots={hotspots.map((hz) => ({
+              zoneId: hz.zoneId,
+              lat: hz.centerLat,
+              lng: hz.centerLng,
+              radiusMeters: hz.radiusMeters,
+              waitingOrders: hz.waitingOrders,
+              onlineDrivers: hz.onlineDrivers,
+              demandRatio: hz.demandRatio,
+              recommendedMultiplier: hz.recommendedMultiplier,
+              intensity: hz.intensity,
             }))}
             height={380}
             onRecenterPress={() => {

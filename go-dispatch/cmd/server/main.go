@@ -91,6 +91,7 @@ func main() {
 		kafkaProducer,
 		hub,
 	)
+	srv.SetGeoStore(geoStore)
 
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,

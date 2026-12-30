@@ -338,6 +338,13 @@ func (h *Hub) GetDriverLocation(ctx context.Context, driverID int64) (*geo.Drive
 	return h.geoStore.GetDriverLocation(ctx, driverID)
 }
 
+func (h *Hub) GeoStore() geo.Store {
+	if h == nil {
+		return nil
+	}
+	return h.geoStore
+}
+
 func extractToken(c *gin.Context) string {
 	authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
 	if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {

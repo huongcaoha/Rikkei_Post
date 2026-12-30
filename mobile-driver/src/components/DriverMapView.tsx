@@ -5,6 +5,7 @@ import { WebView, type WebViewMessageEvent, type WebViewProps } from 'react-nati
 import {
   buildDriverMapStaticHtml,
   buildMapStatePayload,
+  HotspotMapCircle,
   MapPoint,
   MapStatePayload,
   serializeMapUpdateScript,
@@ -12,7 +13,7 @@ import {
 } from '../services/driverAppHelpers';
 import { COLORS, RADIUS } from '../theme/tokens';
 
-export type { MapPoint };
+export type { HotspotMapCircle, MapPoint };
 export type LeafletLatLngTuple = LeafletNamespace.LatLngTuple;
 
 interface NativeWebViewHandle {
@@ -31,6 +32,7 @@ export interface DriverMapViewProps {
   polyline?: [number, number][];
   polylineOrder?: 'lnglat' | 'latlng';
   waitingOrders?: WaitingOrderMapMarker[];
+  hotspots?: HotspotMapCircle[];
   height?: number;
   onRecenterPress?: () => void;
   onSelectWaitingOrder?: (orderId: number) => void;
@@ -43,6 +45,7 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
   polyline,
   polylineOrder = 'lnglat',
   waitingOrders,
+  hotspots,
   height = 280,
   onRecenterPress,
   onSelectWaitingOrder,
@@ -63,8 +66,9 @@ export const DriverMapView: React.FC<DriverMapViewProps> = ({
         polyline,
         polylineOrder,
         waitingOrders,
+        hotspots,
       }),
-    [driverLocation, pickupLocation, dropoffLocation, polyline, polylineOrder, waitingOrders]
+    [driverLocation, pickupLocation, dropoffLocation, polyline, polylineOrder, waitingOrders, hotspots]
   );
 
   const pendingStateRef = useRef<MapStatePayload>(currentPayload);

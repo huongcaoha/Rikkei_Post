@@ -90,6 +90,14 @@ func (m *mockGeoStore) ReleaseOrderLock(_ context.Context, _ int64, _ string) er
 	return nil
 }
 
+func (m *mockGeoStore) ListActiveOnlineDriversWithCoords(_ context.Context) ([]geo.GeoCoord, error) {
+	return nil, nil
+}
+
+func (m *mockGeoStore) ListActiveWaitingOrdersWithCoords(_ context.Context) ([]geo.GeoCoord, error) {
+	return nil, nil
+}
+
 func TestHub_HandleGPSPingTriggersLocationUpdateWhenOnlineOnly(t *testing.T) {
 	store := &mockGeoStore{}
 	hub := NewHub(store, nil)

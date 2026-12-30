@@ -385,3 +385,15 @@ export interface DriverCancelOrderResponse {
   orderDriverCancelCount: number;
   message: string;
 }
+
+export interface DemandHotspotZone {
+  zoneId: string;
+  centerLat: number;
+  centerLng: number;
+  radiusMeters: number;
+  waitingOrders: number;
+  onlineDrivers: number;
+  demandRatio: number;
+  recommendedMultiplier: number;
+  intensity: 'SURGE' | 'HIGH' | 'NORMAL' | string;
+}
