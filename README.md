@@ -116,9 +116,9 @@ flowchart TB
 
 Chế độ này chỉ chạy các container hạ tầng nền trên Docker, còn 4 ứng dụng chạy trực tiếp trên máy host để sửa code/reload tức thì mà không tốn thời gian build lại Docker image:
 
-#### Bước 1: Bật hạ tầng nền (PostgreSQL `:5433`, Redis `:6379`, Kafka `:9092`)
+#### Bước 1: Bật hạ tầng nền (PostgreSQL `:5433`, Redis `:6379`, Kafka `:9092`, Kafka UI `:8089`)
 ```powershell
-docker compose up -d postgres redis kafka kafka-ui
+docker compose --profile dev up -d postgres redis kafka kafka-ui
 ```
 
 #### Bước 2: Chạy Spring Boot Core Backend (`:8080`)
@@ -188,3 +188,171 @@ docker compose up -d --build
 | **Kafka Web UI** | `http://localhost:8089` | Giám sát topics & consumer groups |
 | **PostgreSQL 15** | `localhost:5433` | DB: `rkp_logistics`, User: `rkp_admin` |
 | **Redis 7** | `localhost:6379` | GEO index, Offer state & Distributed Locks |
+
+---
+
+## ☁️ HƯỚNG DẪN TRIỂN KHAI LÊN VPS MỚI QUA GITHUB ACTIONS CI/CD (VPS 4 GB RAM / 30 GB NVMe)
+
+Hệ thống đã cấu hình sẵn quy trình CI/CD tự động trong [`.github/workflows/deploy.yml`](file:///d:/My_Project/Logistics_research_project/.github/workflows/deploy.yml):
+1. Khi bạn push code lên nhánh `main`, **GitHub Actions** (`ubuntu-latest`) sẽ tự đăng nhập Docker Hub, **build sẵn 3 Docker image** (`rkp-backend`, `rkp-frontend`, `rkp-go-dispatch`) và push lên Docker Hub.
+2. Tiếp đó, job `deploy-to-vps` sẽ **SSH vào VPS**, đồng bộ `docker-compose.yml` và [`scripts/vps-harden.sh`](file:///d:/My_Project/Logistics_research_project/scripts/vps-harden.sh), chạy tối ưu bảo mật/log, **pull các image dựng sẵn** về và chạy container bằng Docker Compose (**VPS không phải tự build lại code Java/React/Go**).
+
+> **Lưu ý cấu hình định mức trên VPS 4 GB:**
+> - Toàn bộ 7 container production (`postgres`, `redis`, `kafka`, `minio`, `backend`, `frontend`, `go-dispatch`) đã được giới hạn tổng `mem_limit` ở mức **2128 MB (~2.08 GB)** và `KAFKA_HEAP_OPTS="-Xmx384m -Xms256m"`.
+> - Không bật `--profile dev` (`kafka-ui`, `mailhog`) và không bật `--profile local-osrm` trực tiếp trên VPS 4 GB (giữ nguyên `OSRM_BASE_URL=https://router.project-osrm.org`).
+
+### Bước 1: Cài đặt Docker & tạo Swap trên VPS mới (chỉ làm 1 lần đầu)
+
+SSH vào VPS Ubuntu/Debian mới thuê bằng quyền `root` (hoặc user có `sudo` không yêu cầu mật khẩu):
+
+```bash
+ssh root@<VPS_IP>
+```
+
+Cập nhật hệ điều hành và cài đặt Docker Engine + Docker Compose v2 plugin:
+
+```bash
+apt-get update && apt-get upgrade -y
+curl -fsSL https://get.docker.com | sh
+systemctl enable docker
+systemctl start docker
+
+# Kiểm tra phiên bản Docker & Docker Compose v2
+docker --version
+docker compose version
+```
+
+Tạo thêm **Swap 2 GB** làm vùng đệm an toàn khi các container JVM (`kafka`, `backend`) khởi động đồng thời:
+
+```bash
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+sysctl vm.swappiness=10
+echo 'vm.swappiness=10' >> /etc/sysctl.conf
+free -h
+```
+
+*(Khuyên dùng)* Tạo khóa SSH dành riêng cho GitHub Actions để không phải lưu mật khẩu `root` lên GitHub Secrets:
+
+```bash
+ssh-keygen -t ed25519 -C "github-actions-deploy" -f ~/.ssh/rkp_deploy -N ""
+cat ~/.ssh/rkp_deploy.pub >> ~/.ssh/authorized_keys
+chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys
+
+# In Private Key để dán vào GitHub Secret VPS_SSH_KEY
+cat ~/.ssh/rkp_deploy
+```
+
+### Bước 2: Khởi tạo file biến môi trường `.env` Production trên VPS
+
+Ngay trên VPS, tạo thư mục `/root/rkp_project` và tệp `.env` chứa thông số thật của hệ thống (thay thế các giá trị `<...>` bằng mật khẩu/key production của bạn):
+
+```bash
+mkdir -p /root/rkp_project
+cat <<'EOF' > /root/rkp_project/.env
+# Khóa toàn bộ cổng nội bộ (5433, 6379, 9092, 9000, 9001, 8080, 8085) về localhost
+DOCKER_BIND_IP=127.0.0.1
+DOCKER_USERNAME=<dockerhub_username>
+FRONTEND_PORT=80
+
+# Thông số DB, Redis & JWT/Internal Secret (bắt buộc đổi sang chuỗi mạnh cho Production)
+POSTGRES_DB=rkp_logistics
+POSTGRES_USER=rkp_admin
+POSTGRES_PASSWORD=<mat_khau_postgres_manh>
+REDIS_PASSWORD=<mat_khau_redis_manh>
+APP_JWT_SECRET=<chuoi_jwt_secret_base64_it_nhat_64_ky_tu>
+INTERNAL_API_SECRET=<chuoi_internal_secret_rieng>
+
+# Dùng máy chủ định tuyến OSRM công cộng để tiết kiệm RAM/SSD
+OSRM_BASE_URL=https://router.project-osrm.org
+
+# Tích hợp dịch vụ ngoài (Mail SMTP, PayOS VietQR, OAuth2, Cloudflare R2)
+SPRING_MAIL_HOST=smtp.gmail.com
+SPRING_MAIL_PORT=587
+SPRING_MAIL_USERNAME=<email_smtp>
+SPRING_MAIL_PASSWORD=<app_password_smtp>
+PAYOS_CLIENT_ID=<payos_client_id>
+PAYOS_API_KEY=<payos_api_key>
+PAYOS_CHECKSUM_KEY=<payos_checksum_key>
+GOOGLE_CLIENT_ID=<google_client_id>
+GITHUB_CLIENT_ID=<github_client_id>
+GITHUB_CLIENT_SECRET=<github_client_secret>
+R2_ACCOUNT_ID=<r2_account_id>
+R2_ACCESS_KEY_ID=<r2_access_key_id>
+R2_SECRET_ACCESS_KEY=<r2_secret_access_key>
+R2_BUCKET_NAME=rikkei-post
+R2_PUBLIC_URL_PREFIX=<r2_public_url_prefix>
+EOF
+chmod 600 /root/rkp_project/.env
+```
+
+### Bước 3: Khai báo GitHub Secrets trên Repository
+
+Trên GitHub, vào **Settings → Secrets and variables → Actions → New repository secret** và thêm các biến sau:
+
+| Tên Secret | Bắt buộc | Giá trị cần điền |
+| :--- | :---: | :--- |
+| `DOCKER_USERNAME` | Có | Tên tài khoản Docker Hub của bạn |
+| `DOCKER_PASSWORD` | Có | Password hoặc Access Token Docker Hub |
+| `VPS_HOST` | Có | Địa chỉ IP công khai của VPS |
+| `VPS_USERNAME` | Có | Tên user SSH trên VPS (khuyên dùng `root`) |
+| `VPS_SSH_KEY` | Có *(hoặc dùng `VPS_PASSWORD`)* | Toàn bộ nội dung Private Key vừa in ở Bước 1 (`-----BEGIN OPENSSH PRIVATE KEY----- ...`) |
+| `VPS_PASSWORD` | Tùy chọn | Mật khẩu SSH VPS (chỉ cần nếu không dùng `VPS_SSH_KEY`) |
+| `VPS_PORT` | Tùy chọn | Cổng SSH nếu VPS không dùng cổng mặc định `22` |
+| `VITE_API_BASE_URL` | Tùy chọn | **Nên để trống / không tạo**, để Frontend mặc định gọi `/api/v1` qua Nginx cùng domain |
+
+### Bước 4: Kích hoạt Deploy tự động & Kiểm tra vận hành trên VPS
+
+Từ máy cá nhân, đẩy code lên nhánh `main` (hoặc vào tab **Actions → CI/CD Pipeline - Rikkei Post Logistics → Run/Re-run all jobs** trên GitHub):
+
+```bash
+git push origin main
+```
+
+Trong quá trình deploy, workflow sẽ tự động chạy [`scripts/vps-harden.sh`](file:///d:/My_Project/Logistics_research_project/scripts/vps-harden.sh) để cấu hình **Docker log rotation** (`max-size: 10m`, `max-file: 3`), gắn `DOCKER_BIND_IP=127.0.0.1` và bật **UFW chỉ mở cổng `22`, `80`, `443`**. Sau khi GitHub Actions báo xanh, SSH lại vào VPS kiểm tra:
+
+```bash
+cd /root/rkp_project
+
+# 1. Kiểm tra đủ 7 container production đã Up và mức tiêu thụ RAM thực tế
+docker compose ps
+docker stats --no-stream
+
+# 2. Kiểm tra cấu hình log rotation toàn cục của Docker
+cat /etc/docker/daemon.json
+
+# 3. Kiểm tra tường lửa UFW (chỉ cho phép 22, 80, 443) và socket đang bind về 127.0.0.1
+ufw status verbose
+ss -tlnp
+
+# 4. Kiểm tra HTTP/Nginx trả lời trên cổng 80
+curl -I http://localhost/
+
+# 5. Xem log realtime nếu cần kiểm tra khởi động Spring Boot / Go Dispatch
+docker compose logs -f --tail=100 backend go-dispatch frontend
+```
+
+### Bước 5: Gắn Tên miền, HTTPS (`443`) & Trỏ Mobile Driver App lên VPS
+
+Vì mọi cổng nội bộ (`8080`, `8085`, `5433`, `6379`, `9092`, `9000`, `9001`) đã được khóa về `127.0.0.1` và chặn bởi UFW, cả Web Portal lẫn Mobile Driver App đều kết nối thống nhất qua **Nginx trên cổng `80` / `443`** ([`frontend/nginx.conf`](file:///d:/My_Project/Logistics_research_project/frontend/nginx.conf)):
+- Trỏ bản ghi DNS `A` của tên miền (ví dụ `rikkeipost.vn`) về `<VPS_IP>`, rồi bật Proxy + SSL trên Cloudflare (hoặc cấu hình Nginx/Certbot trên host VPS chuyển tiếp `443` về `http://127.0.0.1:80`).
+- Cập nhật biến kết nối cho Mobile Driver App (`mobile-driver/.env`) khi build/chạy với server thật:
+
+```env
+EXPO_PUBLIC_API_BASE_URL=https://rikkeipost.vn/api/v1
+EXPO_PUBLIC_DISPATCH_HTTP_URL=https://rikkeipost.vn
+EXPO_PUBLIC_DISPATCH_WS_URL=wss://rikkeipost.vn/ws/driver
+```
+
+- *(Tùy chọn)* Nếu muốn bật thêm cron tự động backup CSDL PostgreSQL ban đêm trên VPS (có thể bật `ENABLE_OFFSITE_BACKUP=true` trong `scripts/backup-db.sh` nếu dùng `rclone` đẩy lên Cloudflare R2/S3), chép thư mục `scripts/` từ máy cá nhân lên VPS rồi cài cron:
+
+```bash
+# Chạy trên máy cá nhân (từ thư mục gốc dự án)
+scp -r scripts root@<VPS_IP>:/root/rkp_project/
+
+# Sau đó chạy trên VPS
+ssh root@<VPS_IP> "sed -i 's/\r$//' /root/rkp_project/scripts/*.sh && chmod +x /root/rkp_project/scripts/*.sh && /root/rkp_project/scripts/install-cron-backup.sh"
+```
