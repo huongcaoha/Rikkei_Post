@@ -95,9 +95,10 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Prepare docker-compose.yml
+      - name: Prepare deployment files
         run: |
           echo "COMPOSE_B64=$(base64 -w 0 docker-compose.yml)" >> $GITHUB_ENV
+          echo "VPS_HARDEN_B64=$(base64 -w 0 scripts/vps-harden.sh)" >> $GITHUB_ENV
 
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.0
@@ -108,16 +109,18 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT || 22 }}
           command_timeout: 20m
-          envs: COMPOSE_B64
+          envs: COMPOSE_B64,VPS_HARDEN_B64
           script: |
             set -e
-            mkdir -p /root/rkp_project
+            mkdir -p /root/rkp_project/scripts
             cd /root/rkp_project
 
-            # Cập nhật ngay lập tức file docker-compose.yml từ Git qua SSH
-            echo "$COMPOSE_B64" | base64 -d > docker-compose.yml
+            # Cập nhật ngay lập tức docker-compose.yml & script hardening từ Git qua SSH
+            echo "$COMPOSE_B64" | base64 -d | tr -d '\r' > docker-compose.yml
+            echo "$VPS_HARDEN_B64" | base64 -d | tr -d '\r' > scripts/vps-harden.sh
+            chmod +x scripts/vps-harden.sh
 
-            # 0. Tự động đồng bộ thời gian chuẩn (NTP) cho VPS
+            # 0. Tự động đồng bộ thời gian chuẩn (NTP) & Hardening VPS (log rotation + UFW + bind 127.0.0.1)
             echo "==> Tự động đồng bộ đồng hồ hệ thống VPS..."
             timedatectl set-timezone Asia/Ho_Chi_Minh 2>/dev/null || true
             timedatectl set-ntp true 2>/dev/null || true
@@ -126,7 +129,11 @@ jobs:
             fi
             systemctl restart chrony 2>/dev/null || true
 
-            # 1. Đảm bảo hạ tầng Database & Message Broker chạy trước
+            VPS_SSH_PORT="${{ secrets.VPS_PORT || 22 }}" ENV_FILE="/root/rkp_project/.env" ./scripts/vps-harden.sh
+            export DOCKER_BIND_IP=127.0.0.1
+
+            # 1. Gỡ container dev cũ (nếu có) và đảm bảo hạ tầng Database & Message Broker chạy trước
+            docker rm -f rkp-kafka-ui rkp-mailhog 2>/dev/null || true
             echo "==> Khởi động hạ tầng nền tảng (Postgres, Kafka, Redis, MinIO)..."
             docker compose up -d postgres kafka redis minio
 
