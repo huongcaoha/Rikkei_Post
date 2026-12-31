@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"testing"
@@ -121,5 +122,23 @@ func TestDecodeJWTSecret_RawFallbackWhenInvalidBase64(t *testing.T) {
 	})
 	if _, err := validator.ValidateInstantDriverToken(token); err != nil {
 		t.Fatalf("expected valid token with raw fallback secret, got %v", err)
+	}
+}
+
+func TestValidateInstantDriverToken_ShortSecretSha256JavaCompatibility(t *testing.T) {
+	shortSecret := "short_secret_2026"
+	derived := sha256.Sum256([]byte(shortSecret))
+
+	validator := NewJWTValidator(shortSecret)
+	token := signTestToken(t, derived[:], Claims{
+		UserID: 15,
+		Roles:  "ROLE_INSTANT_DRIVER",
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   "driver15",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	})
+	if _, err := validator.ValidateInstantDriverToken(token); err != nil {
+		t.Fatalf("expected valid token with sha256-derived key from short secret, got %v", err)
 	}
 }

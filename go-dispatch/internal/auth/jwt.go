@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -45,13 +46,22 @@ func DecodeJWTSecret(secret string) []byte {
 }
 
 type JWTValidator struct {
-	signingKey []byte
+	signingKey    []byte
+	derivedKey    []byte
+	hasDerivedKey bool
 }
 
 func NewJWTValidator(secret string) *JWTValidator {
-	return &JWTValidator{
-		signingKey: DecodeJWTSecret(secret),
+	primary := DecodeJWTSecret(secret)
+	v := &JWTValidator{
+		signingKey: primary,
 	}
+	if len(primary) < 32 {
+		sum := sha256.Sum256(primary)
+		v.derivedKey = sum[:]
+		v.hasDerivedKey = true
+	}
+	return v
 }
 
 func (v *JWTValidator) ParseAndValidate(tokenString string) (*Claims, error) {
@@ -60,6 +70,19 @@ func (v *JWTValidator) ParseAndValidate(tokenString string) (*Claims, error) {
 		return nil, ErrMissingToken
 	}
 
+	claims, err := parseClaimsWithKey(tokenString, v.signingKey)
+	if err != nil && v.hasDerivedKey {
+		if derivedClaims, derivedErr := parseClaimsWithKey(tokenString, v.derivedKey); derivedErr == nil {
+			claims, err = derivedClaims, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return claims, nil
+}
+
+func parseClaimsWithKey(tokenString string, key []byte) (*Claims, error) {
 	claims := &Claims{}
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -68,7 +91,7 @@ func (v *JWTValidator) ParseAndValidate(tokenString string) (*Claims, error) {
 		if token.Method.Alg() != jwt.SigningMethodHS256.Alg() {
 			return nil, fmt.Errorf("unexpected HMAC algorithm: %s", token.Method.Alg())
 		}
-		return v.signingKey, nil
+		return key, nil
 	})
 	if err != nil || !token.Valid {
 		return nil, ErrInvalidToken

@@ -1,7 +1,6 @@
 package vn.rikkei.post.security;
 
 import io.jsonwebtoken.*;
-import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,6 +11,10 @@ import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
 
 import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 import java.util.Date;
 import java.util.stream.Collectors;
 
@@ -26,8 +29,33 @@ public class JwtTokenProvider {
     private long jwtExpirationMs;
 
     private SecretKey getSigningKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(this.jwtSecret);
-        return Keys.hmacShaKeyFor(keyBytes);
+        return Keys.hmacShaKeyFor(decodeJwtSecret(this.jwtSecret));
+    }
+
+    static byte[] decodeJwtSecret(String secret) {
+        String trimmed = secret != null ? secret.trim() : "";
+        byte[] candidate = null;
+        if (!trimmed.isEmpty()) {
+            try {
+                byte[] decoded = Base64.getDecoder().decode(trimmed);
+                if (decoded.length > 0) {
+                    candidate = decoded;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Fallback sang raw UTF-8 khi secret chứa ký tự ngoài Base64 chuẩn (vd: '_', '-', '!')
+            }
+        }
+        if (candidate == null) {
+            candidate = trimmed.getBytes(StandardCharsets.UTF_8);
+        }
+        if (candidate.length >= 32) {
+            return candidate;
+        }
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(candidate);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", ex);
+        }
     }
 
     public String generateToken(Authentication authentication) {
