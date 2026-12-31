@@ -199,14 +199,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const refreshUser = useCallback(async (): Promise<AuthResponse | null> => {
-    const [token, savedUser] = await Promise.all([getAccessToken(), getUserInfo()]);
-    const current = userRef.current || savedUser;
-    if (!token && !current?.accessToken) return null;
-    const me = await getMe();
-    const merged = mergeUserSessionWithProfile(current, me, token);
-    setUser(merged);
-    await saveUserInfo(merged);
-    return merged;
+    try {
+      const [token, savedUser] = await Promise.all([getAccessToken(), getUserInfo()]);
+      if (!token) return null;
+      const current = userRef.current || savedUser;
+      const me = await getMe();
+      const merged = mergeUserSessionWithProfile(current, me, token);
+      setUser(merged);
+      await saveUserInfo(merged);
+      return merged;
+    } catch {
+      // Interceptor clears storage & triggers logout on fatal 401;
+      // prevent fire-and-forget callers (e.g. void refreshUser()) from throwing uncaught promise errors.
+      return null;
+    }
   }, []);
 
   const clearPendingGate = useCallback(async () => {

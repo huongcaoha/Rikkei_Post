@@ -59,7 +59,7 @@ const WAITING_CARD_SNAP = WAITING_CARD_WIDTH + 10;
 
 export default function RadarScreen() {
   const insets = useSafeAreaInsets();
-  const { user, refreshUser } = useAuth();
+  const { user, isApprovedDriver, refreshUser } = useAuth();
   const {
     isOnline,
     isTogglingOnline,
@@ -166,11 +166,18 @@ export default function RadarScreen() {
   }, []);
 
   useEffect(() => {
-    loadWalletAndCheckIn();
-  }, [loadWalletAndCheckIn]);
+    if (isApprovedDriver) {
+      loadWalletAndCheckIn();
+    }
+  }, [isApprovedDriver, loadWalletAndCheckIn]);
 
   useFocusEffect(
     useCallback(() => {
+      if (!isApprovedDriver) {
+        return () => {
+          closeEkycModalCleanly();
+        };
+      }
       loadWalletAndCheckIn();
       void syncActiveOrder();
       void refreshUser();
@@ -178,7 +185,7 @@ export default function RadarScreen() {
       return () => {
         closeEkycModalCleanly();
       };
-    }, [loadWalletAndCheckIn, syncActiveOrder, refreshUser, refreshWaitingOrders, closeEkycModalCleanly])
+    }, [isApprovedDriver, loadWalletAndCheckIn, syncActiveOrder, refreshUser, refreshWaitingOrders, closeEkycModalCleanly])
   );
 
   useEffect(() => {

@@ -5,6 +5,7 @@ import { GoogleOutlined, FacebookFilled, GithubOutlined } from '@ant-design/icon
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { authApi } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
+import { buildOAuthAuthorizeUrl, parseOAuthCallbackParams } from '../utils/oauthHelpers';
 import logoRikkeiPost from '../assets/logo_rikkei_post.png';
 
 const extractApiErrorMessage = (err: any, fallback: string): string => {
@@ -39,27 +40,17 @@ export const LoginPage: React.FC = () => {
   // Bắt callback chuyển hướng từ OAuth2 bên thứ 3 (Google, Facebook, GitHub)
   useEffect(() => {
     const handleOAuthCallback = async () => {
-      const searchParams = new URLSearchParams(location.search);
-      const code = searchParams.get('code');
-
-      // 1. GitHub Callback (Trả về qua query param: ?code=...)
-      if (code) {
+      const parsed = parseOAuthCallbackParams(location.search, window.location.hash);
+      if (parsed.error) {
         window.history.replaceState({}, document.title, window.location.pathname);
-        await processOAuthLogin(code, 'github');
+        setErrorAlert(parsed.error);
+        message.error({ content: parsed.error, key: 'oauth2' });
         return;
       }
 
-      // 2. Facebook / Google Callback (Trả về qua hash: #access_token=... hoặc query: ?access_token=...)
-      const hash = window.location.hash;
-      if (hash && hash.includes('access_token=')) {
-        const hashParams = new URLSearchParams(hash.substring(1));
-        const token = hashParams.get('access_token');
-        const state = hashParams.get('state'); // 'facebook' hoặc 'google'
+      if (parsed.provider && parsed.tokenOrCode) {
         window.history.replaceState({}, document.title, window.location.pathname);
-        if (token) {
-          const provider = state === 'facebook' ? 'facebook' : 'google';
-          await processOAuthLogin(token, provider);
-        }
+        await processOAuthLogin(parsed.tokenOrCode, parsed.provider);
       }
     };
 
@@ -147,18 +138,11 @@ export const LoginPage: React.FC = () => {
   // Kích hoạt xác thực mạng xã hội
   const handleSocialLogin = (provider: 'google' | 'facebook' | 'github') => {
     setErrorAlert(null);
-    const redirectUri = encodeURIComponent(window.location.origin + '/login');
-
-    if (provider === 'google') {
-      const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '146681352133-vlqosog6vd92leukas8mn7sitooqerfd.apps.googleusercontent.com';
-      window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${redirectUri}&response_type=token&scope=email%20profile&state=google`;
-    } else if (provider === 'github') {
-      const clientId = import.meta.env.VITE_GITHUB_CLIENT_ID || 'Ov23li7ujz4ZyEXugVa5';
-      window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=user:email`;
-    } else if (provider === 'facebook') {
-      const appId = import.meta.env.VITE_FACEBOOK_APP_ID || '1263761462121053';
-      window.location.href = `https://www.facebook.com/v19.0/dialog/oauth?client_id=${appId}&redirect_uri=${redirectUri}&response_type=token&scope=email,public_profile&state=facebook`;
-    }
+    window.location.href = buildOAuthAuthorizeUrl(provider, window.location.origin, {
+      VITE_GOOGLE_CLIENT_ID: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+      VITE_GITHUB_CLIENT_ID: import.meta.env.VITE_GITHUB_CLIENT_ID,
+      VITE_FACEBOOK_APP_ID: import.meta.env.VITE_FACEBOOK_APP_ID,
+    });
   };
 
   // Xác thực OTP kích hoạt tài khoản

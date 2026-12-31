@@ -1,13 +1,23 @@
 import React from 'react';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { History, Navigation, Radio, User, Wallet } from 'lucide-react-native';
+import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../theme/tokens';
 import { getTabBarMetrics } from '../../utils/safeArea';
 
 export default function DriverTabsLayout() {
   const insets = useSafeAreaInsets();
+  const { isApprovedDriver, pendingStatus, pendingIdentifier, loading } = useAuth();
   const tabMetrics = getTabBarMetrics(insets.bottom);
+
+  if (!loading && !isApprovedDriver) {
+    return (
+      <Redirect
+        href={pendingStatus || pendingIdentifier ? '/(auth)/pending-approval' : '/(auth)/login'}
+      />
+    );
+  }
 
   return (
     <Tabs

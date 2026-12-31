@@ -57,6 +57,9 @@ jobs:
           tags: ${{ secrets.DOCKER_USERNAME || 'huongcaoha' }}/rkp-frontend:latest
           build-args: |
             VITE_API_BASE_URL=${{ secrets.VITE_API_BASE_URL || '' }}
+            VITE_GOOGLE_CLIENT_ID=${{ secrets.VITE_GOOGLE_CLIENT_ID || '269560015950-8f10ja2hcr362m1q7jlhu53be7t93vk6.apps.googleusercontent.com' }}
+            VITE_GITHUB_CLIENT_ID=${{ secrets.GITHUB_CLIENT_ID || 'Ov23li7ujz4ZyEXugVa5' }}
+            VITE_FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID || '1263761462121053' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

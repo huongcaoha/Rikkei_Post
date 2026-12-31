@@ -77,18 +77,40 @@ export function resolveDispatchHttpUrl(): string {
 
 type UnauthorizedListener = () => void;
 let onUnauthorizedCallback: UnauthorizedListener | null = null;
+// Shared single-flight refresh lock across BOTH coreApiClient and dispatchApiClient
+// so simultaneous 401s do not race and invalidate rotated refresh tokens.
+let sharedRefreshPromise: Promise<string | null> | null = null;
 
 export function setOnUnauthorizedListener(cb: UnauthorizedListener | null) {
   onUnauthorizedCallback = cb;
+}
+
+export async function safeAsyncCall<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await fn();
+  } catch {
+    return fallback;
+  }
 }
 
 interface RetryableConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-function attachAuthInterceptors(client: AxiosInstance, authBaseUrl: string): AxiosInstance {
-  let refreshPromise: Promise<string | null> | null = null;
+function extractBearerToken(headers: unknown): string | null {
+  if (!headers || typeof headers !== 'object') return null;
+  const h = headers as Record<string, unknown>;
+  const raw =
+    typeof h.Authorization === 'string'
+      ? h.Authorization
+      : typeof h.authorization === 'string'
+        ? h.authorization
+        : null;
+  if (!raw || !raw.startsWith('Bearer ')) return null;
+  return raw.slice(7).trim();
+}
 
+function attachAuthInterceptors(client: AxiosInstance, authBaseUrl: string): AxiosInstance {
   client.interceptors.request.use(async (config) => {
     const token = await getAccessToken();
     if (token && config.headers) {
@@ -110,8 +132,19 @@ function attachAuthInterceptors(client: AxiosInstance, authBaseUrl: string): Axi
       if (error.response?.status === 401 && originalConfig && !originalConfig._retry && !isAuthEndpoint) {
         originalConfig._retry = true;
         try {
-          if (!refreshPromise) {
-            refreshPromise = (async () => {
+          const failedToken = extractBearerToken(originalConfig.headers);
+          const currentToken = await getAccessToken();
+
+          // Another concurrent request already rotated the token while this request was in flight
+          if (currentToken && failedToken && currentToken !== failedToken) {
+            if (originalConfig.headers) {
+              originalConfig.headers.Authorization = `Bearer ${currentToken}`;
+            }
+            return client(originalConfig);
+          }
+
+          if (!sharedRefreshPromise) {
+            sharedRefreshPromise = (async () => {
               const rToken = await getRefreshToken();
               if (!rToken) return null;
               const refreshRes = await axios.post<ApiResponse<AuthResponse>>(
@@ -124,11 +157,11 @@ function attachAuthInterceptors(client: AxiosInstance, authBaseUrl: string): Axi
               await saveUserInfo(auth);
               return auth.accessToken;
             })().finally(() => {
-              refreshPromise = null;
+              sharedRefreshPromise = null;
             });
           }
 
-          const newAccessToken = await refreshPromise;
+          const newAccessToken = await sharedRefreshPromise;
           if (newAccessToken && originalConfig.headers) {
             originalConfig.headers.Authorization = `Bearer ${newAccessToken}`;
             return client(originalConfig);
