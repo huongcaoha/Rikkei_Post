@@ -1,49 +1,98 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { Alert, Button, Spin } from 'antd';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppLayout } from './components/AppLayout';
+import { attemptChunkReloadOnce, isChunkLoadError, lazyWithRetry } from './utils/lazyWithRetry';
 
-// Dynamic code splitting with React.lazy to drastically reduce initial JS bundle size and eliminate mobile UI lag
-const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
-const RegisterPage = lazy(() => import('./pages/RegisterPage').then(m => ({ default: m.RegisterPage })));
-const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
-const OrdersListPage = lazy(() => import('./pages/OrdersListPage').then(m => ({ default: m.OrdersListPage })));
-const CreateOrderPage = lazy(() => import('./pages/CreateOrderPage').then(m => ({ default: m.CreateOrderPage })));
-const BatchOrderPage = lazy(() => import('./pages/BatchOrderPage').then(m => ({ default: m.BatchOrderPage })));
-const PrintLabelPage = lazy(() => import('./pages/PrintLabelPage').then(m => ({ default: m.PrintLabelPage })));
-const TrackOrderPage = lazy(() => import('./pages/TrackOrderPage').then(m => ({ default: m.TrackOrderPage })));
-const StaffManagementPage = lazy(() => import('./pages/StaffManagementPage').then(m => ({ default: m.StaffManagementPage })));
-const DeliveryRoutesPage = lazy(() => import('./pages/DeliveryRoutesPage').then(m => ({ default: m.DeliveryRoutesPage })));
-const WarehouseManagementPage = lazy(() => import('./pages/WarehouseManagementPage').then(m => ({ default: m.WarehouseManagementPage })));
-const PricingManagementPage = lazy(() => import('./pages/PricingManagementPage').then(m => ({ default: m.PricingManagementPage })));
-const MasterBagPage = lazy(() => import('./pages/MasterBagPage').then(m => ({ default: m.MasterBagPage })));
-const ShipmentManifestPage = lazy(() => import('./pages/ShipmentManifestPage').then(m => ({ default: m.ShipmentManifestPage })));
-const ShipperPortalPage = lazy(() => import('./pages/ShipperPortalPage').then(m => ({ default: m.ShipperPortalPage })));
-const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
-const BillingReconciliationPage = lazy(() => import('./pages/BillingReconciliationPage').then(m => ({ default: m.BillingReconciliationPage })));
-const CarrierPartnerPage = lazy(() => import('./pages/CarrierPartnerPage').then(m => ({ default: m.CarrierPartnerPage })));
-const VrpRouteOptimizationPage = lazy(() => import('./pages/VrpRouteOptimizationPage').then(m => ({ default: m.VrpRouteOptimizationPage })));
-const TruckManagementPage = lazy(() => import('./pages/TruckManagementPage').then(m => ({ default: m.TruckManagementPage })));
-const TruckDriverPortalPage = lazy(() => import('./pages/TruckDriverPortalPage').then(m => ({ default: m.TruckDriverPortalPage })));
-const AreaSortingScannerPage = lazy(() => import('./pages/AreaSortingScannerPage').then(m => ({ default: m.AreaSortingScannerPage })));
-const DispatchManagementPage = lazy(() => import('./pages/DispatchManagementPage').then(m => ({ default: m.DispatchManagementPage })));
-const NetworkTopologyMapPage = lazy(() => import('./pages/NetworkTopologyMapPage').then(m => ({ default: m.NetworkTopologyMapPage })));
-const AccountantDashboardPage = lazy(() => import('./pages/AccountantDashboardPage').then(m => ({ default: m.AccountantDashboardPage })));
-const InventoryDashboardPage = lazy(() => import('./pages/InventoryDashboardPage').then(m => ({ default: m.InventoryDashboardPage })));
-const VoucherManagementPage = lazy(() => import('./pages/VoucherManagementPage').then(m => ({ default: m.VoucherManagementPage })));
-const HubPayrollApprovalPage = lazy(() => import('./pages/HubPayrollApprovalPage').then(m => ({ default: m.HubPayrollApprovalPage })));
-const MyPayrollPage = lazy(() => import('./pages/MyPayrollPage').then(m => ({ default: m.MyPayrollPage })));
-const EcommerceIntegrationPage = lazy(() => import('./pages/EcommerceIntegrationPage').then(m => ({ default: m.EcommerceIntegrationPage })));
-const SupplyManagementPage = lazy(() => import('./pages/SupplyManagementPage').then(m => ({ default: m.SupplyManagementPage })));
-const HomePage = lazy(() => import('./pages/public/HomePage').then(m => ({ default: m.HomePage })));
-const PostDetailPage = lazy(() => import('./pages/public/PostDetailPage').then(m => ({ default: m.PostDetailPage })));
-const AdminPostManagementPage = lazy(() => import('./pages/admin/AdminPostManagementPage').then(m => ({ default: m.AdminPostManagementPage })));
-const AdminLlmConfigPage = lazy(() => import('./pages/admin/AdminLlmConfigPage').then(m => ({ default: m.AdminLlmConfigPage })));
-const AdminKnowledgeBasePage = lazy(() => import('./pages/admin/AdminKnowledgeBasePage').then(m => ({ default: m.AdminKnowledgeBasePage })));
-const AdminAiMarketingPage = lazy(() => import('./pages/admin/AdminAiMarketingPage').then(m => ({ default: m.AdminAiMarketingPage })));
-const AdminBackupManagementPage = lazy(() => import('./pages/admin/AdminBackupManagementPage').then(m => ({ default: m.AdminBackupManagementPage })));
-const OrderComplaintsPage = lazy(() => import('./pages/OrderComplaintsPage').then(m => ({ default: m.OrderComplaintsPage })));
+// Dynamic code splitting with lazyWithRetry to recover cleanly across frontend deployments without stale-chunk blank screens
+const LoginPage = lazyWithRetry(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
+const RegisterPage = lazyWithRetry(() => import('./pages/RegisterPage').then(m => ({ default: m.RegisterPage })));
+const DashboardPage = lazyWithRetry(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const OrdersListPage = lazyWithRetry(() => import('./pages/OrdersListPage').then(m => ({ default: m.OrdersListPage })));
+const CreateOrderPage = lazyWithRetry(() => import('./pages/CreateOrderPage').then(m => ({ default: m.CreateOrderPage })));
+const BatchOrderPage = lazyWithRetry(() => import('./pages/BatchOrderPage').then(m => ({ default: m.BatchOrderPage })));
+const PrintLabelPage = lazyWithRetry(() => import('./pages/PrintLabelPage').then(m => ({ default: m.PrintLabelPage })));
+const TrackOrderPage = lazyWithRetry(() => import('./pages/TrackOrderPage').then(m => ({ default: m.TrackOrderPage })));
+const StaffManagementPage = lazyWithRetry(() => import('./pages/StaffManagementPage').then(m => ({ default: m.StaffManagementPage })));
+const DeliveryRoutesPage = lazyWithRetry(() => import('./pages/DeliveryRoutesPage').then(m => ({ default: m.DeliveryRoutesPage })));
+const WarehouseManagementPage = lazyWithRetry(() => import('./pages/WarehouseManagementPage').then(m => ({ default: m.WarehouseManagementPage })));
+const PricingManagementPage = lazyWithRetry(() => import('./pages/PricingManagementPage').then(m => ({ default: m.PricingManagementPage })));
+const MasterBagPage = lazyWithRetry(() => import('./pages/MasterBagPage').then(m => ({ default: m.MasterBagPage })));
+const ShipmentManifestPage = lazyWithRetry(() => import('./pages/ShipmentManifestPage').then(m => ({ default: m.ShipmentManifestPage })));
+const ShipperPortalPage = lazyWithRetry(() => import('./pages/ShipperPortalPage').then(m => ({ default: m.ShipperPortalPage })));
+const ProfilePage = lazyWithRetry(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
+const BillingReconciliationPage = lazyWithRetry(() => import('./pages/BillingReconciliationPage').then(m => ({ default: m.BillingReconciliationPage })));
+const CarrierPartnerPage = lazyWithRetry(() => import('./pages/CarrierPartnerPage').then(m => ({ default: m.CarrierPartnerPage })));
+const VrpRouteOptimizationPage = lazyWithRetry(() => import('./pages/VrpRouteOptimizationPage').then(m => ({ default: m.VrpRouteOptimizationPage })));
+const TruckManagementPage = lazyWithRetry(() => import('./pages/TruckManagementPage').then(m => ({ default: m.TruckManagementPage })));
+const TruckDriverPortalPage = lazyWithRetry(() => import('./pages/TruckDriverPortalPage').then(m => ({ default: m.TruckDriverPortalPage })));
+const AreaSortingScannerPage = lazyWithRetry(() => import('./pages/AreaSortingScannerPage').then(m => ({ default: m.AreaSortingScannerPage })));
+const DispatchManagementPage = lazyWithRetry(() => import('./pages/DispatchManagementPage').then(m => ({ default: m.DispatchManagementPage })));
+const NetworkTopologyMapPage = lazyWithRetry(() => import('./pages/NetworkTopologyMapPage').then(m => ({ default: m.NetworkTopologyMapPage })));
+const AccountantDashboardPage = lazyWithRetry(() => import('./pages/AccountantDashboardPage').then(m => ({ default: m.AccountantDashboardPage })));
+const InventoryDashboardPage = lazyWithRetry(() => import('./pages/InventoryDashboardPage').then(m => ({ default: m.InventoryDashboardPage })));
+const VoucherManagementPage = lazyWithRetry(() => import('./pages/VoucherManagementPage').then(m => ({ default: m.VoucherManagementPage })));
+const HubPayrollApprovalPage = lazyWithRetry(() => import('./pages/HubPayrollApprovalPage').then(m => ({ default: m.HubPayrollApprovalPage })));
+const MyPayrollPage = lazyWithRetry(() => import('./pages/MyPayrollPage').then(m => ({ default: m.MyPayrollPage })));
+const EcommerceIntegrationPage = lazyWithRetry(() => import('./pages/EcommerceIntegrationPage').then(m => ({ default: m.EcommerceIntegrationPage })));
+const SupplyManagementPage = lazyWithRetry(() => import('./pages/SupplyManagementPage').then(m => ({ default: m.SupplyManagementPage })));
+const HomePage = lazyWithRetry(() => import('./pages/public/HomePage').then(m => ({ default: m.HomePage })));
+const PostDetailPage = lazyWithRetry(() => import('./pages/public/PostDetailPage').then(m => ({ default: m.PostDetailPage })));
+const AdminPostManagementPage = lazyWithRetry(() => import('./pages/admin/AdminPostManagementPage').then(m => ({ default: m.AdminPostManagementPage })));
+const AdminLlmConfigPage = lazyWithRetry(() => import('./pages/admin/AdminLlmConfigPage').then(m => ({ default: m.AdminLlmConfigPage })));
+const AdminKnowledgeBasePage = lazyWithRetry(() => import('./pages/admin/AdminKnowledgeBasePage').then(m => ({ default: m.AdminKnowledgeBasePage })));
+const AdminAiMarketingPage = lazyWithRetry(() => import('./pages/admin/AdminAiMarketingPage').then(m => ({ default: m.AdminAiMarketingPage })));
+const AdminBackupManagementPage = lazyWithRetry(() => import('./pages/admin/AdminBackupManagementPage').then(m => ({ default: m.AdminBackupManagementPage })));
+const OrderComplaintsPage = lazyWithRetry(() => import('./pages/OrderComplaintsPage').then(m => ({ default: m.OrderComplaintsPage })));
+
+class RouteErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error) {
+    if (isChunkLoadError(error)) {
+      attemptChunkReloadOnce();
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      const isChunk = isChunkLoadError(this.state.error);
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6 bg-gray-50">
+          <div className="max-w-md w-full">
+            <Alert
+              type="warning"
+              showIcon
+              message={isChunk ? 'Hệ thống vừa cập nhật phiên bản mới' : 'Đã xảy ra lỗi tải giao diện'}
+              description={
+                isChunk
+                  ? 'Trình duyệt đang giữ tệp cache cũ từ lần truy cập trước. Vui lòng nhấn Tải lại trang để nạp giao diện mới nhất.'
+                  : 'Không thể hiển thị trang này do lỗi kết nối hoặc tài nguyên tạm thời không phản hồi.'
+              }
+              action={
+                <Button type="primary" danger onClick={() => window.location.reload()}>
+                  Tải lại trang
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const PageLoadingFallback: React.FC = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center space-y-3 py-12">
@@ -160,8 +209,9 @@ export const App: React.FC = () => {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Suspense fallback={<PageLoadingFallback />}>
-          <Routes>
+        <RouteErrorBoundary>
+          <Suspense fallback={<PageLoadingFallback />}>
+            <Routes>
             {/* Public Standalone Pages (No Dashboard Layout) */}
             <Route path="/" element={<RootRoute />} />
             <Route path="/home" element={<HomePage />} />
@@ -368,8 +418,9 @@ export const App: React.FC = () => {
             </Route>
 
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
-          </Routes>
-        </Suspense>
+            </Routes>
+          </Suspense>
+        </RouteErrorBoundary>
       </BrowserRouter>
     </AuthProvider>
   );
