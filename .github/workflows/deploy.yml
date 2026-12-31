@@ -137,6 +137,55 @@ jobs:
             echo "==> Khởi động hạ tầng nền tảng (Postgres, Kafka, Redis, MinIO)..."
             docker compose up -d postgres kafka redis minio
 
+            # 1.1. Đồng bộ mật khẩu PostgreSQL theo .env (tránh lệch khi volume postgres_data đã tạo trước đó)
+            read_dotenv_var() {
+              local key="$1"
+              local def="$2"
+              local val=""
+              if [ -f .env ]; then
+                val=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" .env | tail -n 1 | cut -d'=' -f2- | tr -d '\r')
+                val="${val#"${val%%[![:space:]]*}"}"
+                val="${val%"${val##*[![:space:]]}"}"
+                if [ "${#val}" -ge 2 ]; then
+                  case "$val" in
+                    \"*\") val="${val#\"}"; val="${val%\"}" ;;
+                    \'*\') val="${val#\'}"; val="${val%\'}" ;;
+                  esac
+                fi
+              fi
+              printf '%s' "${val:-$def}"
+            }
+
+            SYNC_PG_USER=$(read_dotenv_var "POSTGRES_USER" "rkp_admin")
+            SYNC_PG_PASS=$(read_dotenv_var "POSTGRES_PASSWORD" "rkp_password_2026")
+            SYNC_PG_DB=$(read_dotenv_var "POSTGRES_DB" "rkp_logistics")
+
+            echo "==> Đợi PostgreSQL sẵn sàng và đồng bộ thông tin đăng nhập..."
+            for i in $(seq 1 30); do
+              if docker exec rkp-postgres psql -U "$SYNC_PG_USER" -d postgres -c "SELECT 1;" >/dev/null 2>&1 || docker exec rkp-postgres psql -U rkp_admin -d postgres -c "SELECT 1;" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+
+            if docker exec rkp-postgres psql -U "$SYNC_PG_USER" -d postgres -c "SELECT 1;" >/dev/null 2>&1; then
+              docker exec -i rkp-postgres psql -v ON_ERROR_STOP=1 -U "$SYNC_PG_USER" -d postgres \
+                -v pg_user="$SYNC_PG_USER" -v pg_pass="$SYNC_PG_PASS" <<'SQL'
+            SELECT format('ALTER USER %I WITH PASSWORD %L', :'pg_user', :'pg_pass') \gexec
+            SQL
+            elif docker exec rkp-postgres psql -U rkp_admin -d postgres -c "SELECT 1;" >/dev/null 2>&1; then
+              docker exec -i rkp-postgres psql -v ON_ERROR_STOP=1 -U rkp_admin -d postgres \
+                -v pg_user="$SYNC_PG_USER" -v pg_pass="$SYNC_PG_PASS" -v pg_db="$SYNC_PG_DB" <<'SQL'
+            SELECT CASE
+              WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'pg_user')
+              THEN format('ALTER USER %I WITH PASSWORD %L', :'pg_user', :'pg_pass')
+              ELSE format('CREATE USER %I WITH SUPERUSER PASSWORD %L', :'pg_user', :'pg_pass')
+            END \gexec
+            SELECT format('CREATE DATABASE %I OWNER %I', :'pg_db', :'pg_user')
+            WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'pg_db') \gexec
+            SQL
+            fi
+
             # 2. Kéo image tuần tự với cơ chế retry tự động
             echo "==> Kéo image mới nhất từ Docker Hub..."
             pull_with_retry() {

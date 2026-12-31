@@ -15,9 +15,9 @@ services:
     mem_limit: 384m
     logging: *default-logging
     environment:
-      POSTGRES_USER: rkp_admin
-      POSTGRES_PASSWORD: rkp_password_2026
-      POSTGRES_DB: rkp_logistics
+      POSTGRES_USER: ${POSTGRES_USER:-rkp_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rkp_password_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-rkp_logistics}
     ports:
       - "${DOCKER_BIND_IP:-0.0.0.0}:5433:5432"
     volumes:
@@ -34,7 +34,7 @@ services:
     restart: always
     mem_limit: 128m
     logging: *default-logging
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "rkp_redis_2026"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-rkp_redis_2026}"]
     ports:
       - "${DOCKER_BIND_IP:-0.0.0.0}:6379:6379"
     volumes:
@@ -101,8 +101,8 @@ services:
     logging: *default-logging
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: rkp_minio_admin
-      MINIO_ROOT_PASSWORD: rkp_minio_password_2026
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-rkp_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-rkp_minio_password_2026}
     ports:
       - "${DOCKER_BIND_IP:-0.0.0.0}:9000:9000"
       - "${DOCKER_BIND_IP:-0.0.0.0}:9001:9001"
@@ -155,6 +155,7 @@ services:
       - SPRING_REDIS_PASSWORD=${REDIS_PASSWORD:-rkp_redis_2026}
       - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - APP_JWT_SECRET=${APP_JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+      - APP_SEED_DEMO_PASSWORD=${APP_SEED_DEMO_PASSWORD:-Password@123}
       - INTERNAL_API_SECRET=${INTERNAL_API_SECRET:-rkp-internal-dispatch-secret-2026}
       - GO_DISPATCH_URL=http://go-dispatch:8085
       - SPRING_MAIL_HOST=${SPRING_MAIL_HOST:-smtp.gmail.com}
@@ -278,6 +279,7 @@ services:
       - BACKEND_BASE_URL=http://backend:8080
       - OSRM_BASE_URL=${OSRM_BASE_URL:-https://router.project-osrm.org}
       - APP_JWT_SECRET=${APP_JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+      - APP_SEED_DEMO_PASSWORD=${APP_SEED_DEMO_PASSWORD:-Password@123}
       - INTERNAL_API_SECRET=${INTERNAL_API_SECRET:-rkp-internal-dispatch-secret-2026}
     networks:
       - rkp-network

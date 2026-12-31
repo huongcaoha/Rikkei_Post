@@ -258,12 +258,13 @@ DOCKER_BIND_IP=127.0.0.1
 DOCKER_USERNAME=<dockerhub_username>
 FRONTEND_PORT=80
 
-# Thông số DB, Redis & JWT/Internal Secret (bắt buộc đổi sang chuỗi mạnh cho Production)
+# Thông số DB, Redis & JWT/Internal Secret (bắt buộc đổi sang chuỗi mạnh cho Production; tránh ký tự '$' trong .env)
 POSTGRES_DB=rkp_logistics
 POSTGRES_USER=rkp_admin
 POSTGRES_PASSWORD=<mat_khau_postgres_manh>
 REDIS_PASSWORD=<mat_khau_redis_manh>
 APP_JWT_SECRET=<chuoi_jwt_secret_base64_it_nhat_64_ky_tu>
+APP_SEED_DEMO_PASSWORD=<mat_khau_tai_khoan_seed_demo_hoac_de_mac_dinh_Password@123>
 INTERNAL_API_SECRET=<chuoi_internal_secret_rieng>
 
 # Dùng máy chủ định tuyến OSRM công cộng để tiết kiệm RAM/SSD
