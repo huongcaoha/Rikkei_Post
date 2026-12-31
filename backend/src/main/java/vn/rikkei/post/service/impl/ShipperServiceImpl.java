@@ -3,6 +3,7 @@ package vn.rikkei.post.service.impl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -137,6 +138,9 @@ public class ShipperServiceImpl implements ShipperService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private vn.rikkei.post.service.BillingService billingService;
+
+    @Value("${app.public-base-url:https://rikkei-avatar.online}")
+    private String publicBaseUrl = "https://rikkei-avatar.online";
 
     private void rejectInstantOrder(Order order) {
         if (order != null && "INSTANT".equalsIgnoreCase(order.getServiceType())) {
@@ -2238,12 +2242,10 @@ public class ShipperServiceImpl implements ShipperService {
         if (description.length() > 25) {
             description = description.substring(0, 25);
         }
-        String returnUrl = (request != null && request.getReturnUrl() != null && !request.getReturnUrl().isBlank())
-                ? request.getReturnUrl()
-                : ("http://localhost:3000/shipper-portal?csubCode=" + submissionCode + "&status=success");
-        String cancelUrl = (request != null && request.getCancelUrl() != null && !request.getCancelUrl().isBlank())
-                ? request.getCancelUrl()
-                : ("http://localhost:3000/shipper-portal?csubCode=" + submissionCode + "&status=cancelled");
+        String returnUrl = resolvePayOsCashRedirectUrl(
+                request != null ? request.getReturnUrl() : null, submissionCode, "success");
+        String cancelUrl = resolvePayOsCashRedirectUrl(
+                request != null ? request.getCancelUrl() : null, submissionCode, "cancelled");
 
         try {
             CreatePaymentLinkRequest payOsReq = CreatePaymentLinkRequest.builder()
@@ -2277,6 +2279,32 @@ public class ShipperServiceImpl implements ShipperService {
             res.put(KEY_STATUS, STATUS_PENDING);
             res.put(KEY_MESSAGE, "Đã tạo yêu cầu thanh toán VietQR PayOS thành công!");
         }
+    }
+
+    private String resolvePayOsCashRedirectUrl(String requestedUrl, String submissionCode, String status) {
+        if (isHttpUrl(requestedUrl)) {
+            return requestedUrl.trim();
+        }
+        String base = resolvePublicBaseUrl();
+        if (requestedUrl != null && !requestedUrl.isBlank()) {
+            return base + "/api/v1/billing/wallet/payos/callback?csubCode=" + submissionCode + "&status=" + status;
+        }
+        return base + "/shipper-portal?csubCode=" + submissionCode + "&status=" + status;
+    }
+
+    private String resolvePublicBaseUrl() {
+        if (isHttpUrl(publicBaseUrl)) {
+            return publicBaseUrl.trim().replaceAll("/+$", "");
+        }
+        return "https://rikkei-avatar.online";
+    }
+
+    private boolean isHttpUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
+        String lower = url.trim().toLowerCase();
+        return lower.startsWith("http://") || lower.startsWith("https://");
     }
 
     @Override

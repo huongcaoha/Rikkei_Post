@@ -157,13 +157,27 @@ public class BillingController {
         return ResponseEntity.ok(ApiResponse.ok("Kiểm tra trạng thái giao dịch PayOS thành công", res));
     }
 
+    public ResponseEntity<Void> handlePayOsCallback(String topupCode, String status) {
+        return handlePayOsCallback(topupCode, status, null);
+    }
+
     @GetMapping("/wallet/payos/callback")
     public ResponseEntity<Void> handlePayOsCallback(
             @RequestParam(required = false) String topupCode,
-            @RequestParam(required = false, defaultValue = "success") String status
+            @RequestParam(required = false, defaultValue = "success") String status,
+            @RequestParam(required = false) String csubCode
     ) {
+        String safeStatus = status != null ? status : "success";
+        if (csubCode != null && !csubCode.isBlank()) {
+            UriComponentsBuilder shipperUri = UriComponentsBuilder.fromUriString("rikkeipost://shipper/cash-submit")
+                    .queryParam("status", safeStatus)
+                    .queryParam("csubCode", csubCode.trim());
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .header(HttpHeaders.LOCATION, shipperUri.encode().build().toUriString())
+                    .build();
+        }
         UriComponentsBuilder uriBuilder = UriComponentsBuilder.fromUriString("rikkeipostdriver://wallet")
-                .queryParam("status", status != null ? status : "success");
+                .queryParam("status", safeStatus);
         if (topupCode != null && !topupCode.isBlank()) {
             uriBuilder.queryParam("topupCode", topupCode.trim());
         }

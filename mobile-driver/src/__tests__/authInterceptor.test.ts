@@ -26,6 +26,7 @@ import {
   dispatchApiClient,
   safeAsyncCall,
   setOnUnauthorizedListener,
+  uploadMediaImage,
 } from '../services/api';
 import {
   getAccessToken,
@@ -172,5 +173,55 @@ describe('mobile-driver Axios 401 & concurrent refresh regression tests', () => 
     expect(unauthSpy).toHaveBeenCalledTimes(1);
     expect(await getAccessToken()).toBeNull();
     expect(await getRefreshToken()).toBeNull();
+  });
+
+  it('refreshes expired token on 401 and retries POD photo upload in uploadMediaImage', async () => {
+    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({
+      status: 200,
+      data: {
+        data: {
+          accessToken: 'fresh-upload-token',
+          refreshToken: 'refresh-token-v2',
+          userId: 10,
+          username: '0901234567',
+          fullName: 'Nguyen Van Driver',
+          roles: ['ROLE_INSTANT_DRIVER'],
+        },
+      },
+    } as AxiosResponse);
+
+    const fetchMock = jest.fn(async (_url: string, init?: { headers?: Record<string, string> }) => {
+      const authHeader = init?.headers?.Authorization;
+      if (authHeader === 'Bearer fresh-upload-token') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ data: { url: 'https://cdn.example.com/pod-final.jpg' } }),
+        };
+      }
+      return {
+        ok: false,
+        status: 401,
+        text: async () => JSON.stringify({ message: 'Unauthorized' }),
+      };
+    });
+
+    const originalFetch = globalThis.fetch;
+    const originalFormData = globalThis.FormData;
+    (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
+    (globalThis as unknown as { FormData: unknown }).FormData = class MockFormData {
+      append() {}
+    };
+
+    try {
+      const uploadedUrl = await uploadMediaImage('file:///tmp/pod.jpg', 'pod', false);
+      expect(uploadedUrl).toBe('https://cdn.example.com/pod-final.jpg');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await getAccessToken()).toBe('fresh-upload-token');
+    } finally {
+      postSpy.mockRestore();
+      (globalThis as unknown as { fetch: unknown }).fetch = originalFetch;
+      (globalThis as unknown as { FormData: unknown }).FormData = originalFormData;
+    }
   });
 });

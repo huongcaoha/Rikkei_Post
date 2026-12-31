@@ -898,7 +898,7 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                       </div>
                       <div className="flex items-start gap-1.5">
                         <span className="font-bold text-red-600">2.</span>
-                        <span><b>Bật lại quyền Vị trí:</b> Nhấn vào biểu tượng <b>Cài đặt trang / Ổ khóa</b> (bên trái thanh địa chỉ <code>https://huongcaoha.site</code>) &rarr; Chọn <b>Quyền (Permissions)</b> &rarr; Bật <b>Vị trí (Location)</b> sang <b>Cho phép (Allow)</b>.</span>
+                        <span><b>Bật lại quyền Vị trí:</b> Nhấn vào biểu tượng <b>Cài đặt trang / Ổ khóa</b> (bên trái thanh địa chỉ <code>{typeof window !== 'undefined' ? window.location.origin : 'https://rikkei-avatar.online'}</code>) &rarr; Chọn <b>Quyền (Permissions)</b> &rarr; Bật <b>Vị trí (Location)</b> sang <b>Cho phép (Allow)</b>.</span>
                       </div>
                       <div className="flex items-start gap-1.5">
                         <span className="font-bold text-red-600">3.</span>

@@ -67,8 +67,8 @@ public class BillingServiceImpl implements BillingService {
     @Autowired(required = false)
     private ShipperCashSubmissionRepository cashSubmissionRepository;
 
-    @Value("${app.public-base-url:https://huongcaoha.site}")
-    private String publicBaseUrl = "https://huongcaoha.site";
+    @Value("${app.public-base-url:https://rikkei-avatar.online}")
+    private String publicBaseUrl = "https://rikkei-avatar.online";
 
     @Override
     @Transactional
@@ -1149,7 +1149,7 @@ public class BillingServiceImpl implements BillingService {
         if (isHttpUrl(publicBaseUrl)) {
             return publicBaseUrl.trim().replaceAll("/+$", "");
         }
-        return "https://huongcaoha.site";
+        return "https://rikkei-avatar.online";
     }
 
     private boolean isHttpUrl(String url) {

@@ -43,6 +43,10 @@ const { Text, Paragraph } = Typography;
 export const EcommerceIntegrationPage: React.FC = () => {
   const { user } = useAuth();
   const isAdmin = user?.roles?.some((r: any) => (typeof r === 'string' ? r : r.roleName) === 'ROLE_ADMIN');
+  const publicOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://rikkei-avatar.online';
 
   if (!isAdmin) {
     return (
@@ -445,14 +449,14 @@ export const EcommerceIntegrationPage: React.FC = () => {
                     </h3>
                     <div className="mt-2 text-xs text-gray-600 space-y-1">
                       <div><b>Method:</b> <Tag color="green">POST</Tag></div>
-                      <div><b>Endpoint URL:</b> <code className="bg-gray-200 px-1.5 py-0.5 rounded text-gray-800 font-mono">https://huongcaoha.site/api/v1/ecommerce/open/orders/create</code></div>
+                      <div><b>Endpoint URL:</b> <code className="bg-gray-200 px-1.5 py-0.5 rounded text-gray-800 font-mono">{`${publicOrigin}/api/v1/ecommerce/open/orders/create`}</code></div>
                       <div><b>CORS Policy:</b> Đã kích hoạt cho mọi domain đối tác (Shopee, TikTok, Lazada, v.v.).</div>
                     </div>
 
                     <div className="mt-3">
                       <div className="text-xs font-bold text-gray-700 mb-1">Mẫu cURL request gửi từ hệ thống Sàn TMĐT:</div>
                       <pre className="bg-gray-900 text-gray-100 p-3 rounded-lg text-[11px] font-mono overflow-x-auto leading-relaxed">
-{`curl -X POST https://huongcaoha.site/api/v1/ecommerce/open/orders/create \\
+{`curl -X POST ${publicOrigin}/api/v1/ecommerce/open/orders/create \\
   -H "Content-Type: application/json" \\
   -H "X-API-KEY: rkp_shopee_your_api_key_here" \\
   -d '{
@@ -488,7 +492,7 @@ export const EcommerceIntegrationPage: React.FC = () => {
     "shippingFee": 28000,
     "codAmount": 350000,
     "sortingHub": "Hà Nội Hub",
-    "labelUrl": "https://huongcaoha.site/orders/print/RKP261125000088",
+    "labelUrl": "${publicOrigin}/orders/print/RKP261125000088",
     "createdAt": "2026-11-25T19:50:00"
   }
 }`}

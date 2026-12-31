@@ -110,6 +110,36 @@ function extractBearerToken(headers: unknown): string | null {
   return raw.slice(7).trim();
 }
 
+async function refreshAccessTokenSingleFlight(
+  authBaseUrl: string,
+  failedToken?: string | null
+): Promise<string | null> {
+  const currentToken = await getAccessToken();
+  if (currentToken && failedToken && currentToken !== failedToken) {
+    return currentToken;
+  }
+
+  if (!sharedRefreshPromise) {
+    sharedRefreshPromise = (async () => {
+      const rToken = await getRefreshToken();
+      if (!rToken) return null;
+      const refreshRes = await axios.post<ApiResponse<AuthResponse>>(
+        `${authBaseUrl}/auth/refresh`,
+        { refreshToken: rToken }
+      );
+      const auth = refreshRes.data?.data;
+      if (!auth?.accessToken) return null;
+      await setTokens(auth.accessToken, auth.refreshToken ?? rToken);
+      await saveUserInfo(auth);
+      return auth.accessToken;
+    })().finally(() => {
+      sharedRefreshPromise = null;
+    });
+  }
+
+  return sharedRefreshPromise;
+}
+
 function attachAuthInterceptors(client: AxiosInstance, authBaseUrl: string): AxiosInstance {
   client.interceptors.request.use(async (config) => {
     const token = await getAccessToken();
@@ -133,35 +163,7 @@ function attachAuthInterceptors(client: AxiosInstance, authBaseUrl: string): Axi
         originalConfig._retry = true;
         try {
           const failedToken = extractBearerToken(originalConfig.headers);
-          const currentToken = await getAccessToken();
-
-          // Another concurrent request already rotated the token while this request was in flight
-          if (currentToken && failedToken && currentToken !== failedToken) {
-            if (originalConfig.headers) {
-              originalConfig.headers.Authorization = `Bearer ${currentToken}`;
-            }
-            return client(originalConfig);
-          }
-
-          if (!sharedRefreshPromise) {
-            sharedRefreshPromise = (async () => {
-              const rToken = await getRefreshToken();
-              if (!rToken) return null;
-              const refreshRes = await axios.post<ApiResponse<AuthResponse>>(
-                `${authBaseUrl}/auth/refresh`,
-                { refreshToken: rToken }
-              );
-              const auth = refreshRes.data?.data;
-              if (!auth?.accessToken) return null;
-              await setTokens(auth.accessToken, auth.refreshToken ?? rToken);
-              await saveUserInfo(auth);
-              return auth.accessToken;
-            })().finally(() => {
-              sharedRefreshPromise = null;
-            });
-          }
-
-          const newAccessToken = await sharedRefreshPromise;
+          const newAccessToken = await refreshAccessTokenSingleFlight(authBaseUrl, failedToken);
           if (newAccessToken && originalConfig.headers) {
             originalConfig.headers.Authorization = `Bearer ${newAccessToken}`;
             return client(originalConfig);
@@ -540,18 +542,33 @@ export async function uploadMediaImage(
     : `/media/upload?category=${encodeURIComponent(category)}`;
 
   const baseUrl = resolveApiBaseUrl();
-  const token = await getAccessToken();
 
-  const sendWithNativeFetch = async (endpoint: string) => {
+  const sendWithNativeFetch = async (
+    endpoint: string,
+    hasRetriedAuth = false
+  ): Promise<string | undefined> => {
+    const activeToken = await getAccessToken();
     const headers: Record<string, string> = {};
-    if (token && !isPublicDriverDoc) {
-      headers.Authorization = `Bearer ${token}`;
+    if (activeToken && !isPublicDriverDoc) {
+      headers.Authorization = `Bearer ${activeToken}`;
     }
     const resp = await fetch(`${baseUrl}${endpoint}`, {
       method: 'POST',
       headers,
       body: formData,
     });
+    if (resp.status === 401 && !isPublicDriverDoc && !hasRetriedAuth) {
+      try {
+        const refreshedToken = await refreshAccessTokenSingleFlight(baseUrl, activeToken);
+        if (refreshedToken) {
+          return sendWithNativeFetch(endpoint, true);
+        }
+      } catch {
+        // Fall through to clear auth storage and propagate failure
+      }
+      await clearAuthStorage();
+      onUnauthorizedCallback?.();
+    }
     const text = await resp.text();
     let parsed: ApiResponse<{ url: string }> | null = null;
     try {
@@ -595,7 +612,7 @@ export function extractApiErrorMessage(err: unknown, fallback = 'Đã xảy ra l
     anyErr?.message ||
     fallback;
   if (rawMsg === 'Network Error') {
-    return `Network Error (${resolveApiBaseUrl()}) - Kiểm tra Wi-Fi/Firewall cổng 8080`;
+    return `Network Error (${resolveApiBaseUrl()}) - Kiểm tra kết nối Internet hoặc máy chủ API`;
   }
   return rawMsg;
 }

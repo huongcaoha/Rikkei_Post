@@ -1,16 +1,22 @@
 import React from 'react';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LayoutDashboard, Navigation, Package, Search, Truck, User, Wallet } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS } from '../../theme/tokens';
+import { shouldRedirectUnauthenticatedTab } from '../../utils/navigation';
 import { isPureBackofficeOrderHidden } from '../../utils/roles';
 import { getTabBarMetrics } from '../../utils/safeArea';
 
 export default function TabsLayout() {
-  const { user, isShipper, isDriver, isManagerOrWarehouse, isMerchantOrCustomer } = useAuth();
+  const { user, loading, isShipper, isDriver, isManagerOrWarehouse, isMerchantOrCustomer } = useAuth();
+  const segments = useSegments();
   const insets = useSafeAreaInsets();
   const tabMetrics = getTabBarMetrics(insets.bottom);
+
+  if (shouldRedirectUnauthenticatedTab(loading, user, segments)) {
+    return <Redirect href="/(auth)/login" />;
+  }
   const showOrdersTab = Boolean(user && !isPureBackofficeOrderHidden(user));
   const showShipperTab = Boolean(user && (isShipper || isManagerOrWarehouse));
   const showDriverTab = Boolean(user && isDriver);

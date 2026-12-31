@@ -123,7 +123,7 @@ export default function MasterBagsScreen() {
       const rawMsg = err?.response?.data?.message || err?.message || 'Không thể tải danh sách bao tải từ máy chủ.';
       setLoadError(
         rawMsg === 'Network Error'
-          ? 'Network Error: Không kết nối được tới máy chủ Backend. Kiểm tra IP EXPO_PUBLIC_API_URL trong mobile/.env.local.'
+          ? 'Network Error: Không kết nối được tới máy chủ Backend. Kiểm tra biến EXPO_PUBLIC_API_URL trong mobile/.env.'
           : rawMsg
       );
     } finally {

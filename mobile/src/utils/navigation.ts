@@ -32,3 +32,18 @@ export function buildSortingAnnouncement(zone?: string, binCode?: string, postOf
   if (postOfficeName) parts.push(`Đi ${postOfficeName}`);
   return parts.length > 0 ? parts.join(', ') : 'Đã phân loại xong';
 }
+
+/**
+ * Kiểm tra người dùng chưa đăng nhập có đang đứng tại các tab yêu cầu xác thực hay không.
+ * Tab tra cứu công khai (`track`) được phép truy cập không cần đăng nhập.
+ */
+export function shouldRedirectUnauthenticatedTab(
+  loading: boolean,
+  user: unknown,
+  segments?: readonly string[]
+): boolean {
+  if (loading || Boolean(user)) return false;
+  if (!segments || segments[0] !== '(tabs)') return false;
+  const activeTab = segments[1];
+  return Boolean(activeTab && activeTab !== 'track');
+}

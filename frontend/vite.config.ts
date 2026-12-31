@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const sharedAllowedHosts = [
+  'rikkei-avatar.online',
+  '.rikkei-avatar.online',
   'huongcaoha.site',
   '.huongcaoha.site',
   'localhost',

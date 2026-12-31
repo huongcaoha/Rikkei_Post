@@ -2,6 +2,7 @@ package vn.rikkei.post.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +37,9 @@ public class EcommerceIntegrationServiceImpl implements EcommerceIntegrationServ
     private final OrderRepository orderRepository;
     private final OrderTrackingLogRepository trackingLogRepository;
     private final PricingService pricingService;
+
+    @Value("${app.public-base-url:https://rikkei-avatar.online}")
+    private String publicBaseUrl = "https://rikkei-avatar.online";
 
     @Override
     public List<EcommerceChannel> getChannels(Long userId) {
@@ -161,10 +165,21 @@ public class EcommerceIntegrationServiceImpl implements EcommerceIntegrationServ
                 .shippingFee(orderRes.getShippingFee())
                 .codAmount(orderRes.getCodAmount())
                 .sortingHub(orderRes.getRoutingCode() != null ? orderRes.getRoutingCode() : "Hub Rikkei Post")
-                .labelUrl("https://huongcaoha.site/orders/print/" + orderRes.getTrackingCode())
+                .labelUrl(resolvePublicBaseUrl() + "/orders/print/" + orderRes.getTrackingCode())
                 .createdAt(LocalDateTime.now())
                 .message("Tiếp nhận đơn hàng từ sàn " + channel.getPlatform() + " thành công!")
                 .build();
+    }
+
+    private String resolvePublicBaseUrl() {
+        if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
+            String trimmed = publicBaseUrl.trim().replaceAll("/+$", "");
+            String lower = trimmed.toLowerCase();
+            if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                return trimmed;
+            }
+        }
+        return "https://rikkei-avatar.online";
     }
 
     @Override
