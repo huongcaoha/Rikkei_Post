@@ -1,6 +1,7 @@
 package vn.rikkei.post.config;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -25,7 +26,11 @@ import vn.rikkei.post.security.CustomUserDetailsService;
 import vn.rikkei.post.security.JwtAuthenticationFilter;
 import vn.rikkei.post.security.RateLimitingFilter;
 
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Configuration
 @EnableWebSecurity
@@ -36,6 +41,12 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthFilter;
     private final RateLimitingFilter rateLimitingFilter;
     private final CustomUserDetailsService userDetailsService;
+
+    @Value("${app.cors.allowed-origins:}")
+    private String extraAllowedOrigins = "";
+
+    @Value("${app.public-base-url:}")
+    private String publicBaseUrl = "";
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -103,14 +114,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of(
-                "http://localhost:[*]",
-                "http://127.0.0.1:[*]",
-                "https://*.huongcaoha.site",
-                "https://huongcaoha.site",
-                "exp://*",
-                "rikkeipost://*"
-        ));
+        configuration.setAllowedOriginPatterns(resolveAllowedOriginPatterns());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
@@ -119,5 +123,45 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    private List<String> resolveAllowedOriginPatterns() {
+        Set<String> patterns = new LinkedHashSet<>(List.of(
+                "http://localhost:[*]",
+                "http://127.0.0.1:[*]",
+                "https://rikkei-avatar.online",
+                "https://*.rikkei-avatar.online",
+                "http://rikkei-avatar.online",
+                "http://*.rikkei-avatar.online",
+                "https://*.huongcaoha.site",
+                "https://huongcaoha.site",
+                "exp://*",
+                "rikkeipost://*"
+        ));
+
+        if (extraAllowedOrigins != null && !extraAllowedOrigins.isBlank()) {
+            for (String raw : extraAllowedOrigins.split(",")) {
+                String trimmed = raw.trim().replaceAll("/+$", "");
+                if (!trimmed.isEmpty()) {
+                    patterns.add(trimmed);
+                }
+            }
+        }
+
+        if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
+            try {
+                URI uri = URI.create(publicBaseUrl.trim());
+                if (uri.getScheme() != null && uri.getHost() != null) {
+                    String origin = uri.getPort() > 0
+                            ? uri.getScheme() + "://" + uri.getHost() + ":" + uri.getPort()
+                            : uri.getScheme() + "://" + uri.getHost();
+                    patterns.add(origin);
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Bỏ qua publicBaseUrl không hợp lệ
+            }
+        }
+
+        return new ArrayList<>(patterns);
     }
 }

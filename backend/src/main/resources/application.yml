@@ -76,6 +76,9 @@ spring:
 
 # JWT Security Configuration
 app:
+  public-base-url: ${APP_PUBLIC_BASE_URL:https://rikkei-avatar.online}
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:}
   internal-secret: ${INTERNAL_API_SECRET:rkp-internal-dispatch-secret-2026}
   go-dispatch:
     url: ${GO_DISPATCH_URL:http://go-dispatch:8085}

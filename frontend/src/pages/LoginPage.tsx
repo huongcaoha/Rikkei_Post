@@ -7,6 +7,20 @@ import { authApi } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
 import logoRikkeiPost from '../assets/logo_rikkei_post.png';
 
+const extractApiErrorMessage = (err: any, fallback: string): string => {
+  const data = err?.response?.data;
+  if (typeof data?.message === 'string' && data.message.trim()) {
+    return data.message.trim();
+  }
+  if (typeof data === 'string' && data.trim()) {
+    return data.trim();
+  }
+  if (typeof err?.message === 'string' && err.message.trim()) {
+    return err.message.trim();
+  }
+  return fallback;
+};
+
 export const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
@@ -76,7 +90,7 @@ export const LoginPage: React.FC = () => {
 
       navigate('/dashboard');
     } catch (err: any) {
-      const errorMsg = err.response?.data?.message || err.message || `Đăng nhập qua ${type} thất bại`;
+      const errorMsg = extractApiErrorMessage(err, `Đăng nhập qua ${type} thất bại`);
       message.error({ content: errorMsg, key: 'oauth2' });
       setErrorAlert(errorMsg);
 
@@ -114,7 +128,7 @@ export const LoginPage: React.FC = () => {
       message.success(`Đăng nhập thành công! Chào mừng ${res.fullName}`);
       navigate('/dashboard');
     } catch (err: any) {
-      const errorMsg = err.response?.data?.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.';
+      const errorMsg = extractApiErrorMessage(err, 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.');
       setErrorAlert(errorMsg);
 
       if (errorMsg.includes('chưa được kích hoạt') || errorMsg.includes('OTP')) {
