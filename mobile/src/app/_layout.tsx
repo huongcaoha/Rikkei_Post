@@ -10,7 +10,11 @@ import { ShieldCheck, WifiOff } from 'lucide-react-native';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { COLORS, RADIUS } from '../theme/tokens';
 import { flushOfflineQueue, getOfflineQueue } from '../services/offlineQueue';
-import { shipperApi } from '../api/endpoints';
+import { mediaApi, shipperApi } from '../api/endpoints';
+
+function isLocalMediaUri(uri: unknown): uri is string {
+  return typeof uri === 'string' && /^(?:(?:file|content|ph):\/\/|(?:data|blob):)/i.test(uri.trim());
+}
 
 const AppShell: React.FC = () => {
   const { loading, isLockedByBiometric, unlockWithBiometric, logout, user } = useAuth();
@@ -24,11 +28,21 @@ const AppShell: React.FC = () => {
     if (q.length > 0 && user) {
       const res = await flushOfflineQueue(async (item) => {
         if (item.action === 'COMPLETE_DELIVERY') {
-          await shipperApi.completeDelivery(item.payload);
+          let payload = item.payload;
+          if (isLocalMediaUri(payload?.podPhotoUrl)) {
+            const uploadedUrl = await mediaApi.uploadImageUri(payload.podPhotoUrl, 'pod');
+            payload = { ...payload, podPhotoUrl: uploadedUrl };
+          }
+          await shipperApi.completeDelivery(payload);
         } else if (item.action === 'SCAN_PICKUP') {
           await shipperApi.scanPickup(item.payload.trackingCode, item.payload.confirmed);
         } else if (item.action === 'DELIVERY_FAILURE') {
-          await shipperApi.reportFailure(item.payload);
+          let payload = item.payload;
+          if (isLocalMediaUri(payload?.failureProofPhotoUrl)) {
+            const uploadedUrl = await mediaApi.uploadImageUri(payload.failureProofPhotoUrl, 'mobile');
+            payload = { ...payload, failureProofPhotoUrl: uploadedUrl };
+          }
+          await shipperApi.reportFailure(payload);
         }
       });
       setPendingSyncCount(res.remaining.length);

@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +23,17 @@ import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
+function showAlert(title: string, message: string, onOk?: () => void) {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`${title}\n\n${message}`);
+    }
+    onOk?.();
+    return;
+  }
+  Alert.alert(title, message, onOk ? [{ text: 'OK', onPress: onOk }] : undefined);
+}
+
 export default function ReturnProofScreen() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const insets = useSafeAreaInsets();
@@ -33,6 +45,7 @@ export default function ReturnProofScreen() {
   const [gps, setGps] = useState<{ lat?: number; lng?: number }>({});
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | undefined>(undefined);
+  const [photoBase64, setPhotoBase64] = useState<string | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -46,10 +59,14 @@ export default function ReturnProofScreen() {
     if (!camPerm?.granted) {
       const r = await requestCamPerm();
       if (!r.granted) {
-        Alert.alert('Cần quyền Camera', 'Cấp quyền Camera trong Cài đặt để chụp ảnh hoàn trả Shop.', [
-          { text: 'Mở Cài đặt', onPress: () => Linking.openSettings() },
-          { text: 'Đóng' },
-        ]);
+        if (Platform.OS === 'web') {
+          showAlert('Cần quyền Camera', 'Vui lòng cấp quyền Camera trên trình duyệt để chụp ảnh hoàn trả Shop.');
+        } else {
+          Alert.alert('Cần quyền Camera', 'Cấp quyền Camera trong Cài đặt để chụp ảnh hoàn trả Shop.', [
+            { text: 'Mở Cài đặt', onPress: () => Linking.openSettings() },
+            { text: 'Đóng' },
+          ]);
+        }
         return;
       }
     }
@@ -63,20 +80,22 @@ export default function ReturnProofScreen() {
     const comp = await ImageManipulator.manipulateAsync(raw.uri, [{ resize: { width: 960 } }], {
       compress: 0.65,
       format: ImageManipulator.SaveFormat.JPEG,
+      base64: true,
     });
     setPhotoUri(comp.uri);
+    setPhotoBase64(comp.base64 ?? undefined);
     setCameraOpen(false);
   };
 
   const handleCompleteReturn = async () => {
     if (!code) return;
     if (!photoUri) {
-      Alert.alert('Thiếu ảnh hoàn hàng', 'Bắt buộc chụp ảnh bàn giao hàng hoàn tại Shop.');
+      showAlert('Thiếu ảnh hoàn hàng', 'Bắt buộc chụp ảnh bàn giao hàng hoàn tại Shop.');
       return;
     }
     setSubmitting(true);
     try {
-      const url = await mediaApi.uploadImageUri(photoUri, 'return');
+      const url = await mediaApi.uploadImageUri(photoUri, 'return', photoBase64);
       await shipperApi.completeReturn({
         trackingCode: code,
         proofPhotoUrl: url,
@@ -85,11 +104,11 @@ export default function ReturnProofScreen() {
         latitude: gps.lat,
         longitude: gps.lng,
       });
-      Alert.alert('Đã hoàn trả Shop', `Đơn [${code}] đã hoàn tất bàn giao trả lại Shop.`, [
-        { text: 'Về cổng Shipper', onPress: () => router.replace('/(tabs)/shipper') },
-      ]);
+      showAlert('Đã hoàn trả Shop', `Đơn [${code}] đã hoàn tất bàn giao trả lại Shop.`, () =>
+        router.replace('/(tabs)/shipper')
+      );
     } catch (err: any) {
-      Alert.alert('Lỗi', err?.response?.data?.message || err?.message || 'Không hoàn tất được trả hàng');
+      showAlert('Lỗi', err?.response?.data?.message || err?.message || 'Không hoàn tất được trả hàng');
     } finally {
       setSubmitting(false);
     }

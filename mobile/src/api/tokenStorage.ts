@@ -1,4 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { UserInfo } from '../types';
 
 const ACCESS_TOKEN_KEY = 'rkp_access_token';
@@ -12,7 +14,14 @@ export interface SecureStorageBackend {
   deleteItemAsync(key: string): Promise<void>;
 }
 
-let storageBackend: SecureStorageBackend = SecureStore;
+const webFallbackBackend: SecureStorageBackend = {
+  getItemAsync: (k) => AsyncStorage.getItem(k),
+  setItemAsync: (k, v) => AsyncStorage.setItem(k, v),
+  deleteItemAsync: (k) => AsyncStorage.removeItem(k),
+};
+
+let storageBackend: SecureStorageBackend =
+  Platform.OS === 'web' ? webFallbackBackend : SecureStore;
 
 export function setTokenStorageBackend(customBackend: SecureStorageBackend) {
   storageBackend = customBackend;

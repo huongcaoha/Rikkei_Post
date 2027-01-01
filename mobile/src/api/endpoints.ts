@@ -1,4 +1,10 @@
-import apiClient from './client';
+import { Platform } from 'react-native';
+import apiClient, {
+  refreshAccessTokenSingleFlight,
+  resolveDefaultApiBaseUrl,
+  triggerUnauthorizedLogout,
+} from './client';
+import { getAccessToken } from './tokenStorage';
 import {
   AccountantDashboard,
   AccountantWithdrawalItem,
@@ -252,21 +258,369 @@ export const shipperApi = {
   },
 };
 
-export const mediaApi = {
-  uploadImageUri: async (uri: string, category: 'pod' | 'signature' | 'return' | 'attendance' | 'mobile' = 'pod'): Promise<string> => {
-    const formData = new FormData();
-    const filename = uri.split('/').pop() || `${category}-${Date.now()}.jpg`;
-    const match = /\.(\w+)$/.exec(filename);
-    const mimeType = match ? `image/${match[1].toLowerCase() === 'jpg' ? 'jpeg' : match[1].toLowerCase()}` : 'image/jpeg';
-    formData.append('file', {
-      uri,
-      name: filename,
-      type: mimeType,
-    } as any);
-    const res = await apiClient.post(`/media/upload?category=${category}`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
+const MEDIA_UPLOAD_TIMEOUT_MS = 30_000;
+
+const BASE64_LOOKUP = (() => {
+  const table = new Int16Array(128).fill(-1);
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < chars.length; i++) {
+    table[chars.charCodeAt(i)] = i;
+  }
+  return table;
+})();
+
+function decodeBase64ToUint8Array(rawInput: string): Uint8Array {
+  let clean = rawInput.trim();
+  const commaIdx = clean.indexOf(',');
+  if (clean.startsWith('data:') && commaIdx > 0) {
+    clean = clean.slice(commaIdx + 1);
+  }
+  clean = clean.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!clean) {
+    throw new Error('Dữ liệu ảnh trống, không thể tải lên.');
+  }
+  const padMod = clean.length % 4;
+  if (padMod === 1) {
+    throw new Error('Dữ liệu ảnh Base64 không hợp lệ.');
+  }
+  if (padMod > 0) {
+    clean += '='.repeat(4 - padMod);
+  }
+
+  let padding = 0;
+  if (clean.endsWith('==')) padding = 2;
+  else if (clean.endsWith('=')) padding = 1;
+
+  const outputLen = (clean.length / 4) * 3 - padding;
+  if (outputLen <= 0) {
+    throw new Error('Dữ liệu ảnh trống, không thể tải lên.');
+  }
+
+  const bytes = new Uint8Array(outputLen);
+  let outIdx = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = clean.charCodeAt(i);
+    const c1 = clean.charCodeAt(i + 1);
+    const c2 = clean.charCodeAt(i + 2);
+    const c3 = clean.charCodeAt(i + 3);
+    const b0 = c0 < 128 ? BASE64_LOOKUP[c0] : -1;
+    const b1 = c1 < 128 ? BASE64_LOOKUP[c1] : -1;
+    const b2 = c2 === 61 ? 0 : c2 < 128 ? BASE64_LOOKUP[c2] : -1;
+    const b3 = c3 === 61 ? 0 : c3 < 128 ? BASE64_LOOKUP[c3] : -1;
+    if (b0 < 0 || b1 < 0 || b2 < 0 || b3 < 0) {
+      throw new Error('Dữ liệu ảnh Base64 không hợp lệ.');
+    }
+    const triple = (b0 << 18) | (b1 << 12) | (b2 << 6) | b3;
+    if (outIdx < outputLen) bytes[outIdx++] = (triple >> 16) & 0xff;
+    if (outIdx < outputLen) bytes[outIdx++] = (triple >> 8) & 0xff;
+    if (outIdx < outputLen) bytes[outIdx++] = triple & 0xff;
+  }
+  return bytes;
+}
+
+function resolveImageMetadata(
+  uri: string,
+  category: string,
+  effectiveBase64?: string | null
+): { filename: string; mimeType: string } {
+  let mimeFromHeader: string | null = null;
+  const headerSource = effectiveBase64?.startsWith('data:')
+    ? effectiveBase64
+    : uri.startsWith('data:')
+      ? uri
+      : null;
+
+  if (headerSource) {
+    const commaIdx = headerSource.indexOf(',');
+    if (commaIdx > 5) {
+      const header = headerSource.slice(5, commaIdx).toLowerCase();
+      const semiIdx = header.indexOf(';');
+      mimeFromHeader = semiIdx > 0 ? header.slice(0, semiIdx).trim() : header.trim();
+    }
+  }
+
+  const rawTail = uri.startsWith('data:') ? '' : uri.split('/').pop()?.split('?')[0] || '';
+  const tailMatch = /\.(jpg|jpeg|png|webp|gif)$/i.exec(rawTail);
+  const extFromTail = tailMatch ? tailMatch[1].toLowerCase() : null;
+
+  let mimeType = 'image/jpeg';
+  let safeExt = 'jpg';
+
+  if (mimeFromHeader === 'image/png') {
+    mimeType = 'image/png';
+    safeExt = 'png';
+  } else if (mimeFromHeader === 'image/webp') {
+    mimeType = 'image/webp';
+    safeExt = 'webp';
+  } else if (mimeFromHeader === 'image/gif') {
+    mimeType = 'image/gif';
+    safeExt = 'gif';
+  } else if (mimeFromHeader === 'image/jpeg' || mimeFromHeader === 'image/jpg') {
+    mimeType = 'image/jpeg';
+    safeExt = 'jpg';
+  } else if (extFromTail === 'png') {
+    mimeType = 'image/png';
+    safeExt = 'png';
+  } else if (extFromTail === 'webp') {
+    mimeType = 'image/webp';
+    safeExt = 'webp';
+  } else if (extFromTail === 'gif') {
+    mimeType = 'image/gif';
+    safeExt = 'gif';
+  }
+
+  const filename = tailMatch ? rawTail : `${category}-${Date.now()}.${safeExt}`;
+  return { filename, mimeType };
+}
+
+function getMediaApiBaseUrl(): string {
+  const configured = apiClient.defaults.baseURL || resolveDefaultApiBaseUrl();
+  return configured.replace(/\/+$/, '');
+}
+
+async function sendMultipartWithFetch(
+  formData: FormData,
+  category: string
+): Promise<string | undefined> {
+  const baseUrl = getMediaApiBaseUrl();
+  const asyncEndpoint = `/media/upload-async?category=${encodeURIComponent(category)}`;
+  const syncEndpoint = `/media/upload?category=${encodeURIComponent(category)}`;
+
+  const execute = async (endpoint: string, hasRetriedAuth = false): Promise<string | undefined> => {
+    const activeToken = await getAccessToken();
+    const headers: Record<string, string> = {};
+    if (activeToken) {
+      headers.Authorization = `Bearer ${activeToken}`;
+    }
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), MEDIA_UPLOAD_TIMEOUT_MS)
+      : null;
+
+    let resp: Response;
+    try {
+      resp = await fetch(`${baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers,
+        body: formData,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Quá thời gian tải ảnh (30s), vui lòng thử lại.');
+      }
+      throw err;
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    if (resp.status === 401 && !hasRetriedAuth) {
+      try {
+        const refreshed = await refreshAccessTokenSingleFlight(baseUrl, activeToken);
+        if (refreshed) {
+          return execute(endpoint, true);
+        }
+      } catch {
+        // Fall through to unauthorized logout
+      }
+      await triggerUnauthorizedLogout();
+    }
+
+    const text = await resp.text();
+    let parsed: { data?: { url?: string }; message?: string } | null = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+
+    if (!resp.ok) {
+      const errObj = new Error(parsed?.message || `Upload thất bại (${resp.status})`) as Error & {
+        status?: number;
+      };
+      errObj.status = resp.status;
+      throw errObj;
+    }
+    return parsed?.data?.url;
+  };
+
+  try {
+    return await execute(asyncEndpoint);
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 405) {
+      return await execute(syncEndpoint);
+    }
+    throw err;
+  }
+}
+
+async function sendMultipartWithXhr(
+  formData: FormData,
+  category: string
+): Promise<string | undefined> {
+  const baseUrl = getMediaApiBaseUrl();
+  const asyncEndpoint = `/media/upload-async?category=${encodeURIComponent(category)}`;
+  const syncEndpoint = `/media/upload?category=${encodeURIComponent(category)}`;
+
+  const execute = async (endpoint: string, hasRetriedAuth = false): Promise<string | undefined> => {
+    const activeToken = await getAccessToken();
+
+    const response = await new Promise<{ status: number; responseText: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${baseUrl}${endpoint}`);
+      xhr.timeout = MEDIA_UPLOAD_TIMEOUT_MS;
+      if (activeToken) {
+        xhr.setRequestHeader('Authorization', `Bearer ${activeToken}`);
+      }
+      // Do NOT set Content-Type manually so React Native RCTNetworking generates the exact multipart boundary
+      xhr.onload = () => {
+        resolve({ status: xhr.status, responseText: xhr.responseText || '' });
+      };
+      xhr.onerror = () => {
+        reject(new Error('Lỗi kết nối mạng khi tải ảnh lên máy chủ.'));
+      };
+      xhr.ontimeout = () => {
+        reject(new Error('Quá thời gian tải ảnh (30s), vui lòng thử lại.'));
+      };
+      xhr.send(formData as any);
     });
-    return res.data.data.url;
+
+    if (response.status === 401 && !hasRetriedAuth) {
+      try {
+        const refreshed = await refreshAccessTokenSingleFlight(baseUrl, activeToken);
+        if (refreshed) {
+          return execute(endpoint, true);
+        }
+      } catch {
+        // Fall through to unauthorized logout
+      }
+      await triggerUnauthorizedLogout();
+    }
+
+    let parsed: { data?: { url?: string }; message?: string } | null = null;
+    try {
+      parsed = JSON.parse(response.responseText);
+    } catch {
+      parsed = null;
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      const errObj = new Error(parsed?.message || `Upload thất bại (${response.status})`) as Error & {
+        status?: number;
+      };
+      errObj.status = response.status;
+      throw errObj;
+    }
+    return parsed?.data?.url;
+  };
+
+  try {
+    return await execute(asyncEndpoint);
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 405) {
+      return await execute(syncEndpoint);
+    }
+    throw err;
+  }
+}
+
+export const mediaApi = {
+  uploadImageUri: async (
+    uri: string,
+    category: 'pod' | 'signature' | 'return' | 'attendance' | 'mobile' = 'pod',
+    base64Data?: string | null
+  ): Promise<string> => {
+    const trimmedBase64 = base64Data && base64Data.trim().length > 0 ? base64Data.trim() : null;
+    const effectiveBase64 = trimmedBase64 || (uri.startsWith('data:') ? uri : null);
+    const { filename, mimeType } = resolveImageMetadata(uri, category, effectiveBase64);
+
+    if (effectiveBase64) {
+      const bytes = decodeBase64ToUint8Array(effectiveBase64);
+      if (bytes.length > MAX_IMAGE_SIZE_BYTES) {
+        throw new Error('Dung lượng ảnh vượt quá giới hạn tối đa 10MB, vui lòng chọn ảnh nhỏ hơn.');
+      }
+
+      try {
+        const b64Res = await apiClient.post(
+          '/media/upload-base64-async',
+          { base64Data: effectiveBase64, category },
+          { timeout: MEDIA_UPLOAD_TIMEOUT_MS }
+        );
+        const b64Url = b64Res.data?.data?.url;
+        if (b64Url) {
+          return b64Url;
+        }
+      } catch (b64Err: any) {
+        const status = b64Err?.response?.status;
+        if (status !== 404 && status !== 405) {
+          throw b64Err;
+        }
+      }
+
+      const fallbackFormData = new FormData();
+      if (Platform.OS === 'web') {
+        const blob = new Blob([bytes as unknown as BlobPart], { type: mimeType });
+        fallbackFormData.append('file', blob, filename);
+      } else {
+        fallbackFormData.append('file', {
+          name: filename,
+          type: mimeType,
+          bytes: async () => bytes,
+        } as unknown as Blob);
+      }
+      const fallbackUrl = await sendMultipartWithFetch(fallbackFormData, category);
+      if (!fallbackUrl) {
+        throw new Error('Không nhận được đường dẫn ảnh Cloudinary từ máy chủ.');
+      }
+      return fallbackUrl;
+    }
+
+    let uploadedUrl: string | undefined;
+    if (Platform.OS === 'web') {
+      const blobResp = await fetch(uri);
+      if (!blobResp.ok) {
+        throw new Error(`Không đọc được dữ liệu ảnh từ trình duyệt (${blobResp.status}).`);
+      }
+      const blob = await blobResp.blob();
+      if (blob.size > MAX_IMAGE_SIZE_BYTES) {
+        throw new Error('Dung lượng ảnh vượt quá giới hạn tối đa 10MB, vui lòng chọn ảnh nhỏ hơn.');
+      }
+      const formData = new FormData();
+      formData.append('file', blob, filename);
+      uploadedUrl = await sendMultipartWithFetch(formData, category);
+    } else if (typeof XMLHttpRequest !== 'undefined') {
+      const formData = new FormData();
+      formData.append('file', {
+        uri,
+        name: filename,
+        type: mimeType,
+      } as unknown as Blob);
+      uploadedUrl = await sendMultipartWithXhr(formData, category);
+    } else {
+      const formData = new FormData();
+      formData.append('file', {
+        uri,
+        name: filename,
+        type: mimeType,
+      } as unknown as Blob);
+      if (typeof fetch !== 'undefined') {
+        uploadedUrl = await sendMultipartWithFetch(formData, category);
+      } else {
+        const res = await apiClient.post(`/media/upload?category=${encodeURIComponent(category)}`, formData, {
+          timeout: MEDIA_UPLOAD_TIMEOUT_MS,
+        });
+        uploadedUrl = res.data?.data?.url;
+      }
+    }
+
+    if (!uploadedUrl) {
+      throw new Error('Không nhận được đường dẫn ảnh Cloudinary từ máy chủ.');
+    }
+    return uploadedUrl;
   },
 };
 

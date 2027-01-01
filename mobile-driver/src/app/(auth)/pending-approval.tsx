@@ -87,7 +87,7 @@ export default function PendingApprovalScreen() {
   // Immediately refresh when screen comes into focus (never depend on lookupInput state!)
   useFocusEffect(
     useCallback(() => {
-      const target = (pendingIdentifierRef.current || lookupInputRef.current).trim();
+      const target = (lookupInputRef.current || pendingIdentifierRef.current || '').trim();
       if (target) {
         handleCheckStatus(target, true, true);
       }
@@ -98,7 +98,7 @@ export default function PendingApprovalScreen() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        const target = (pendingIdentifierRef.current || lookupInputRef.current).trim();
+        const target = (lookupInputRef.current || pendingIdentifierRef.current || '').trim();
         if (target) {
           handleCheckStatus(target, true, true);
         }
@@ -108,7 +108,7 @@ export default function PendingApprovalScreen() {
   }, [handleCheckStatus]);
 
   const statusKey = resolveApprovalDisplayStatus(pendingStatus, notFound404);
-  const pollTarget = (pendingIdentifier || lookupInput).trim();
+  const pollTarget = (lookupInput || pendingIdentifier || '').trim();
 
   // Auto-poll every 10s while PENDING_APPROVAL
   useEffect(() => {

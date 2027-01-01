@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,6 +24,17 @@ import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
+function showAlert(title: string, message: string, onOk?: () => void) {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`${title}\n\n${message}`);
+    }
+    onOk?.();
+    return;
+  }
+  Alert.alert(title, message, onOk ? [{ text: 'OK', onPress: onOk }] : undefined);
+}
+
 const FAILURE_REASONS = [
   'Khách hàng không nghe máy / Thuê bao',
   'Khách hẹn giao lại ngày khác',
@@ -41,16 +53,21 @@ export default function DeliveryFailureScreen() {
   const [rescheduledDate, setRescheduledDate] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | undefined>(undefined);
+  const [photoBase64, setPhotoBase64] = useState<string | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
 
   const openCam = async () => {
     if (!camPerm?.granted) {
       const r = await requestCamPerm();
       if (!r.granted) {
-        Alert.alert('Cần quyền Camera', 'Mở Cài đặt cấp quyền Camera để chụp ảnh minh chứng.', [
-          { text: 'Mở Cài đặt', onPress: () => Linking.openSettings() },
-          { text: 'Đóng' },
-        ]);
+        if (Platform.OS === 'web') {
+          showAlert('Cần quyền Camera', 'Vui lòng cấp quyền Camera trên trình duyệt để chụp ảnh minh chứng.');
+        } else {
+          Alert.alert('Cần quyền Camera', 'Mở Cài đặt cấp quyền Camera để chụp ảnh minh chứng.', [
+            { text: 'Mở Cài đặt', onPress: () => Linking.openSettings() },
+            { text: 'Đóng' },
+          ]);
+        }
         return;
       }
     }
@@ -64,8 +81,10 @@ export default function DeliveryFailureScreen() {
     const comp = await ImageManipulator.manipulateAsync(raw.uri, [{ resize: { width: 960 } }], {
       compress: 0.65,
       format: ImageManipulator.SaveFormat.JPEG,
+      base64: true,
     });
     setPhotoUri(comp.uri);
+    setPhotoBase64(comp.base64 ?? undefined);
     setCameraOpen(false);
   };
 
@@ -79,16 +98,15 @@ export default function DeliveryFailureScreen() {
           trackingCode: code,
           reason,
           notes: notes.trim() || undefined,
+          failureProofPhotoUrl: photoUri,
           rescheduledDate: rescheduledDate.trim() || undefined,
         });
-        Alert.alert('Đã lưu ngoại tuyến', 'Sẽ tự động gửi báo cáo giao thất bại khi có mạng.', [
-          { text: 'OK', onPress: () => router.back() },
-        ]);
+        showAlert('Đã lưu ngoại tuyến', 'Sẽ tự động gửi báo cáo giao thất bại khi có mạng.', () => router.back());
         return;
       }
       let photoUrl: string | undefined;
       if (photoUri) {
-        photoUrl = await mediaApi.uploadImageUri(photoUri, 'mobile');
+        photoUrl = await mediaApi.uploadImageUri(photoUri, 'mobile', photoBase64);
       }
       await shipperApi.reportFailure({
         trackingCode: code,
@@ -97,11 +115,9 @@ export default function DeliveryFailureScreen() {
         failureProofPhotoUrl: photoUrl,
         rescheduledDate: rescheduledDate.trim() || undefined,
       });
-      Alert.alert('Đã ghi nhận', `Đã báo giao thất bại đơn [${code}].`, [
-        { text: 'Về cổng Shipper', onPress: () => router.replace('/(tabs)/shipper') },
-      ]);
+      showAlert('Đã ghi nhận', `Đã báo giao thất bại đơn [${code}].`, () => router.replace('/(tabs)/shipper'));
     } catch (err: any) {
-      Alert.alert('Lỗi', err?.response?.data?.message || err?.message || 'Không gửi được báo cáo');
+      showAlert('Lỗi', err?.response?.data?.message || err?.message || 'Không gửi được báo cáo');
     } finally {
       setSubmitting(false);
     }

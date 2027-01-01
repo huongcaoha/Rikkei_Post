@@ -76,6 +76,7 @@ export const BillingReconciliationPage: React.FC = () => {
   const [detailVisible, setDetailVisible] = useState(false);
   const [sheetDetail, setSheetDetail] = useState<ReconciliationDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   // Modal Tạo bảng kê
   const [createSheetVisible, setCreateSheetVisible] = useState(false);
@@ -271,6 +272,41 @@ export const BillingReconciliationPage: React.FC = () => {
   // In bảng kê (Print PDF layout)
   const handlePrintSheet = () => {
     window.print();
+  };
+
+  // Xuất file CSV bảng kê đối soát có kèm JWT
+  const handleExportCsv = async () => {
+    if (!sheetDetail?.sheet?.id) return;
+    setExportingCsv(true);
+    try {
+      const { blob, filename } = await billingApi.downloadReconciliationCsv(sheetDetail.sheet.id);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      message.success('Đã xuất file CSV bảng kê đối soát!');
+    } catch (err: any) {
+      let errMsg = 'Xuất file CSV thất bại!';
+      const errData = err?.response?.data;
+      if (errData instanceof Blob) {
+        try {
+          const text = await errData.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.message) errMsg = parsed.message;
+        } catch {
+          // Keep default error message if blob is not JSON
+        }
+      } else if (errData?.message) {
+        errMsg = errData.message;
+      }
+      message.error(errMsg);
+    } finally {
+      setExportingCsv(false);
+    }
   };
 
   // Render Status Tag
@@ -697,9 +733,8 @@ export const BillingReconciliationPage: React.FC = () => {
             <Button
               key="csv"
               icon={<Download size={14} />}
-              onClick={() => {
-                window.open(billingApi.exportCsvUrl(sheetDetail.sheet.id), '_blank');
-              }}
+              loading={exportingCsv}
+              onClick={handleExportCsv}
             >
               Xuất CSV/Excel
             </Button>

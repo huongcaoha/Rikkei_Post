@@ -50,7 +50,12 @@ function extractBearerToken(headers: unknown): string | null {
   return raw.slice(7).trim();
 }
 
-async function refreshAccessTokenSingleFlight(
+export async function triggerUnauthorizedLogout(): Promise<void> {
+  await clearAuthStorage();
+  onUnauthorizedCallback?.();
+}
+
+export async function refreshAccessTokenSingleFlight(
   baseURL: string,
   failedToken?: string | null
 ): Promise<string | null> {
@@ -120,8 +125,7 @@ export function createApiClient(baseURL: string = resolveDefaultApiBaseUrl()): A
           // Fall through to logout
         }
 
-        await clearAuthStorage();
-        onUnauthorizedCallback?.();
+        await triggerUnauthorizedLogout();
       }
 
       return Promise.reject(error);

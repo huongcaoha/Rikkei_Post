@@ -9,6 +9,24 @@ import {
   WithdrawalStatsResponse,
 } from '../types';
 
+const extractDownloadFilename = (contentDisposition: string | undefined, fallback: string): string => {
+  if (!contentDisposition) return fallback;
+  const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''));
+      if (decoded) return decoded;
+    } catch {
+      // Fallback to standard filename parsing
+    }
+  }
+  const plainMatch = contentDisposition.match(/filename=["']?([^;"']+)["']?/i);
+  if (plainMatch?.[1]?.trim()) {
+    return plainMatch[1].trim();
+  }
+  return fallback;
+};
+
 export const billingApi = {
   getWallet: (merchantId?: number) =>
     api.get<ApiResponse<MerchantWallet>>('/billing/wallet', {
@@ -42,6 +60,19 @@ export const billingApi = {
     api.get<ApiResponse<{ content: WalletTransaction[]; totalElements: number; totalPages: number }>>('/billing/wallet/transactions', { params }),
 
   exportCsvUrl: (id: number) => `${api.defaults.baseURL}/billing/reconciliations/${id}/export-csv`,
+
+  downloadReconciliationCsv: async (id: number): Promise<{ blob: Blob; filename: string }> => {
+    const res = await api.get(`/billing/reconciliations/${id}/export-csv`, {
+      responseType: 'blob',
+    });
+    const contentDisposition =
+      res.headers?.['content-disposition'] || res.headers?.['Content-Disposition'];
+    const filename = extractDownloadFilename(contentDisposition, `doi-soat-${id}.csv`);
+    return {
+      blob: res.data as Blob,
+      filename,
+    };
+  },
 
   getAccountantWithdrawals: (params?: {
     day?: string;

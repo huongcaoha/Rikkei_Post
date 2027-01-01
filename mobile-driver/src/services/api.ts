@@ -493,19 +493,142 @@ export async function submitInstantDriverFaceCheckIn(payload: {
   return res.data.data;
 }
 
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024;
+const UPLOAD_TIMEOUT_MS = 30000;
+
+export function decodeBase64ToUint8Array(rawBase64: string): Uint8Array {
+  const trimmed = rawBase64.trim();
+  const commaIdx = trimmed.indexOf(',');
+  const stripped =
+    trimmed.startsWith('data:') && commaIdx !== -1 ? trimmed.slice(commaIdx + 1) : trimmed;
+  const clean = stripped.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!clean) {
+    return new Uint8Array(0);
+  }
+  const normalized = clean.length % 4 === 0 ? clean : clean + '='.repeat(4 - (clean.length % 4));
+  const len = normalized.length;
+  let padding = 0;
+  if (normalized.endsWith('==')) padding = 2;
+  else if (normalized.endsWith('=')) padding = 1;
+
+  const byteLength = Math.floor((len * 3) / 4) - padding;
+  if (byteLength <= 0) {
+    return new Uint8Array(0);
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let outIdx = 0;
+  for (let i = 0; i < len; i += 4) {
+    const c1 = BASE64_ALPHABET.indexOf(normalized[i] || 'A');
+    const c2 = BASE64_ALPHABET.indexOf(normalized[i + 1] || 'A');
+    const c3 = normalized[i + 2] === '=' ? 0 : BASE64_ALPHABET.indexOf(normalized[i + 2] || 'A');
+    const c4 = normalized[i + 3] === '=' ? 0 : BASE64_ALPHABET.indexOf(normalized[i + 3] || 'A');
+    if (c1 < 0 || c2 < 0 || c3 < 0 || c4 < 0) {
+      throw new Error('Dữ liệu ảnh base64 không hợp lệ.');
+    }
+    const triple = (c1 << 18) | (c2 << 12) | (c3 << 6) | c4;
+    if (outIdx < byteLength) bytes[outIdx++] = (triple >> 16) & 0xff;
+    if (outIdx < byteLength) bytes[outIdx++] = (triple >> 8) & 0xff;
+    if (outIdx < byteLength) bytes[outIdx++] = triple & 0xff;
+  }
+  return bytes;
+}
+
+function resolveImageMimeAndFilename(
+  uri: string,
+  base64Data?: string | null
+): { mimeType: string; safeExt: string; filename: string } {
+  const b64Trimmed = base64Data?.trimStart() || '';
+  const uriTrimmed = uri.trimStart();
+  const dataHeaderSource = b64Trimmed.startsWith('data:')
+    ? b64Trimmed
+    : uriTrimmed.startsWith('data:')
+      ? uriTrimmed
+      : '';
+
+  const dataMimeMatch = /^data:image\/(jpeg|jpg|png|webp|gif)\s*(?:;|,)/i.exec(dataHeaderSource);
+  const rawTail = uriTrimmed.startsWith('data:') ? '' : uri.split('/').pop()?.split('?')[0] || '';
+  const urlExtMatch = /\.(jpg|jpeg|png|webp|gif)$/i.exec(rawTail);
+
+  let ext = 'jpg';
+  if (dataMimeMatch) {
+    ext = dataMimeMatch[1].toLowerCase();
+  } else if (urlExtMatch) {
+    ext = urlExtMatch[1].toLowerCase();
+  }
+
+  const safeExt = ext === 'jpeg' ? 'jpg' : ext;
+  const mimeType =
+    safeExt === 'png'
+      ? 'image/png'
+      : safeExt === 'webp'
+        ? 'image/webp'
+        : safeExt === 'gif'
+          ? 'image/gif'
+          : 'image/jpeg';
+
+  const filename =
+    !dataMimeMatch && urlExtMatch && rawTail ? rawTail : `photo_${Date.now()}.${safeExt}`;
+
+  return { mimeType, safeExt, filename };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = UPLOAD_TIMEOUT_MS
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw new Error('Quá thời gian tải ảnh lên máy chủ (30 giây), vui lòng thử lại.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function uploadMediaImage(
   uri: string,
   category: 'pod' | 'signature' | 'driver-docs' | 'mobile' = 'mobile',
   isPublicDriverDoc = false,
   base64Data?: string | null
 ): Promise<string> {
+  const trimmedBase64 = base64Data?.trim() || '';
+  const uriTrimmed = uri.trim();
+  const effectiveBase64 =
+    trimmedBase64.length > 0
+      ? trimmedBase64
+      : uriTrimmed.startsWith('data:') && uriTrimmed.includes(';base64,')
+        ? uriTrimmed
+        : '';
+
+  let decodedBytes: Uint8Array | null = null;
+  if (effectiveBase64) {
+    decodedBytes = decodeBase64ToUint8Array(effectiveBase64);
+    if (decodedBytes.length === 0) {
+      throw new Error('Dữ liệu ảnh trống, vui lòng chọn lại ảnh.');
+    }
+    if (decodedBytes.length > MAX_UPLOAD_IMAGE_BYTES) {
+      throw new Error('Dung lượng ảnh vượt quá giới hạn tối đa 10MB, vui lòng chọn ảnh nhỏ hơn.');
+    }
+  }
+
   // Prefer JSON base64 async upload for authenticated driver flows (POD / return) to bypass Android FormData/Axios boundary quirks
-  if (base64Data && base64Data.trim().length > 0 && !isPublicDriverDoc) {
+  if (trimmedBase64.length > 0 && !isPublicDriverDoc) {
     try {
       const b64Res = await coreApiClient.post<ApiResponse<{ url: string }>>(
         '/media/upload-base64-async',
-        { base64Data: base64Data.trim(), category },
-        { timeout: 30000 }
+        { base64Data: trimmedBase64, category },
+        { timeout: UPLOAD_TIMEOUT_MS }
       );
       const b64Url = b64Res.data?.data?.url;
       if (b64Url) {
@@ -513,26 +636,13 @@ export async function uploadMediaImage(
       }
     } catch (b64Err) {
       const status = (b64Err as { response?: { status?: number } })?.response?.status;
-      if (status && status !== 404 && status !== 405) {
+      if (status !== 404 && status !== 405) {
         throw b64Err;
       }
     }
   }
 
-  const rawTail = uri.split('/').pop()?.split('?')[0] || '';
-  const match = /\.(jpg|jpeg|png|webp|gif)$/i.exec(rawTail);
-  const ext = match ? match[1].toLowerCase() : 'jpg';
-  const safeExt = ext === 'jpeg' ? 'jpg' : ext;
-  const filename = match ? rawTail : `photo_${Date.now()}.${safeExt}`;
-  const mimeType =
-    safeExt === 'png' ? 'image/png' : safeExt === 'webp' ? 'image/webp' : 'image/jpeg';
-
-  const formData = new FormData();
-  formData.append('file', {
-    uri,
-    name: filename,
-    type: mimeType,
-  } as unknown as Blob);
+  const { mimeType, filename } = resolveImageMimeAndFilename(uri, base64Data);
 
   const asyncEndpoint = isPublicDriverDoc
     ? '/media/upload-driver-doc-async'
@@ -543,16 +653,81 @@ export async function uploadMediaImage(
 
   const baseUrl = resolveApiBaseUrl();
 
-  const sendWithNativeFetch = async (
+  const parseUploadResponse = (status: number, text: string): string | undefined => {
+    let parsed: ApiResponse<{ url: string }> | null = null;
+    try {
+      parsed = JSON.parse(text) as ApiResponse<{ url: string }>;
+    } catch {
+      parsed = null;
+    }
+    if (status < 200 || status >= 300) {
+      const errObj = new Error(parsed?.message || `Upload thất bại (${status})`) as Error & {
+        status?: number;
+      };
+      errObj.status = status;
+      throw errObj;
+    }
+    return parsed?.data?.url;
+  };
+
+  let cachedWebBlob: Blob | null = null;
+  const resolveFormData = async (): Promise<FormData> => {
+    const formData = new FormData();
+    if (decodedBytes) {
+      if (Platform.OS === 'web') {
+        const blob = new Blob([decodedBytes.slice()], { type: mimeType });
+        formData.append('file', blob, filename);
+      } else {
+        const partBytes = decodedBytes;
+        formData.append(
+          'file',
+          {
+            name: filename,
+            type: mimeType,
+            bytes: async () => partBytes,
+          } as unknown as Blob
+        );
+      }
+      return formData;
+    }
+
+    if (Platform.OS === 'web') {
+      if (!cachedWebBlob) {
+        const uriResp = await fetchWithTimeout(uri);
+        if (!uriResp.ok) {
+          throw new Error('Không thể đọc dữ liệu ảnh từ trình duyệt.');
+        }
+        const rawBlob = await uriResp.blob();
+        if (rawBlob.size > MAX_UPLOAD_IMAGE_BYTES) {
+          throw new Error(
+            'Dung lượng ảnh vượt quá giới hạn tối đa 10MB, vui lòng chọn ảnh nhỏ hơn.'
+          );
+        }
+        cachedWebBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mimeType });
+      }
+      formData.append('file', cachedWebBlob, filename);
+      return formData;
+    }
+
+    formData.append('file', {
+      uri,
+      name: filename,
+      type: mimeType,
+    } as unknown as Blob);
+    return formData;
+  };
+
+  const sendWithFetch = async (
     endpoint: string,
     hasRetriedAuth = false
   ): Promise<string | undefined> => {
+    const formData = await resolveFormData();
     const activeToken = await getAccessToken();
     const headers: Record<string, string> = {};
     if (activeToken && !isPublicDriverDoc) {
       headers.Authorization = `Bearer ${activeToken}`;
     }
-    const resp = await fetch(`${baseUrl}${endpoint}`, {
+    const resp = await fetchWithTimeout(`${baseUrl}${endpoint}`, {
       method: 'POST',
       headers,
       body: formData,
@@ -561,7 +736,7 @@ export async function uploadMediaImage(
       try {
         const refreshedToken = await refreshAccessTokenSingleFlight(baseUrl, activeToken);
         if (refreshedToken) {
-          return sendWithNativeFetch(endpoint, true);
+          return sendWithFetch(endpoint, true);
         }
       } catch {
         // Fall through to clear auth storage and propagate failure
@@ -570,29 +745,61 @@ export async function uploadMediaImage(
       onUnauthorizedCallback?.();
     }
     const text = await resp.text();
-    let parsed: ApiResponse<{ url: string }> | null = null;
-    try {
-      parsed = JSON.parse(text) as ApiResponse<{ url: string }>;
-    } catch {
-      parsed = null;
-    }
-    if (!resp.ok) {
-      const errObj = new Error(parsed?.message || `Upload thất bại (${resp.status})`) as Error & {
-        status?: number;
-      };
-      errObj.status = resp.status;
-      throw errObj;
-    }
-    return parsed?.data?.url;
+    return parseUploadResponse(resp.status, text);
   };
+
+  const sendWithNativeXhr = async (
+    endpoint: string,
+    hasRetriedAuth = false
+  ): Promise<string | undefined> => {
+    const formData = await resolveFormData();
+    const activeToken = await getAccessToken();
+    const result = await new Promise<{ status: number; responseText: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${baseUrl}${endpoint}`);
+      xhr.timeout = UPLOAD_TIMEOUT_MS;
+      if (activeToken && !isPublicDriverDoc) {
+        xhr.setRequestHeader('Authorization', `Bearer ${activeToken}`);
+      }
+      xhr.onload = () => {
+        resolve({ status: xhr.status, responseText: xhr.responseText || '' });
+      };
+      xhr.onerror = () => {
+        reject(new Error('Network Error'));
+      };
+      xhr.ontimeout = () => {
+        reject(new Error('Quá thời gian tải ảnh lên máy chủ (30 giây), vui lòng thử lại.'));
+      };
+      xhr.send(formData as unknown as XMLHttpRequestBodyInit);
+    });
+
+    if (result.status === 401 && !isPublicDriverDoc && !hasRetriedAuth) {
+      try {
+        const refreshedToken = await refreshAccessTokenSingleFlight(baseUrl, activeToken);
+        if (refreshedToken) {
+          return sendWithNativeXhr(endpoint, true);
+        }
+      } catch {
+        // Fall through to clear auth storage and propagate failure
+      }
+      await clearAuthStorage();
+      onUnauthorizedCallback?.();
+    }
+
+    return parseUploadResponse(result.status, result.responseText);
+  };
+
+  const useNativeXhr =
+    !decodedBytes && Platform.OS !== 'web' && typeof XMLHttpRequest !== 'undefined';
+  const sender = useNativeXhr ? sendWithNativeXhr : sendWithFetch;
 
   let uploadedUrl: string | undefined;
   try {
-    uploadedUrl = await sendWithNativeFetch(asyncEndpoint);
+    uploadedUrl = await sender(asyncEndpoint);
   } catch (err) {
     const status = (err as { status?: number })?.status;
     if (status === 404 || status === 405) {
-      uploadedUrl = await sendWithNativeFetch(syncEndpoint);
+      uploadedUrl = await sender(syncEndpoint);
     } else {
       throw err;
     }

@@ -186,9 +186,9 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLon / 2) *
-        Math.sin(dLon / 2);
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return Math.round(R * c * 100) / 100;
   };
@@ -303,7 +303,7 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
           setGpsError(null);
           setGpsPermissionState('granted');
         },
-        () => {},
+        () => { },
         { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 }
       );
     } catch (e) {
@@ -832,8 +832,8 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                             {currentGps
                               ? `${currentGps.lat.toFixed(6)}, ${currentGps.lng.toFixed(6)}`
                               : gpsLoading
-                              ? 'Đang tìm kiếm vệ tinh GPS...'
-                              : 'Chưa xác định'}
+                                ? 'Đang tìm kiếm vệ tinh GPS...'
+                                : 'Chưa xác định'}
                           </b>
                         </span>
                         {distanceKm !== null && assignedWarehouse && (
@@ -927,8 +927,8 @@ export const AttendanceModal: React.FC<AttendanceModalProps> = ({ open, onClose 
                       gpsError === 'POSITION_UNAVAILABLE'
                         ? 'Không thể nhận tín hiệu GPS. Vui lòng kiểm tra xem bạn đã bật "Vị trí / GPS" trong Cài đặt điện thoại chưa.'
                         : gpsError === 'TIMEOUT'
-                        ? 'Hết thời gian chờ bắt sóng GPS. Vui lòng di chuyển ra khu vực thông thoáng và bấm "Cập nhật GPS".'
-                        : gpsError
+                          ? 'Hết thời gian chờ bắt sóng GPS. Vui lòng di chuyển ra khu vực thông thoáng và bấm "Cập nhật GPS".'
+                          : gpsError
                     }
                     showIcon
                   />

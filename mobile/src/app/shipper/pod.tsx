@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +26,17 @@ import { computeExpectedCustomerCollection, formatVnd, isHighValueOrder } from '
 import { enqueueOfflineAction } from '../../services/offlineQueue';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
+function showAlert(title: string, message: string, onOk?: () => void) {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`${title}\n\n${message}`);
+    }
+    onOk?.();
+    return;
+  }
+  Alert.alert(title, message, onOk ? [{ text: 'OK', onPress: onOk }] : undefined);
+}
+
 export default function PodScreen() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const insets = useSafeAreaInsets();
@@ -36,6 +48,7 @@ export default function PodScreen() {
   const [notes, setNotes] = useState('');
   const [signatureUri, setSignatureUri] = useState<string | undefined>(undefined);
   const [photoLocalUri, setPhotoLocalUri] = useState<string | undefined>(undefined);
+  const [photoBase64, setPhotoBase64] = useState<string | undefined>(undefined);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [gps, setGps] = useState<{ lat?: number; lng?: number }>({});
   const [cashConfirmed, setCashConfirmed] = useState(false);
@@ -73,7 +86,7 @@ export default function PodScreen() {
     if (!camPerm?.granted) {
       const res = await requestCamPerm();
       if (!res.granted) {
-        Alert.alert('Thiếu quyền Camera', 'Vui lòng cấp quyền Camera để chụp ảnh bằng chứng POD.');
+        showAlert('Thiếu quyền Camera', 'Vui lòng cấp quyền Camera để chụp ảnh bằng chứng POD.');
         return;
       }
     }
@@ -87,9 +100,10 @@ export default function PodScreen() {
       const compressed = await ImageManipulator.manipulateAsync(
         raw.uri,
         [{ resize: { width: 1080 } }],
-        { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG }
+        { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG, base64: true }
       );
       setPhotoLocalUri(compressed.uri);
+      setPhotoBase64(compressed.base64 ?? undefined);
       setCameraOpen(false);
     }
   };
@@ -98,7 +112,7 @@ export default function PodScreen() {
     if (!order) return;
     const totalToCollect = computeExpectedCustomerCollection(order);
     if (!cashConfirmed) {
-      Alert.alert(
+      showAlert(
         'Chưa xác nhận thu tiền',
         totalToCollect > 0
           ? `Vui lòng xác nhận đã thu đủ ${formatVnd(totalToCollect)} từ người nhận trước khi hoàn thành đơn!`
@@ -107,7 +121,7 @@ export default function PodScreen() {
       return;
     }
     if (isHighValueOrder(order) && !otpCode.trim()) {
-      Alert.alert('Thiếu OTP', 'Đơn giá trị cao (>= 2.000.000đ) bắt buộc nhập mã OTP 6 số.');
+      showAlert('Thiếu OTP', 'Đơn giá trị cao (>= 2.000.000đ) bắt buộc nhập mã OTP 6 số.');
       return;
     }
 
@@ -116,7 +130,7 @@ export default function PodScreen() {
       const net = await NetInfo.fetch();
       let uploadedPhotoUrl: string | undefined = photoLocalUri;
       if (photoLocalUri && net.isConnected !== false) {
-        uploadedPhotoUrl = await mediaApi.uploadImageUri(photoLocalUri, 'pod').catch(() => photoLocalUri);
+        uploadedPhotoUrl = await mediaApi.uploadImageUri(photoLocalUri, 'pod', photoBase64);
       }
 
       const payload: CompleteDeliveryRequest = {
@@ -134,18 +148,18 @@ export default function PodScreen() {
 
       if (net.isConnected === false) {
         await enqueueOfflineAction('COMPLETE_DELIVERY', payload);
-        Alert.alert('Đã lưu ngoại tuyến', 'Không có mạng 4G/Wi-Fi. POD sẽ tự động đồng bộ khi có kết nối!', [
-          { text: 'OK', onPress: () => router.back() },
-        ]);
+        showAlert('Đã lưu ngoại tuyến', 'Không có mạng 4G/Wi-Fi. POD sẽ tự động đồng bộ khi có kết nối!', () =>
+          router.back()
+        );
         return;
       }
 
       await shipperApi.completeDelivery(payload);
-      Alert.alert('Giao hàng thành công!', `Đã hoàn tất đơn [${order.trackingCode}] và đối soát Ví Shop.`, [
-        { text: 'Xong', onPress: () => router.back() },
-      ]);
+      showAlert('Giao hàng thành công!', `Đã hoàn tất đơn [${order.trackingCode}] và đối soát Ví Shop.`, () =>
+        router.back()
+      );
     } catch (err: any) {
-      Alert.alert('Lỗi hoàn tất POD', err?.response?.data?.message || err?.message || 'Thử lại sau');
+      showAlert('Lỗi hoàn tất POD', err?.response?.data?.message || err?.message || 'Thử lại sau');
     } finally {
       setSubmitting(false);
     }

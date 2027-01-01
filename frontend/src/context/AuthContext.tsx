@@ -27,12 +27,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setToken(storedToken);
         try {
           setUser(JSON.parse(storedUser));
+        } catch {
+          // Ignore malformed cached user JSON; getCurrentUser() will refresh or clear
+        }
+        try {
           // Refresh user data from API
           const currentUser = await authApi.getCurrentUser();
           setUser(currentUser);
           localStorage.setItem('rkp_user', JSON.stringify(currentUser));
-        } catch (e) {
+        } catch (e: any) {
           console.error('Lỗi khôi phục session:', e);
+          const status = e?.response?.status;
+          if (status === 401 || status === 403 || !localStorage.getItem('rkp_token')) {
+            localStorage.removeItem('rkp_token');
+            localStorage.removeItem('rkp_user');
+            setToken(null);
+            setUser(null);
+          }
         }
       }
       setLoading(false);

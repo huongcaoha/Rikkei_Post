@@ -21,6 +21,14 @@ import { extractApiErrorMessage, uploadMediaImage } from '../../services/api';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
+function showAlert(title: string, msg: string) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.alert(`${title}\n\n${msg}`);
+    return;
+  }
+  Alert.alert(title, msg);
+}
+
 export default function DriverRegisterScreen() {
   const insets = useSafeAreaInsets();
   const { registerInstantDriver } = useAuth();
@@ -54,23 +62,32 @@ export default function DriverRegisterScreen() {
     label: string,
     setter: (val: string) => void
   ) => {
+    if (uploadingDoc !== null) return;
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (perm.status !== 'granted') {
-        Alert.alert('Cần quyền thư viện ảnh', `Hãy cấp quyền để chọn ảnh ${label}.`);
+        showAlert('Cần quyền thư viện ảnh', `Hãy cấp quyền để chọn ảnh ${label}.`);
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.7,
+        quality: 0.6,
+        base64: true,
+        exif: false,
       });
       if (!result.canceled && result.assets && result.assets[0]?.uri) {
+        const asset = result.assets[0];
         setUploadingDoc(label);
         try {
-          const cloudUrl = await uploadMediaImage(result.assets[0].uri, 'driver-docs', true);
+          const cloudUrl = await uploadMediaImage(
+            asset.uri,
+            'driver-docs',
+            true,
+            asset.base64
+          );
           setter(cloudUrl);
         } catch (uploadErr) {
-          Alert.alert(
+          showAlert(
             'Tải ảnh lên Cloudinary thất bại',
             extractApiErrorMessage(uploadErr, `Không thể tải ảnh ${label} lên Cloudinary.`)
           );
@@ -79,7 +96,7 @@ export default function DriverRegisterScreen() {
         }
       }
     } catch {
-      Alert.alert('Thông báo', 'Không thể mở thư viện ảnh, bạn có thể nhập URL ảnh trực tiếp.');
+      showAlert('Thông báo', 'Không thể mở thư viện ảnh, bạn có thể nhập URL ảnh trực tiếp.');
     }
   };
 
@@ -120,7 +137,7 @@ export default function DriverRegisterScreen() {
       !vehiclePlate.trim() ||
       !vehicleBrand.trim()
     ) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin tài khoản, CCCD, GPLX và phương tiện.');
+      showAlert('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin tài khoản, CCCD, GPLX và phương tiện.');
       return;
     }
 
@@ -148,13 +165,13 @@ export default function DriverRegisterScreen() {
         criminalRecordUrl: criminalRecordUrl.trim() || undefined,
       });
 
-      Alert.alert(
+      showAlert(
         'Nộp hồ sơ thành công',
         'Hồ sơ tài xế Hỏa tốc đang chờ văn phòng xét duyệt (PENDING_APPROVAL).'
       );
       router.replace('/(auth)/pending-approval');
     } catch (err) {
-      Alert.alert(
+      showAlert(
         'Đăng ký thất bại',
         extractApiErrorMessage(err, 'Không thể gửi hồ sơ đăng ký tài xế.')
       );
@@ -266,24 +283,32 @@ export default function DriverRegisterScreen() {
             value={idCardFrontUrl}
             onChangeText={setIdCardFrontUrl}
             onPick={() => pickDocumentImage('CCCD mặt trước', setIdCardFrontUrl)}
+            disabled={uploadingDoc !== null}
+            isUploading={uploadingDoc === 'CCCD mặt trước'}
           />
           <DocInput
             label="Ảnh CCCD mặt sau"
             value={idCardBackUrl}
             onChangeText={setIdCardBackUrl}
             onPick={() => pickDocumentImage('CCCD mặt sau', setIdCardBackUrl)}
+            disabled={uploadingDoc !== null}
+            isUploading={uploadingDoc === 'CCCD mặt sau'}
           />
           <DocInput
             label="Ảnh Giấy phép lái xe"
             value={driverLicenseUrl}
             onChangeText={setDriverLicenseUrl}
             onPick={() => pickDocumentImage('GPLX', setDriverLicenseUrl)}
+            disabled={uploadingDoc !== null}
+            isUploading={uploadingDoc === 'GPLX'}
           />
           <DocInput
             label="Ảnh Lý lịch tư pháp (tuỳ chọn)"
             value={criminalRecordUrl}
             onChangeText={setCriminalRecordUrl}
             onPick={() => pickDocumentImage('Lý lịch tư pháp', setCriminalRecordUrl)}
+            disabled={uploadingDoc !== null}
+            isUploading={uploadingDoc === 'Lý lịch tư pháp'}
           />
         </View>
 
@@ -348,7 +373,9 @@ const DocInput: React.FC<{
   value: string;
   onChangeText: (v: string) => void;
   onPick: () => void;
-}> = ({ label, value, onChangeText, onPick }) => (
+  disabled?: boolean;
+  isUploading?: boolean;
+}> = ({ label, value, onChangeText, onPick, disabled = false, isUploading = false }) => (
   <View style={styles.fieldWrap}>
     <Text style={styles.label}>{label}</Text>
     <View style={styles.docRow}>
@@ -360,9 +387,17 @@ const DocInput: React.FC<{
         placeholderTextColor={COLORS.textLight}
         autoCapitalize="none"
       />
-      <TouchableOpacity style={styles.pickBtn} onPress={onPick}>
-        <Camera size={16} color={COLORS.secondary} />
-        <Text style={styles.pickBtnText}>Chọn ảnh</Text>
+      <TouchableOpacity
+        style={[styles.pickBtn, disabled && styles.btnDisabled]}
+        onPress={onPick}
+        disabled={disabled}
+      >
+        {isUploading ? (
+          <ActivityIndicator size="small" color={COLORS.secondary} />
+        ) : (
+          <Camera size={16} color={COLORS.secondary} />
+        )}
+        <Text style={styles.pickBtnText}>{isUploading ? 'Đang tải...' : 'Chọn ảnh'}</Text>
       </TouchableOpacity>
     </View>
   </View>

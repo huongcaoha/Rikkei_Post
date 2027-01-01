@@ -1,7 +1,27 @@
-jest.mock('expo-secure-store', () => ({
+const mockPlatform = { OS: 'android' as 'android' | 'ios' | 'web' };
+const mockAsyncStore = new Map<string, string>();
+const mockAsyncStorage = {
+  getItem: jest.fn(async (k: string) => mockAsyncStore.get(k) ?? null),
+  setItem: jest.fn(async (k: string, v: string) => {
+    mockAsyncStore.set(k, v);
+  }),
+  removeItem: jest.fn(async (k: string) => {
+    mockAsyncStore.delete(k);
+  }),
+};
+const mockSecureStore = {
   getItemAsync: jest.fn(),
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
+};
+
+jest.mock('expo-secure-store', () => mockSecureStore);
+jest.mock('react-native', () => ({
+  Platform: mockPlatform,
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: mockAsyncStorage,
 }));
 
 import {
@@ -49,5 +69,33 @@ describe('tokenStorage', () => {
     expect(await getAccessToken()).toBeNull();
     expect(await getRefreshToken()).toBeNull();
     expect(await getUserInfo()).toBeNull();
+  });
+
+  it('uses AsyncStorage fallback instead of SecureStore when Platform.OS === "web"', async () => {
+    mockAsyncStore.clear();
+    jest.clearAllMocks();
+    mockPlatform.OS = 'web';
+
+    try {
+      let webTokenStorage: typeof import('../api/tokenStorage');
+      jest.isolateModules(() => {
+        webTokenStorage = require('../api/tokenStorage');
+      });
+
+      await webTokenStorage!.setTokens('web-acc-1', 'web-ref-1');
+      expect(await webTokenStorage!.getAccessToken()).toBe('web-acc-1');
+      expect(await webTokenStorage!.getRefreshToken()).toBe('web-ref-1');
+      await webTokenStorage!.clearAuthStorage();
+      expect(await webTokenStorage!.getAccessToken()).toBeNull();
+
+      expect(mockAsyncStorage.setItem).toHaveBeenCalled();
+      expect(mockAsyncStorage.getItem).toHaveBeenCalled();
+      expect(mockAsyncStorage.removeItem).toHaveBeenCalled();
+      expect(mockSecureStore.getItemAsync).not.toHaveBeenCalled();
+      expect(mockSecureStore.setItemAsync).not.toHaveBeenCalled();
+      expect(mockSecureStore.deleteItemAsync).not.toHaveBeenCalled();
+    } finally {
+      mockPlatform.OS = 'android';
+    }
   });
 });
