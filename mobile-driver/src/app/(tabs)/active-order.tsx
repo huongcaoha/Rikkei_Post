@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -22,10 +24,12 @@ import {
   Camera as CameraIcon,
   CheckCircle2,
   MapPin,
+  MessageCircle,
   Navigation,
   Package,
   Phone,
   RotateCcw,
+  Send,
   XCircle,
 } from 'lucide-react-native';
 import { DriverMapView } from '../../components/DriverMapView';
@@ -36,22 +40,27 @@ import {
   completeOrder,
   completeReturnOrder,
   extractApiErrorMessage,
+  getOrderChatSession,
   getRoute,
   initiateReturnOrder,
   pickupOrder,
+  sendOrderChatMessage,
   uploadMediaImage,
 } from '../../services/api';
 import {
   DRIVER_CANCEL_PRESET_REASONS,
+  isInstantOrderChatOpen,
+  mergeDriverChatMessages,
   validateReturnFeeAmount,
 } from '../../services/driverAppHelpers';
+import { driverWsClient } from '../../services/wsClient';
 import {
   calculateCommissionBreakdown,
   calculateInstantCashFlow,
   formatVnd,
 } from '../../services/instantOrderLogic';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
-import { DispatchRouteResponse } from '../../types';
+import { DispatchRouteResponse, OrderChatMessage, OrderChatSession } from '../../types';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 const QUICK_REFUSAL_REASONS = [
@@ -100,10 +109,26 @@ export default function ActiveOrderScreen() {
   const [driverCancelReason, setDriverCancelReason] = useState('');
   const lastViewedOrderIdRef = useRef<number | null>(null);
 
+  // Chat trực tiếp Tài xế <-> Shop cho đơn Hỏa tốc đang thực hiện
+  const [chatModalOpen, setChatModalOpen] = useState(false);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const [chatSession, setChatSession] = useState<OrderChatSession | null>(null);
+  const [chatMessages, setChatMessages] = useState<OrderChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const chatModalOpenRef = useRef(false);
+  chatModalOpenRef.current = chatModalOpen;
+
   useEffect(() => {
     if (!activeOrder) {
       lastViewedOrderIdRef.current = null;
       setRouteData(null);
+      setChatModalOpen(false);
+      setChatSession(null);
+      setChatMessages([]);
+      setChatInput('');
+      setUnreadChatCount(0);
       return;
     }
 
@@ -116,6 +141,11 @@ export default function ActiveOrderScreen() {
       setDriverCancelReason('');
       setDriverCancelModalOpen(false);
       setCashConfirmed(true);
+      setChatModalOpen(false);
+      setChatSession(null);
+      setChatMessages([]);
+      setChatInput('');
+      setUnreadChatCount(0);
     }
 
     if (activeOrder.status === 'RETURNING') {
@@ -148,6 +178,103 @@ export default function ActiveOrderScreen() {
     const timer = setInterval(fetchRoute, 15000);
     return () => clearInterval(timer);
   }, [activeOrder?.orderId, activeOrder?.status]);
+
+  const loadOrderChat = async (trackingCode: string, silent: boolean = false) => {
+    if (!trackingCode) return;
+    if (!silent) setChatLoading(true);
+    try {
+      const session = await getOrderChatSession(trackingCode);
+      setChatSession(session);
+      setChatMessages((prev) =>
+        mergeDriverChatMessages(prev, session.messages || [], user?.userId)
+      );
+    } catch {
+      // Keep current chat state cleanly on transient error
+    } finally {
+      if (!silent) setChatLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeOrder?.trackingCode) return;
+    void loadOrderChat(activeOrder.trackingCode, true);
+
+    const unsub = driverWsClient.onMessage((msg) => {
+      if (msg.type === 'ORDER_CHAT_MESSAGE' && msg.orderId === activeOrder.orderId && msg.message) {
+        setChatMessages((prev) => mergeDriverChatMessages(prev, msg.message, user?.userId));
+        if (!chatModalOpenRef.current && msg.message.senderRole === 'SHOP') {
+          setUnreadChatCount((c) => c + 1);
+        }
+      } else if (msg.type === 'ORDER_CHAT_CLOSED' && msg.orderId === activeOrder.orderId) {
+        setChatSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                chatOpen: false,
+                closedReason:
+                  msg.closedReason || 'Đơn hàng đã hoàn thành — phiên trò chuyện đã kết thúc',
+              }
+            : {
+                orderId: activeOrder.orderId,
+                trackingCode: activeOrder.trackingCode,
+                serviceType: 'INSTANT',
+                currentStatus: activeOrder.status,
+                chatAvailable: true,
+                chatOpen: false,
+                closedReason:
+                  msg.closedReason || 'Đơn hàng đã hoàn thành — phiên trò chuyện đã kết thúc',
+                messages: [],
+              }
+        );
+      }
+    });
+    return () => unsub();
+  }, [activeOrder?.orderId, activeOrder?.trackingCode, user?.userId]);
+
+  useEffect(() => {
+    if (!chatModalOpen || !activeOrder?.trackingCode) return;
+    setUnreadChatCount(0);
+    void loadOrderChat(activeOrder.trackingCode, true);
+    const timer = setInterval(() => {
+      void loadOrderChat(activeOrder.trackingCode, true);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [chatModalOpen, activeOrder?.trackingCode]);
+
+  const handleOpenChatModal = () => {
+    if (!activeOrder?.trackingCode) return;
+    setUnreadChatCount(0);
+    setChatModalOpen(true);
+    void loadOrderChat(activeOrder.trackingCode, false);
+  };
+
+  const handleSendDriverChat = async (presetText?: string) => {
+    if (!activeOrder?.trackingCode || chatSending) return;
+    const text = (presetText ?? chatInput).trim();
+    if (!text) return;
+    if (!isInstantOrderChatOpen(activeOrder.status, chatSession?.chatOpen ?? true)) {
+      Alert.alert(
+        'Phiên trò chuyện đã đóng',
+        chatSession?.closedReason || 'Đơn hàng đã hoàn thành nên không thể nhắn tin thêm.'
+      );
+      return;
+    }
+
+    setChatSending(true);
+    try {
+      const saved = await sendOrderChatMessage(activeOrder.trackingCode, text);
+      setChatMessages((prev) => mergeDriverChatMessages(prev, saved, user?.userId));
+      if (!presetText) setChatInput('');
+    } catch (err) {
+      Alert.alert(
+        'Không thể gửi tin nhắn',
+        extractApiErrorMessage(err, 'Phiên trò chuyện có thể đã đóng hoặc kết nối gián đoạn.')
+      );
+      void loadOrderChat(activeOrder.trackingCode, true);
+    } finally {
+      setChatSending(false);
+    }
+  };
 
   const uploadPickedAsset = async (uri: string, base64?: string | null) => {
     setUploadingPod(true);
@@ -707,15 +834,29 @@ export default function ActiveOrderScreen() {
                   {activeOrder.senderName || 'Chủ Shop'}
                   {activeOrder.senderPhone ? ` • ${activeOrder.senderPhone}` : ''}
                 </Text>
-                {!!activeOrder.senderPhone && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <TouchableOpacity
-                    style={styles.callShopBtn}
-                    onPress={() => void handleCallPhone(activeOrder.senderPhone, 'Chủ Shop')}
+                    style={styles.chatShopBtn}
+                    onPress={handleOpenChatModal}
                   >
-                    <Phone size={13} color="#FFFFFF" />
-                    <Text style={styles.callBtnText}>Gọi Shop</Text>
+                    <MessageCircle size={13} color="#FFFFFF" />
+                    <Text style={styles.callBtnText}>Nhắn tin Shop</Text>
+                    {unreadChatCount > 0 && (
+                      <View style={styles.chatUnreadBadge}>
+                        <Text style={styles.chatUnreadBadgeText}>{unreadChatCount}</Text>
+                      </View>
+                    )}
                   </TouchableOpacity>
-                )}
+                  {!!activeOrder.senderPhone && (
+                    <TouchableOpacity
+                      style={styles.callShopBtn}
+                      onPress={() => void handleCallPhone(activeOrder.senderPhone, 'Chủ Shop')}
+                    >
+                      <Phone size={13} color="#FFFFFF" />
+                      <Text style={styles.callBtnText}>Gọi Shop</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
             </View>
           </View>
@@ -1253,6 +1394,144 @@ export default function ActiveOrderScreen() {
         </View>
       </Modal>
 
+      {/* Shop <-> Driver Instant Chat Modal */}
+      <Modal
+        visible={chatModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setChatModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View style={[styles.modalCard, styles.chatModalCard]}>
+            <View style={styles.chatModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>
+                  Trao đổi với Shop • #{activeOrder.trackingCode}
+                </Text>
+                <Text style={styles.chatHeaderSub}>
+                  {chatSession?.shopName || activeOrder.senderName || 'Chủ Shop'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setChatModalOpen(false)}
+                style={styles.chatCloseBtn}
+              >
+                <XCircle size={20} color={COLORS.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {chatLoading && chatMessages.length === 0 ? (
+              <View style={styles.chatEmptyWrap}>
+                <ActivityIndicator color={COLORS.primary} />
+                <Text style={styles.chatEmptyText}>Đang tải tin nhắn...</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={chatMessages}
+                keyExtractor={(item) => String(item.id)}
+                style={styles.chatList}
+                contentContainerStyle={{ gap: 8, paddingVertical: 6 }}
+                ListEmptyComponent={
+                  <View style={styles.chatEmptyWrap}>
+                    <Text style={styles.chatEmptyText}>
+                      Chưa có tin nhắn nào. Hãy nhắn cho Shop nếu cần hỏi địa chỉ hoặc xác nhận đơn.
+                    </Text>
+                  </View>
+                }
+                renderItem={({ item }) => (
+                  <View
+                    style={[
+                      styles.chatBubbleWrap,
+                      item.mine ? styles.chatBubbleWrapMine : styles.chatBubbleWrapPeer,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.chatBubble,
+                        item.mine ? styles.chatBubbleMine : styles.chatBubblePeer,
+                      ]}
+                    >
+                      <Text style={[styles.chatSenderLabel, item.mine && { color: '#DBEAFE' }]}>
+                        {item.mine ? 'Bạn (Tài xế)' : `${item.senderName} (Shop)`}
+                      </Text>
+                      <Text style={[styles.chatContentText, item.mine && { color: '#FFFFFF' }]}>
+                        {item.content}
+                      </Text>
+                      <Text style={[styles.chatTimeText, item.mine && { color: '#BFDBFE' }]}>
+                        {new Date(item.createdAt).toLocaleTimeString('vi-VN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              />
+            )}
+
+            {!isInstantOrderChatOpen(activeOrder.status, chatSession?.chatOpen ?? true) ? (
+              <View style={styles.chatClosedBanner}>
+                <Text style={styles.chatClosedText}>
+                  {chatSession?.closedReason ||
+                    'Đơn hàng đã hoàn thành/kết thúc — phiên trò chuyện đã đóng và không thể nhắn thêm.'}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chatQuickRepliesRow}
+                >
+                  {[
+                    'Mình đang đến Shop lấy hàng',
+                    'Mình đã tới điểm lấy hàng rồi ạ',
+                    'Đang giao hàng tới khách',
+                  ].map((quick) => (
+                    <TouchableOpacity
+                      key={quick}
+                      style={styles.chatQuickChip}
+                      onPress={() => void handleSendDriverChat(quick)}
+                      disabled={chatSending}
+                    >
+                      <Text style={styles.chatQuickChipText}>{quick}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+                <View style={styles.chatInputRow}>
+                  <TextInput
+                    style={styles.chatTextInput}
+                    value={chatInput}
+                    onChangeText={setChatInput}
+                    placeholder="Nhập tin nhắn gửi Shop..."
+                    placeholderTextColor={COLORS.textLight}
+                    maxLength={2000}
+                    multiline
+                  />
+                  <TouchableOpacity
+                    style={[
+                      styles.chatSendBtn,
+                      (chatSending || !chatInput.trim()) && styles.btnDisabled,
+                    ]}
+                    disabled={chatSending || !chatInput.trim()}
+                    onPress={() => void handleSendDriverChat()}
+                  >
+                    {chatSending ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Send size={16} color="#FFFFFF" />
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* In-App POD Camera Modal (Reliable backup if Android system camera restarts Activity) */}
       <Modal
         visible={podCamModalOpen}
@@ -1761,5 +2040,160 @@ const styles = StyleSheet.create({
   },
   multiOrderPillTextActive: {
     color: '#FFFFFF',
+  },
+  chatShopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  chatUnreadBadge: {
+    backgroundColor: '#EF4444',
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  chatUnreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  chatModalCard: {
+    maxHeight: '82%',
+    paddingBottom: 14,
+  },
+  chatModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    paddingBottom: 8,
+  },
+  chatHeaderSub: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+  },
+  chatCloseBtn: {
+    padding: 4,
+  },
+  chatList: {
+    maxHeight: 280,
+    minHeight: 150,
+  },
+  chatEmptyWrap: {
+    paddingVertical: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  chatEmptyText: {
+    fontSize: 12.5,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  chatBubbleWrap: {
+    flexDirection: 'row',
+  },
+  chatBubbleWrapMine: {
+    justifyContent: 'flex-end',
+  },
+  chatBubbleWrapPeer: {
+    justifyContent: 'flex-start',
+  },
+  chatBubble: {
+    maxWidth: '82%',
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    gap: 2,
+  },
+  chatBubbleMine: {
+    backgroundColor: '#2563EB',
+  },
+  chatBubblePeer: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  chatSenderLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  chatContentText: {
+    fontSize: 13,
+    color: COLORS.text,
+    lineHeight: 18,
+  },
+  chatTimeText: {
+    fontSize: 9.5,
+    color: COLORS.textLight,
+    textAlign: 'right',
+  },
+  chatClosedBanner: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: RADIUS.md,
+    padding: 10,
+    marginTop: 6,
+  },
+  chatClosedText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#991B1B',
+    textAlign: 'center',
+  },
+  chatQuickRepliesRow: {
+    gap: 6,
+    paddingVertical: 4,
+  },
+  chatQuickChip: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  chatQuickChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  chatInputRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    marginTop: 4,
+  },
+  chatTextInput: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 90,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: COLORS.text,
+    backgroundColor: '#F8FAFC',
+  },
+  chatSendBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -243,6 +243,12 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 	offeredSet := make(map[int64]bool)
 	var offeredDrivers []int64
 
+	// Surface unassigned SEARCHING orders in Redis GEO right away so Radar map renders small red dots immediately.
+	if m.geo != nil && !m.isOrderCancelled(order.OrderID) && !isOrderNoLongerDispatchable(&order) && (order.SenderLat != 0 || order.SenderLng != 0) {
+		_ = m.geo.AddWaitingOrder(dispatchCtx, order)
+		m.broadcastWaitingOrdersUpdated()
+	}
+
 	recordTried := func(driverID int64) {
 		if !triedSet[driverID] {
 			triedSet[driverID] = true
@@ -335,7 +341,9 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 
 		var be *client.BackendError
 		if errors.As(assignErr, &be) && be.StatusCode == http.StatusConflict {
+			_ = m.geo.RemoveWaitingOrder(context.Background(), order.OrderID)
 			_ = m.geo.SaveOfferState(dispatchCtx, order.OrderID, "CONFLICT", driverID, triedList, time.Now().UnixMilli())
+			m.broadcastWaitingOrdersUpdated()
 			_ = m.hub.SendToDriver(driverID, ws.OfferStatusMessage{
 				Type:    "OFFER_FAILED",
 				OrderID: order.OrderID,
@@ -365,6 +373,10 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 				result.DriverID = claimedBy
 			} else {
 				result.Cancelled = m.isOrderCancelled(order.OrderID)
+				if result.Cancelled && m.geo != nil {
+					_ = m.geo.RemoveWaitingOrder(context.Background(), order.OrderID)
+					m.broadcastWaitingOrdersUpdated()
+				}
 			}
 			result.TriedDriverIDs = triedList
 			return result

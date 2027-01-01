@@ -99,6 +99,7 @@ func (s *Server) SetupRouter() *gin.Engine {
 		{
 			internal.POST("/orders", s.StartDispatch)
 			internal.POST("/orders/:orderId/cancel", s.CancelDispatchOrder)
+			internal.POST("/orders/:orderId/chat-event", s.NotifyDriverChatEvent)
 			internal.GET("/demand-zones", s.GetDemandZones)
 		}
 
@@ -404,6 +405,52 @@ func (s *Server) CancelDispatchOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"cancelled": true,
 		"orderId":   orderID,
+	})
+}
+
+type DriverChatEventRequest struct {
+	DriverID     int64                  `json:"driverId" binding:"required"`
+	TrackingCode string                 `json:"trackingCode"`
+	Type         string                 `json:"type" binding:"required"`
+	ChatOpen     bool                   `json:"chatOpen"`
+	ClosedReason string                 `json:"closedReason,omitempty"`
+	Message      map[string]interface{} `json:"message,omitempty"`
+}
+
+func (s *Server) NotifyDriverChatEvent(c *gin.Context) {
+	orderID, ok := parseOrderIDParam(c)
+	if !ok {
+		return
+	}
+
+	var body DriverChatEventRequest
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid chat-event payload"})
+		return
+	}
+
+	delivered := false
+	if s.hub != nil && body.DriverID > 0 {
+		payload := map[string]interface{}{
+			"type":         strings.TrimSpace(body.Type),
+			"orderId":      orderID,
+			"trackingCode": strings.TrimSpace(body.TrackingCode),
+			"chatOpen":     body.ChatOpen,
+		}
+		if body.ClosedReason != "" {
+			payload["closedReason"] = body.ClosedReason
+		}
+		if body.Message != nil {
+			payload["message"] = body.Message
+		}
+		if err := s.hub.SendToDriver(body.DriverID, payload); err == nil {
+			delivered = true
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"orderId":   orderID,
+		"delivered": delivered,
 	})
 }
 

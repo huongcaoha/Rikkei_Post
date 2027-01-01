@@ -1,15 +1,36 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MapPin, Phone, QrCode, Star, Truck } from 'lucide-react-native';
+import { Lock, MapPin, MessageCircle, Phone, QrCode, Send, Star, Truck, X } from 'lucide-react-native';
 import { orderApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
-import { Order, OrderTrackingLog } from '../../types';
+import { webSocketService } from '../../services/websocket';
+import { Order, OrderChatMessage, OrderChatSession, OrderTrackingLog } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { computeShopNetWalletCredit, formatVnd } from '../../services/cashCalculator';
+import {
+  canOpenOrderChat,
+  isOrderChatWritable,
+  mergeOrderChatMessages,
+} from '../../utils/instantChat';
 import {
   canRateInstantDriverOrder,
   getEffectiveInstantRatingDisplay,
@@ -27,6 +48,12 @@ export default function OrderDetailScreen() {
   const [ratingValue, setRatingValue] = useState<number>(5);
   const [ratingComment, setRatingComment] = useState<string>('');
   const [submittingRating, setSubmittingRating] = useState<boolean>(false);
+  const [chatModalOpen, setChatModalOpen] = useState<boolean>(false);
+  const [chatLoading, setChatLoading] = useState<boolean>(false);
+  const [chatSending, setChatSending] = useState<boolean>(false);
+  const [chatSession, setChatSession] = useState<OrderChatSession | null>(null);
+  const [chatMessages, setChatMessages] = useState<OrderChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState<string>('');
 
   useEffect(() => {
     if (!code) return;
@@ -41,6 +68,90 @@ export default function OrderDetailScreen() {
       })
       .finally(() => setLoading(false));
   }, [code]);
+
+  const loadOrderChat = useCallback(async (trackingCode: string, silent: boolean = false) => {
+    if (!trackingCode) return;
+    if (!silent) setChatLoading(true);
+    try {
+      const session = await orderApi.getOrderChat(trackingCode);
+      setChatSession(session);
+      setChatMessages((prev) =>
+        mergeOrderChatMessages(prev, session.messages || [], user?.userId)
+      );
+    } catch {
+      // Preserve existing state on transient error
+    } finally {
+      if (!silent) setChatLoading(false);
+    }
+  }, [user?.userId]);
+
+  useEffect(() => {
+    if (!chatModalOpen || !order?.trackingCode) return;
+    void loadOrderChat(order.trackingCode, false);
+
+    const unsub = webSocketService.subscribe(`/topic/orders/${order.trackingCode}/chat`, (evt: any) => {
+      if (evt?.type === 'CHAT_MESSAGE' && evt.message) {
+        setChatMessages((prev) =>
+          mergeOrderChatMessages(prev, evt.message as OrderChatMessage, user?.userId)
+        );
+      } else if (evt?.type === 'CHAT_CLOSED') {
+        setChatSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                chatOpen: false,
+                closedReason: evt.closedReason || 'Đơn hàng đã hoàn thành — phiên trò chuyện đã kết thúc',
+              }
+            : {
+                orderId: order.id,
+                trackingCode: order.trackingCode,
+                serviceType: 'INSTANT',
+                currentStatus: order.currentStatus,
+                chatAvailable: true,
+                chatOpen: false,
+                closedReason: evt.closedReason || 'Đơn hàng đã hoàn thành — phiên trò chuyện đã kết thúc',
+                messages: [],
+              }
+        );
+      }
+    });
+
+    const pollTimer = setInterval(() => {
+      void loadOrderChat(order.trackingCode, true);
+    }, 4000);
+
+    return () => {
+      unsub();
+      clearInterval(pollTimer);
+    };
+  }, [chatModalOpen, order?.trackingCode, order?.id, order?.currentStatus, loadOrderChat, user?.userId]);
+
+  const handleSendChatMessage = async () => {
+    if (!order?.trackingCode || chatSending) return;
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
+    if (!isOrderChatWritable(order, chatSession, user?.userId)) {
+      Alert.alert(
+        'Phiên trò chuyện đã đóng',
+        chatSession?.closedReason || 'Đơn hàng đã hoàn thành/kết thúc, không thể nhắn thêm.'
+      );
+      return;
+    }
+    setChatSending(true);
+    try {
+      const sent = await orderApi.sendOrderChatMessage(order.trackingCode, trimmed);
+      setChatMessages((prev) => mergeOrderChatMessages(prev, sent, user?.userId));
+      setChatInput('');
+    } catch (err: any) {
+      Alert.alert(
+        'Không thể gửi tin nhắn',
+        err?.response?.data?.message || 'Phiên trò chuyện đã kết thúc hoặc kết nối bị gián đoạn.'
+      );
+      void loadOrderChat(order.trackingCode, true);
+    } finally {
+      setChatSending(false);
+    }
+  };
 
   const handleSubmitRating = async () => {
     if (!order || submittingRating) return;
@@ -174,6 +285,23 @@ export default function OrderDetailScreen() {
             </Text>
           ) : null}
 
+          {canOpenOrderChat(order, user?.userId, user?.roles) ? (
+            <TouchableOpacity
+              style={[
+                styles.chatOpenBtn,
+                !isOrderChatWritable(order, chatSession, user?.userId) && styles.chatOpenBtnClosed,
+              ]}
+              onPress={() => setChatModalOpen(true)}
+            >
+              <MessageCircle size={15} color="#FFFFFF" />
+              <Text style={styles.chatOpenBtnText}>
+                {isOrderChatWritable(order, chatSession, user?.userId)
+                  ? 'Nhắn tin với tài xế'
+                  : 'Xem lại lịch sử chat (Đã kết thúc)'}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
           {order.currentStatus === 'DELIVERED' ? (
             <View style={styles.ratingBox}>
               {(() => {
@@ -277,6 +405,107 @@ export default function OrderDetailScreen() {
           ))}
         </View>
       )}
+
+      <Modal visible={chatModalOpen} animationType="slide" transparent>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.chatModalBackdrop}
+        >
+          <View style={[styles.chatModalBody, { paddingBottom: getScreenBottomPadding(insets.bottom, 16) }]}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>Trao đổi với tài xế • #{order.trackingCode}</Text>
+                <Text style={styles.sub}>
+                  {order.instantDriverName || `Tài xế #${order.instantDriverId}`}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setChatModalOpen(false)} style={{ padding: 4 }}>
+                <X size={20} color={COLORS.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {chatLoading && chatMessages.length === 0 ? (
+              <View style={styles.chatCenterState}>
+                <ActivityIndicator color={COLORS.primary} />
+                <Text style={styles.sub}>Đang tải tin nhắn...</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={chatMessages}
+                keyExtractor={(item) => String(item.id)}
+                style={styles.chatMessagesList}
+                contentContainerStyle={{ gap: 8, paddingVertical: 6 }}
+                ListEmptyComponent={
+                  <View style={styles.chatCenterState}>
+                    <Text style={styles.sub}>Chưa có tin nhắn nào giữa Shop và Tài xế.</Text>
+                  </View>
+                }
+                renderItem={({ item }) => (
+                  <View
+                    style={[
+                      styles.chatRowWrap,
+                      item.mine ? { justifyContent: 'flex-end' } : { justifyContent: 'flex-start' },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.chatBubble,
+                        item.mine ? styles.chatBubbleMine : styles.chatBubblePeer,
+                      ]}
+                    >
+                      <Text style={[styles.chatSender, item.mine && { color: '#DBEAFE' }]}>
+                        {item.mine ? 'Bạn (Shop)' : `${item.senderName} (Tài xế)`}
+                      </Text>
+                      <Text style={[styles.chatContent, item.mine && { color: '#FFFFFF' }]}>
+                        {item.content}
+                      </Text>
+                      <Text style={[styles.chatTime, item.mine && { color: '#BFDBFE' }]}>
+                        {new Date(item.createdAt).toLocaleTimeString('vi-VN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              />
+            )}
+
+            {!isOrderChatWritable(order, chatSession, user?.userId) ? (
+              <View style={styles.chatClosedNotice}>
+                <Lock size={15} color="#991B1B" />
+                <Text style={styles.chatClosedNoticeText}>
+                  {chatSession?.closedReason ||
+                    'Đơn hàng đã hoàn thành/kết thúc — phiên trò chuyện đã đóng.'}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.chatInputRow}>
+                <TextInput
+                  style={styles.chatTextInput}
+                  value={chatInput}
+                  onChangeText={setChatInput}
+                  placeholder="Nhập tin nhắn gửi tài xế..."
+                  placeholderTextColor={COLORS.textLight}
+                  maxLength={2000}
+                  multiline
+                />
+                <TouchableOpacity
+                  style={[styles.chatSendBtn, (chatSending || !chatInput.trim()) && { opacity: 0.5 }]}
+                  disabled={chatSending || !chatInput.trim()}
+                  onPress={handleSendChatMessage}
+                >
+                  {chatSending ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Send size={16} color="#FFFFFF" />
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </ScrollView>
   );
 }
@@ -358,4 +587,79 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   ratingSubmitText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  chatOpenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#2563EB',
+    borderRadius: RADIUS.md,
+    paddingVertical: 9,
+    marginTop: 4,
+  },
+  chatOpenBtnClosed: {
+    backgroundColor: '#475569',
+  },
+  chatOpenBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  chatModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  chatModalBody: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    padding: SPACING.lg,
+    gap: 10,
+    maxHeight: '84%',
+  },
+  chatCenterState: { paddingVertical: 28, alignItems: 'center', gap: 6 },
+  chatMessagesList: { maxHeight: 280, minHeight: 150 },
+  chatRowWrap: { flexDirection: 'row' },
+  chatBubble: {
+    maxWidth: '82%',
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    gap: 2,
+  },
+  chatBubbleMine: { backgroundColor: '#2563EB' },
+  chatBubblePeer: { backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },
+  chatSender: { fontSize: 10, fontWeight: '800', color: '#475569' },
+  chatContent: { fontSize: 13, color: COLORS.text, lineHeight: 18 },
+  chatTime: { fontSize: 9.5, color: COLORS.textLight, textAlign: 'right' },
+  chatClosedNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: 10,
+  },
+  chatClosedNoticeText: { flex: 1, fontSize: 12, fontWeight: '700', color: '#991B1B' },
+  chatInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  chatTextInput: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 90,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: COLORS.text,
+    backgroundColor: '#F8FAFC',
+  },
+  chatSendBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

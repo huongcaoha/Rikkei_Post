@@ -11,9 +11,11 @@ import {
   getOrderHistoryStatusMeta,
   isDriverCancelLockedNow,
   isHttp404Error,
+  isInstantOrderChatOpen,
   isPayOsTerminalStatus,
   mapHistoryOrderToActiveOrder,
   mapOfferPayloadToActiveOrder,
+  mergeDriverChatMessages,
   normalizeActiveOrdersState,
   removeActiveOrderById,
   resolveApprovalDisplayStatus,
@@ -480,5 +482,58 @@ describe('R2/R3/R4 Boundary: transition sequences, validation, malformed coords 
       ],
     });
     expect(normalized.map((o) => o.orderId)).toEqual([501, 502]);
+  });
+
+  it('renders small red dots for waiting/searching orders and manages instant chat session state', () => {
+    const html = buildDriverMapStaticHtml();
+    expect(html).toContain('.pin-waiting-dot');
+    expect(html).toContain('background: #dc2626');
+    expect(html).not.toContain('pin-waiting">📦');
+
+    expect(isInstantOrderChatOpen('PICKED_UP', true)).toBe(true);
+    expect(isInstantOrderChatOpen('DELIVERED', true)).toBe(false);
+    expect(isInstantOrderChatOpen('RETURNED', true)).toBe(false);
+    expect(isInstantOrderChatOpen('CANCELLED', true)).toBe(false);
+    expect(isInstantOrderChatOpen('ASSIGNED', false)).toBe(false);
+
+    const merged = mergeDriverChatMessages(
+      [
+        {
+          id: 1,
+          orderId: 501,
+          trackingCode: 'RKP501',
+          senderUserId: 10,
+          senderRole: 'SHOP',
+          senderName: 'Shop',
+          content: 'Alo',
+          createdAt: '2027-01-01T10:00:00Z',
+          mine: false,
+        },
+      ],
+      {
+        id: 1,
+        orderId: 501,
+        trackingCode: 'RKP501',
+        senderUserId: 10,
+        senderRole: 'SHOP',
+        senderName: 'Shop',
+        content: 'Alo',
+        createdAt: '2027-01-01T10:00:00Z',
+        mine: false,
+      }
+    );
+    expect(merged).toHaveLength(1);
+    const merged2 = mergeDriverChatMessages(merged, {
+      id: 2,
+      orderId: 501,
+      trackingCode: 'RKP501',
+      senderUserId: 20,
+      senderRole: 'DRIVER',
+      senderName: 'Driver',
+      content: 'Ok shop',
+      createdAt: '2027-01-01T10:01:00Z',
+      mine: true,
+    });
+    expect(merged2.map((m: { id: number }) => m.id)).toEqual([1, 2]);
   });
 });

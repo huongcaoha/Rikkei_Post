@@ -233,6 +233,36 @@ export interface DriverActiveOrdersResponse {
   ratingCount?: number;
 }
 
+export interface OrderChatMessage {
+  id: number;
+  orderId: number;
+  trackingCode: string;
+  senderUserId: number;
+  senderRole: 'SHOP' | 'DRIVER' | string;
+  senderName: string;
+  content: string;
+  createdAt: string;
+  mine: boolean;
+}
+
+export interface OrderChatSession {
+  orderId: number;
+  trackingCode: string;
+  serviceType: string;
+  currentStatus: string;
+  instantDispatchStatus?: string | null;
+  chatAvailable: boolean;
+  chatOpen: boolean;
+  closedReason?: string | null;
+  driverId?: number | null;
+  driverName?: string | null;
+  driverPhone?: string | null;
+  driverAvatarUrl?: string | null;
+  shopId?: number | null;
+  shopName?: string | null;
+  messages: OrderChatMessage[];
+}
+
 export interface InitiateReturnOrderRequest {
   returnFeeAmount: number;
   returnReason: string;

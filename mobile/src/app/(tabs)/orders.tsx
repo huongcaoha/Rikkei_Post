@@ -15,7 +15,7 @@ import {
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
-import { Calendar, CheckCircle2, ChevronLeft, ChevronRight, Phone, PlusCircle, QrCode, Search, Star, X } from 'lucide-react-native';
+import { Calendar, CheckCircle2, ChevronLeft, ChevronRight, MessageCircle, Phone, PlusCircle, QrCode, Search, Star, X } from 'lucide-react-native';
 import { orderApi, shipperApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { CompleteDeliveryRequest, Order } from '../../types';
@@ -391,6 +391,19 @@ export default function OrdersScreen() {
                       >
                         <Text style={styles.trackBtnText}>Hành trình</Text>
                       </TouchableOpacity>
+                      {item.serviceType === 'INSTANT' && item.instantDriverId ? (
+                        <TouchableOpacity
+                          style={styles.chatQuickBtn}
+                          onPress={() => router.push(`/orders/${item.trackingCode}`)}
+                        >
+                          <MessageCircle size={13} color="#FFFFFF" />
+                          <Text style={styles.callBtnText}>
+                            {['DELIVERED', 'RETURNED', 'CANCELLED', 'COMPLETED'].includes(item.currentStatus)
+                              ? 'Lịch sử chat'
+                              : 'Nhắn tài xế'}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </>
                   )}
                 </View>
@@ -649,6 +662,16 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   callBtnText: { fontSize: 12, fontWeight: '800', color: '#FFFFFF' },
+  chatQuickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#2563EB',
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
   instantRatingStrip: {
     flexDirection: 'row',
     alignItems: 'center',

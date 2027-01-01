@@ -1250,3 +1250,48 @@ func TestMatcher_PrioritizesHighestAverageRatingDriverOverCloserLowerRatedDriver
 		t.Fatalf("expected ORDER_CANCELLED WS message carrying custom reason")
 	}
 }
+
+func TestMatcher_ExposesSearchingOrderInWaitingGeoImmediatelyDuringOfferCascade(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	_ = store.UpdateDriverLocation(ctx, 1, 21.0315, 105.8542)
+
+	var seenInWaitingDuringOffer atomic.Bool
+	var mPtr atomic.Pointer[Matcher]
+	hub := &mockHub{
+		connected: map[int64]bool{1: true},
+		onOffer: func(driverID int64, offer ws.OrderOfferMessage) {
+			// While Round 1 offer is in-flight (not yet fallen back to WAITING_DRIVER),
+			// the order MUST already be indexed in waiting GEO so Radar renders a small red dot!
+			near, err := store.FindWaitingOrdersNear(ctx, 21.0285, 105.8542, 10.0, 20)
+			if err == nil && len(near) == 1 && near[0].OrderID == offer.OrderID {
+				seenInWaitingDuringOffer.Store(true)
+			}
+			if m := mPtr.Load(); m != nil {
+				m.HandleOfferResponse(driverID, offer.OrderID, true)
+			}
+		},
+	}
+
+	backend := &mockBackendClient{eligMap: map[int64]bool{1: true}}
+	matcher := NewMatcher(store, backend, hub, 200*time.Millisecond)
+	matcher.SetRetryConfig(0, 5*time.Millisecond)
+	mPtr.Store(matcher)
+
+	order := sampleOrder()
+	order.OrderID = 950
+	order.TrackingCode = "RKPREDDOT950"
+	res := matcher.DispatchOrder(ctx, order)
+
+	if !seenInWaitingDuringOffer.Load() {
+		t.Fatalf("expected SEARCHING order 950 to be exposed immediately in Redis waiting GEO for Radar red-dot rendering during Round 1")
+	}
+	if !res.Assigned || res.DriverID != 1 {
+		t.Fatalf("expected order assigned to driver 1, got %+v", res)
+	}
+	afterAssign, err := store.FindWaitingOrdersNear(ctx, 21.0285, 105.8542, 10.0, 20)
+	if err != nil || len(afterAssign) != 0 {
+		t.Fatalf("expected order 950 removed from waiting GEO after assignment, got %+v (err=%v)", afterAssign, err)
+	}
+}

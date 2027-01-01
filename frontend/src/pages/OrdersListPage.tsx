@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm, Rate } from 'antd';
-import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle, AlertTriangle, Star } from 'lucide-react';
+import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle, AlertTriangle, Star, MessageCircle } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
@@ -10,6 +10,7 @@ import { Order } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from '../components/ContinuousScannerModal';
 import { OrderComplaintModal } from '../components/OrderComplaintModal';
+import { OrderChatModal } from '../components/OrderChatModal';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
 
 export const OrdersListPage: React.FC = () => {
@@ -38,6 +39,7 @@ export const OrdersListPage: React.FC = () => {
   const [rateComment, setRateComment] = useState<string>('');
   const [submittingRating, setSubmittingRating] = useState<boolean>(false);
   const [complaintOrder, setComplaintOrder] = useState<Order | null>(null);
+  const [chatTrackingCode, setChatTrackingCode] = useState<string | null>(null);
   const [statusForm] = Form.useForm();
 
   const navigate = useNavigate();
@@ -237,6 +239,16 @@ export const OrdersListPage: React.FC = () => {
       order.driverRatingIsDefault !== false &&
       !order.driverRatedAt
     );
+  };
+
+  const canOpenInstantChatRecord = (order: Order) => {
+    const hasAccess =
+      isAdmin ||
+      isSupport ||
+      canCreateOrder ||
+      (user?.id != null && order.merchantId === user.id) ||
+      (user?.id != null && order.instantDriverId === user.id);
+    return hasAccess && order.serviceType === 'INSTANT' && Boolean(order.instantDriverId);
   };
 
   const canComplainOrderRecord = (order: Order) => {
@@ -493,6 +505,16 @@ export const OrdersListPage: React.FC = () => {
           >
             Xem
           </Button>
+          {canOpenInstantChatRecord(record) && (
+            <Button
+              size="small"
+              icon={<MessageCircle size={13} />}
+              onClick={() => setChatTrackingCode(record.trackingCode)}
+              className="flex items-center text-xs font-semibold text-blue-700 border-blue-300"
+            >
+              {isTerminalOrderStatus(record.currentStatus) ? 'Xem chat' : 'Nhắn tài xế'}
+            </Button>
+          )}
           {canComplainOrderRecord(record) && (
             <Button
               size="small"
@@ -862,6 +884,16 @@ export const OrdersListPage: React.FC = () => {
                   >
                     Hành trình
                   </Button>
+                  {canOpenInstantChatRecord(order) && (
+                    <Button
+                      size="small"
+                      icon={<MessageCircle size={12} />}
+                      onClick={() => setChatTrackingCode(order.trackingCode)}
+                      className="text-xs font-semibold text-blue-700 border-blue-300"
+                    >
+                      {isTerminalOrderStatus(order.currentStatus) ? 'Xem chat' : 'Nhắn tài xế'}
+                    </Button>
+                  )}
                 </div>
               </div>
             ))
@@ -1076,6 +1108,12 @@ export const OrdersListPage: React.FC = () => {
           }}
         />
       )}
+
+      <OrderChatModal
+        open={Boolean(chatTrackingCode)}
+        trackingCode={chatTrackingCode}
+        onClose={() => setChatTrackingCode(null)}
+      />
     </div>
   );
 };

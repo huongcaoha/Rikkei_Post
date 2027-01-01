@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { OrderOfferPayload } from '../types';
+import { OrderChatMessage, OrderOfferPayload } from '../types';
 import { getAccessToken } from './tokenStorage';
 
 export type WsIncomingMessage =
@@ -15,7 +15,21 @@ export type WsIncomingMessage =
   | { type: 'OFFER_FAILED'; orderId: number; reason?: string }
   | { type: 'ORDER_CANCELLED'; orderId: number; reason?: string }
   | { type: 'DRIVER_LOCKED'; orderId?: number; reason?: string }
-  | { type: 'WAITING_ORDERS_UPDATED' };
+  | { type: 'WAITING_ORDERS_UPDATED' }
+  | {
+      type: 'ORDER_CHAT_MESSAGE';
+      orderId: number;
+      trackingCode?: string;
+      chatOpen?: boolean;
+      message?: OrderChatMessage;
+    }
+  | {
+      type: 'ORDER_CHAT_CLOSED';
+      orderId: number;
+      trackingCode?: string;
+      chatOpen?: boolean;
+      closedReason?: string;
+    };
 
 export type WsConnectionStatus = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED';
 
@@ -244,6 +258,22 @@ export class DriverWsClient {
             });
           } else if (raw.type === 'WAITING_ORDERS_UPDATED') {
             this.emitMessage({ type: 'WAITING_ORDERS_UPDATED' });
+          } else if (raw.type === 'ORDER_CHAT_MESSAGE') {
+            this.emitMessage({
+              type: 'ORDER_CHAT_MESSAGE',
+              orderId: Number(raw.orderId),
+              trackingCode: raw.trackingCode,
+              chatOpen: typeof raw.chatOpen === 'boolean' ? raw.chatOpen : true,
+              message: raw.message ? (raw.message as OrderChatMessage) : undefined,
+            });
+          } else if (raw.type === 'ORDER_CHAT_CLOSED') {
+            this.emitMessage({
+              type: 'ORDER_CHAT_CLOSED',
+              orderId: Number(raw.orderId),
+              trackingCode: raw.trackingCode,
+              chatOpen: false,
+              closedReason: raw.closedReason,
+            });
           }
         } catch {
           // Ignore malformed server payload

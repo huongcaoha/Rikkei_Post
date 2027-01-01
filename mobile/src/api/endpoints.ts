@@ -32,6 +32,8 @@ import {
   MerchantWallet,
   NotificationItem,
   Order,
+  OrderChatMessage,
+  OrderChatSession,
   OrderTrackingLog,
   PaymentVoucher,
   PayrollRecord,
@@ -139,6 +141,16 @@ export const orderApi = {
   },
   rateInstantDriver: async (trackingCode: string, data: RateInstantDriverRequest): Promise<Order> => {
     const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/rate-driver`, data);
+    return res.data.data;
+  },
+  getOrderChat: async (trackingCode: string): Promise<OrderChatSession> => {
+    const res = await apiClient.get(`/orders/${encodeURIComponent(trackingCode)}/chat`);
+    return res.data.data;
+  },
+  sendOrderChatMessage: async (trackingCode: string, content: string): Promise<OrderChatMessage> => {
+    const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/chat/messages`, {
+      content: content.trim(),
+    });
     return res.data.data;
   },
 };

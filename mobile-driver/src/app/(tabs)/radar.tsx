@@ -770,7 +770,7 @@ export default function RadarScreen() {
         <View style={styles.waitingCard}>
           <View style={styles.waitingHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-              <Package size={15} color={COLORS.amber} />
+              <Package size={15} color="#DC2626" />
               <Text style={styles.waitingTitle}>
                 Đơn chờ khu vực ({waitingOrders.length})
               </Text>
@@ -798,7 +798,7 @@ export default function RadarScreen() {
 
           {waitingOrders.length === 0 ? (
             <Text style={styles.waitingEmpty}>
-              Chưa có đơn chờ. Khi có đơn mới hoặc chưa có xế gần shop, ghim cam 📦 sẽ hiển thị tại đây.
+              Chưa có đơn chờ. Khi có đơn mới chưa bắn hoặc ở danh sách chờ, chấm đỏ nhỏ 🔴 sẽ hiển thị tại điểm lấy trên bản đồ.
             </Text>
           ) : (
             <>

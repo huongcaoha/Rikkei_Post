@@ -20,6 +20,7 @@ import {
   ChevronUp,
   AlertTriangle,
   Star,
+  MessageCircle,
 } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
 import L from 'leaflet';
@@ -30,6 +31,7 @@ import { Order, OrderTrackingLog } from '../types';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
 import { useAuth } from '../context/AuthContext';
 import { OrderComplaintModal } from '../components/OrderComplaintModal';
+import { OrderChatModal } from '../components/OrderChatModal';
 
 // Fix icon Leaflet mặc định
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -101,6 +103,7 @@ export const TrackOrderPage: React.FC = () => {
   const [showAllWaypoints, setShowAllWaypoints] = useState<boolean>(false);
   const [complaints, setComplaints] = useState<OrderComplaintItem[]>([]);
   const [complaintModalOpen, setComplaintModalOpen] = useState<boolean>(false);
+  const [chatModalOpen, setChatModalOpen] = useState<boolean>(false);
   const [rateModalOpen, setRateModalOpen] = useState<boolean>(false);
   const [rateStars, setRateStars] = useState<number>(5);
   const [rateComment, setRateComment] = useState<string>('');
@@ -138,6 +141,19 @@ export const TrackOrderPage: React.FC = () => {
   });
 
   const userRoles = user?.roles || [];
+  const canOpenInstantChat = Boolean(
+    order &&
+    order.serviceType === 'INSTANT' &&
+    order.instantDriverId &&
+    (userRoles.includes('ROLE_ADMIN') ||
+      userRoles.includes('ROLE_SUPPORT') ||
+      (user?.id != null && order.merchantId === user.id) ||
+      (user?.id != null && order.instantDriverId === user.id))
+  );
+  const isChatTerminalOrder = Boolean(
+    order &&
+    ['DELIVERED', 'RETURNED', 'CANCELLED', 'COMPLETED', 'RETURNED_TO_SENDER'].includes(order.currentStatus)
+  );
   const canRateInstantDriver = Boolean(
     order &&
     order.serviceType === 'INSTANT' &&
@@ -768,9 +784,21 @@ export const TrackOrderPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  <Tag color="blue" className="w-fit font-semibold">
-                    {order.instantDispatchStatus || order.currentStatus}
-                  </Tag>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Tag color="blue" className="w-fit font-semibold m-0">
+                      {order.instantDispatchStatus || order.currentStatus}
+                    </Tag>
+                    {canOpenInstantChat && (
+                      <Button
+                        type={isChatTerminalOrder ? 'default' : 'primary'}
+                        icon={<MessageCircle size={14} />}
+                        onClick={() => setChatModalOpen(true)}
+                        className="font-semibold flex items-center"
+                      >
+                        {isChatTerminalOrder ? 'Lịch sử chat (Đã đóng)' : 'Nhắn tin với tài xế'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 {order.currentStatus === 'DELIVERED' && (
@@ -1261,6 +1289,14 @@ export const TrackOrderPage: React.FC = () => {
             </div>
           </div>
         </Modal>
+      )}
+
+      {order && (
+        <OrderChatModal
+          open={chatModalOpen}
+          trackingCode={order.trackingCode}
+          onClose={() => setChatModalOpen(false)}
+        />
       )}
 
       {order && (

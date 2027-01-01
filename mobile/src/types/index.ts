@@ -76,6 +76,7 @@ export interface Order {
   driverRatingIsDefault?: boolean;
   instantDriverAverageRating?: number;
   instantDriverRatingCount?: number;
+  instantDispatchStatus?: string;
   pickupType?: 'DROP_OFF' | 'DOOR_PICKUP' | string;
   pickupFee?: number;
   routingCode: string;
@@ -112,6 +113,36 @@ export interface Order {
 export interface RateInstantDriverRequest {
   rating: number;
   comment?: string;
+}
+
+export interface OrderChatMessage {
+  id: number;
+  orderId: number;
+  trackingCode: string;
+  senderUserId: number;
+  senderRole: 'SHOP' | 'DRIVER' | string;
+  senderName: string;
+  content: string;
+  createdAt: string;
+  mine: boolean;
+}
+
+export interface OrderChatSession {
+  orderId: number;
+  trackingCode: string;
+  serviceType: string;
+  currentStatus: string;
+  instantDispatchStatus?: string | null;
+  chatAvailable: boolean;
+  chatOpen: boolean;
+  closedReason?: string | null;
+  driverId?: number | null;
+  driverName?: string | null;
+  driverPhone?: string | null;
+  driverAvatarUrl?: string | null;
+  shopId?: number | null;
+  shopName?: string | null;
+  messages: OrderChatMessage[];
 }
 
 export interface CreateOrderRequest {

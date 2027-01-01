@@ -22,6 +22,7 @@ import vn.rikkei.post.exception.ResourceNotFoundException;
 import vn.rikkei.post.repository.*;
 import vn.rikkei.post.service.InstantPricingService;
 import vn.rikkei.post.service.InternalDispatchService;
+import vn.rikkei.post.service.OrderChatService;
 import vn.rikkei.post.service.RedisService;
 import vn.rikkei.post.service.WebSocketNotificationService;
 import vn.rikkei.post.util.DriverCancelLimitUtils;
@@ -76,6 +77,9 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
 
     @Autowired(required = false)
     private EmployeeFaceProfileRepository employeeFaceProfileRepository;
+
+    @Autowired(required = false)
+    private OrderChatService orderChatService;
 
     @Override
     @Transactional(readOnly = true)
@@ -469,6 +473,11 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 ? saved.getAssignedShipperName()
                 : "Điều phối Hỏa tốc";
         notifyInstantOrderStatusUpdatedSafe(saved, currentDispatch, actorName, logDescription);
+        if (STATUS_DELIVERED.equals(saved.getCurrentStatus())) {
+            notifyChatClosedSafe(saved, "Đơn hàng đã giao thành công — phiên trò chuyện đã kết thúc");
+        } else if (STATUS_RETURNED.equals(saved.getCurrentStatus())) {
+            notifyChatClosedSafe(saved, "Đơn hàng đã hoàn trả về Shop — phiên trò chuyện đã kết thúc");
+        }
         return mapToInternalDto(saved);
     }
 
@@ -562,6 +571,9 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
 
         evictOrderCacheSafe(saved.getTrackingCode());
         notifyInstantOrderStatusUpdatedSafe(saved, currentDispatch, driver.getFullName(), logDescription);
+        if (orderAutoCancelled) {
+            notifyChatClosedSafe(saved, "Đơn hàng đã bị hủy tự động — phiên trò chuyện đã kết thúc");
+        }
 
         int driverCount = DriverCancelLimitUtils.getEffectiveDailyCancelCount(driver, today, now);
         String resultMsg = driverLocked
@@ -791,6 +803,16 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();
+    }
+
+    private void notifyChatClosedSafe(Order order, String reason) {
+        try {
+            if (orderChatService != null) {
+                orderChatService.notifyChatClosed(order, reason);
+            }
+        } catch (Exception e) {
+            log.warn("Không thể gửi sự kiện đóng phiên chat đơn #{}: {}", order != null ? order.getTrackingCode() : "?", e.getMessage());
+        }
     }
 
     private InternalOrderDto mapToInternalDto(Order o) {

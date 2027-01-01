@@ -141,6 +141,9 @@ public class OrderServiceImpl implements OrderService {
     @Autowired(required = false)
     private OrderRiskScoringService orderRiskScoringService;
 
+    @Autowired(required = false)
+    private vn.rikkei.post.service.OrderChatService orderChatService;
+
     @Value("${app.go-dispatch.url:http://go-dispatch:8085}")
     private String goDispatchUrl = "http://go-dispatch:8085";
 
@@ -1752,6 +1755,13 @@ public class OrderServiceImpl implements OrderService {
                 });
             } else {
                 triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId, wsReason);
+            }
+            if (orderChatService != null) {
+                try {
+                    orderChatService.notifyChatClosed(savedOrder, "Đơn hàng đã bị hủy — phiên trò chuyện đã kết thúc");
+                } catch (Exception ex) {
+                    log.warn("Không thể gửi sự kiện đóng phiên chat khi hủy đơn #{}: {}", cleanCode, ex.getMessage());
+                }
             }
         }
 

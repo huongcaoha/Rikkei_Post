@@ -20,6 +20,8 @@ import {
   InstantDriverAttendanceDto,
   LivenessChallengeResponse,
   LoginRequest,
+  OrderChatMessage,
+  OrderChatSession,
   PageResponse,
   PayOsTopupResponse,
   RegisterInstantDriverRequest,
@@ -415,6 +417,24 @@ export async function getActiveInstantDriverOrders(): Promise<DriverActiveOrders
       maxActiveOrders: 1,
     }
   );
+}
+
+export async function getOrderChatSession(trackingCode: string): Promise<OrderChatSession> {
+  const res = await coreApiClient.get<ApiResponse<OrderChatSession>>(
+    `/orders/${encodeURIComponent(trackingCode)}/chat`
+  );
+  return res.data.data;
+}
+
+export async function sendOrderChatMessage(
+  trackingCode: string,
+  content: string
+): Promise<OrderChatMessage> {
+  const res = await coreApiClient.post<ApiResponse<OrderChatMessage>>(
+    `/orders/${encodeURIComponent(trackingCode)}/chat/messages`,
+    { content: content.trim() }
+  );
+  return res.data.data;
 }
 
 export async function cancelDriverOrder(

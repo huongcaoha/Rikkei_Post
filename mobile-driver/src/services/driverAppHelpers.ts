@@ -4,6 +4,7 @@ import {
   DriverOrderHistoryItem,
   DriverStatusResponse,
   EarningsPeriod,
+  OrderChatMessage,
   OrderOfferPayload,
 } from '../types';
 import { calculateCommissionBreakdown } from './instantOrderLogic';
@@ -278,12 +279,13 @@ export function buildDriverMapStaticHtml(): string {
     }
     .pin-pickup { background: #059669; }
     .pin-dropoff { background: #dc2626; }
-    .pin-waiting {
-      background: #f59e0b;
-      color: #ffffff;
+    .pin-waiting-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: #dc2626;
       border: 2px solid #ffffff;
-      font-size: 10.5px;
-      padding: 0 8px;
+      box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.24), 0 2px 6px rgba(15, 23, 42, 0.35);
     }
     .recenter-btn {
       position: absolute;
@@ -530,12 +532,11 @@ export function buildDriverMapStaticHtml(): string {
           for (var i = 0; i < payload.waitingOrders.length; i++) {
             (function(wo) {
               if (!Number.isFinite(wo.lat) || !Number.isFinite(wo.lng)) return;
-              var distText = Number.isFinite(wo.pickupDistanceKm) ? wo.pickupDistanceKm.toFixed(1) + 'km' : 'Chờ';
               var wIcon = L.divIcon({
                 className: '',
-                html: '<div class="pin-marker pin-waiting">📦 ' + distText + '</div>',
-                iconSize: [74, 28],
-                iconAnchor: [37, 14]
+                html: '<div class="pin-waiting-dot"></div>',
+                iconSize: [14, 14],
+                iconAnchor: [7, 7]
               });
               var label = 'Đơn chờ #' + (wo.trackingCode || wo.orderId)
                 + (Number.isFinite(wo.pickupDistanceKm) ? ' • Cách ' + wo.pickupDistanceKm.toFixed(1) + ' km' : '');
@@ -1116,4 +1117,56 @@ export function applyWsEventToActiveOrders(
   }
 
   return { orders: current, changed: false, nextOrder: null };
+}
+
+// ============================================================================
+// Instant Order Chat Helpers
+// ============================================================================
+
+const TERMINAL_CHAT_ORDER_STATUSES = new Set([
+  'DELIVERED',
+  'RETURNED',
+  'CANCELLED',
+  'COMPLETED',
+  'RETURNED_TO_SENDER',
+]);
+
+export function isInstantOrderChatOpen(
+  orderStatus?: string | null,
+  backendChatOpen?: boolean | null
+): boolean {
+  if (backendChatOpen === false) return false;
+  const norm = String(orderStatus || '')
+    .trim()
+    .toUpperCase();
+  if (TERMINAL_CHAT_ORDER_STATUSES.has(norm)) return false;
+  return true;
+}
+
+export function mergeDriverChatMessages(
+  existing: OrderChatMessage[],
+  incoming: OrderChatMessage | OrderChatMessage[] | null | undefined,
+  currentDriverUserId?: number | null
+): OrderChatMessage[] {
+  if (!incoming) return existing;
+  const list = Array.isArray(incoming) ? incoming : [incoming];
+  if (list.length === 0) return existing;
+  const map = new Map<number, OrderChatMessage>();
+  for (const m of existing) {
+    if (m && typeof m.id === 'number') {
+      map.set(m.id, m);
+    }
+  }
+  for (const m of list) {
+    if (m && typeof m.id === 'number') {
+      const normalizedMine =
+        typeof m.mine === 'boolean' && m.mine
+          ? true
+          : typeof currentDriverUserId === 'number'
+            ? m.senderUserId === currentDriverUserId
+            : m.senderRole === 'DRIVER';
+      map.set(m.id, { ...m, mine: normalizedMine });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.id - b.id);
 }

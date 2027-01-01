@@ -491,3 +491,44 @@ func TestHTTP_ReturnInitiateAndReturnComplete(t *testing.T) {
 		t.Fatalf("expected original shipping fee & commission preserved in Kafka event, got %+v", evt)
 	}
 }
+
+func TestHTTP_InternalNotifyDriverChatEvent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	srv := NewServer(
+		testInternalSecret,
+		auth.NewJWTValidator(testJWTSecret),
+		routing.NewOSRMClient(""),
+		&stubBackend{},
+		&stubDispatcher{},
+		nil,
+		nil,
+	)
+	r := srv.SetupRouter()
+
+	// Missing X-Internal-Secret -> 401
+	unauthReq := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/internal/dispatch/orders/101/chat-event",
+		bytes.NewBufferString(`{"driverId":12,"trackingCode":"RKP101","type":"ORDER_CHAT_MESSAGE","chatOpen":true}`),
+	)
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthW := httptest.NewRecorder()
+	r.ServeHTTP(unauthW, unauthReq)
+	if unauthW.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when X-Internal-Secret missing, got %d", unauthW.Code)
+	}
+
+	// Authorized chat-event returns 200 OK cleanly
+	authReq := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/internal/dispatch/orders/101/chat-event",
+		bytes.NewBufferString(`{"driverId":12,"trackingCode":"RKP101","type":"ORDER_CHAT_CLOSED","chatOpen":false,"closedReason":"Đã giao hàng"}`),
+	)
+	authReq.Header.Set("Content-Type", "application/json")
+	authReq.Header.Set("X-Internal-Secret", testInternalSecret)
+	authW := httptest.NewRecorder()
+	r.ServeHTTP(authW, authReq)
+	if authW.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for internal chat-event, got %d (%s)", authW.Code, authW.Body.String())
+	}
+}
