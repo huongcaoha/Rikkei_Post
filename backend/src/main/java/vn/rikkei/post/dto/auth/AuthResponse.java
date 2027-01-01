@@ -31,4 +31,7 @@ public class AuthResponse {
     private Integer driverDailyCancelCount;
     private Integer driverDailyCancelLimit;
     private LocalDateTime driverCancelLockedUntil;
+    private Double driverAverageRating;
+    private Long driverRatingCount;
+    private Integer maxActiveInstantOrdersPerDriver;
 }

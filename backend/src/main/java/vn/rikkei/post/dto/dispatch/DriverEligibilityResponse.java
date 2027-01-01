@@ -21,4 +21,8 @@ public class DriverEligibilityResponse {
     private String reason;
     private Integer driverDailyCancelCount;
     private LocalDateTime driverCancelLockedUntil;
+    private Integer activeOrderCount;
+    private Integer maxActiveOrders;
+    private Double averageRating;
+    private Long ratingCount;
 }

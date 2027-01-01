@@ -46,9 +46,13 @@ public class InstantPricingServiceImpl implements InstantPricingService {
     @Override
     @Transactional(readOnly = true)
     public InstantPricingConfig getActiveConfig() {
-        return configRepository.findFirstByIsActiveTrueOrderByIdAsc()
+        InstantPricingConfig cfg = configRepository.findFirstByIsActiveTrueOrderByIdAsc()
                 .or(() -> configRepository.findFirstByOrderByIdAsc())
                 .orElseGet(() -> InstantPricingConfig.builder().build());
+        if (cfg.getMaxActiveInstantOrdersPerDriver() == null || cfg.getMaxActiveInstantOrdersPerDriver() < 1) {
+            cfg.setMaxActiveInstantOrdersPerDriver(1);
+        }
+        return cfg;
     }
 
     @Override
@@ -62,6 +66,15 @@ public class InstantPricingServiceImpl implements InstantPricingService {
         cfg.setPricePerKm(request.getPricePerKm());
         cfg.setMinFare(request.getMinFare());
         cfg.setDriverCommissionRate(request.getDriverCommissionRate());
+        if (request.getMaxActiveInstantOrdersPerDriver() != null) {
+            int maxOrders = request.getMaxActiveInstantOrdersPerDriver();
+            if (maxOrders < 1 || maxOrders > 20) {
+                throw new IllegalArgumentException("Số đơn Hỏa tốc tối đa mỗi tài xế nhận cùng lúc phải từ 1 đến 20 đơn!");
+            }
+            cfg.setMaxActiveInstantOrdersPerDriver(maxOrders);
+        } else if (cfg.getMaxActiveInstantOrdersPerDriver() == null || cfg.getMaxActiveInstantOrdersPerDriver() < 1) {
+            cfg.setMaxActiveInstantOrdersPerDriver(1);
+        }
         if (request.getIsActive() != null) {
             cfg.setIsActive(request.getIsActive());
         }

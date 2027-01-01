@@ -28,6 +28,7 @@ import (
 type OrderDispatcher interface {
 	DispatchOrder(ctx context.Context, order client.InternalOrderDto) dispatch.DispatchResult
 	CancelOrder(orderID int64, driverID *int64)
+	CancelOrderWithReason(orderID int64, driverID *int64, reason string)
 	HandleDriverCancelledOrder(orderID, driverID int64, resp *client.DriverCancelOrderResponse)
 	GetWaitingOrdersNearDriver(ctx context.Context, driverLat, driverLng, radiusKm float64) ([]dispatch.WaitingOrderSummary, error)
 	ClaimWaitingOrder(ctx context.Context, driverID, orderID int64) (*client.InternalOrderDto, *ws.OrderOfferMessage, error)
@@ -379,6 +380,7 @@ func (s *Server) CompleteOrder(c *gin.Context) {
 
 type CancelDispatchOrderRequest struct {
 	DriverID *int64 `json:"driverId"`
+	Reason   string `json:"reason"`
 }
 
 func (s *Server) CancelDispatchOrder(c *gin.Context) {
@@ -396,7 +398,7 @@ func (s *Server) CancelDispatchOrder(c *gin.Context) {
 	}
 
 	if s.dispatcher != nil {
-		s.dispatcher.CancelOrder(orderID, body.DriverID)
+		s.dispatcher.CancelOrderWithReason(orderID, body.DriverID, body.Reason)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

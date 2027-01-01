@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm } from 'antd';
-import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle, AlertTriangle } from 'lucide-react';
+import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm, Rate } from 'antd';
+import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle, AlertTriangle, Star } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { orderApi } from '../api/order';
@@ -31,6 +31,12 @@ export const OrdersListPage: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState<boolean>(false);
   const [cancellingCode, setCancellingCode] = useState<string | null>(null);
+  const [cancelModalOrder, setCancelModalOrder] = useState<Order | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>('');
+  const [rateModalOrder, setRateModalOrder] = useState<Order | null>(null);
+  const [rateStars, setRateStars] = useState<number>(5);
+  const [rateComment, setRateComment] = useState<string>('');
+  const [submittingRating, setSubmittingRating] = useState<boolean>(false);
   const [complaintOrder, setComplaintOrder] = useState<Order | null>(null);
   const [statusForm] = Form.useForm();
 
@@ -166,11 +172,13 @@ export const OrdersListPage: React.FC = () => {
     await executeStatusUpdate(values);
   };
 
-  const handleCancelOrder = async (order: Order) => {
+  const handleCancelOrder = async (order: Order, reason?: string) => {
     setCancellingCode(order.trackingCode);
     try {
-      await orderApi.cancelOrder(order.trackingCode);
+      await orderApi.cancelOrder(order.trackingCode, reason);
       message.success(`Đã hủy đơn hàng [${order.trackingCode}] thành công!`);
+      setCancelModalOrder(null);
+      setCancelReason('');
       await fetchOrders();
     } catch (err: any) {
       message.error(err.response?.data?.message || 'Không thể hủy đơn hàng!');
@@ -179,9 +187,56 @@ export const OrdersListPage: React.FC = () => {
     }
   };
 
+  const handleOpenRateModal = (order: Order) => {
+    setRateModalOrder(order);
+    setRateStars(order.driverRating ?? 5);
+    setRateComment(order.driverRatingComment || '');
+  };
+
+  const handleSubmitRating = async () => {
+    if (!rateModalOrder) return;
+    setSubmittingRating(true);
+    try {
+      await orderApi.rateInstantDriver(rateModalOrder.trackingCode, {
+        rating: rateStars,
+        comment: rateComment.trim() || undefined,
+      });
+      message.success(`Đã gửi đánh giá ${rateStars} sao cho tài xế đơn [${rateModalOrder.trackingCode}]!`);
+      setRateModalOrder(null);
+      setRateComment('');
+      await fetchOrders();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Không thể gửi đánh giá tài xế!');
+    } finally {
+      setSubmittingRating(false);
+    }
+  };
+
+  const isTerminalOrderStatus = (status: string) =>
+    ['DELIVERED', 'COMPLETED', 'CANCELLED', 'RETURNED', 'RETURNED_TO_SENDER'].includes(status);
+
   const canCancelOrderRecord = (order: Order) => {
+    if (order.serviceType === 'INSTANT' && (isAdmin || isSupport)) {
+      return !isTerminalOrderStatus(order.currentStatus);
+    }
     const isOwnerOrAdmin = isAdmin || canCreateOrder || (user?.id != null && order.merchantId === user.id);
     return isOwnerOrAdmin && order.currentStatus === 'CREATED';
+  };
+
+  const canRateInstantDriverRecord = (order: Order) => {
+    const isOwnerOrStaff =
+      isAdmin ||
+      isSupport ||
+      canCreateOrder ||
+      (user?.id != null && order.merchantId === user.id);
+    return (
+      isOwnerOrStaff &&
+      order.serviceType === 'INSTANT' &&
+      order.currentStatus === 'DELIVERED' &&
+      Boolean(order.instantDriverId) &&
+      order.driverRatingIsDefault !== false &&
+      !order.driverRatedAt
+    );
   };
 
   const canComplainOrderRecord = (order: Order) => {
@@ -318,6 +373,24 @@ export const OrdersListPage: React.FC = () => {
           <div className="text-[11px] text-gray-500">
             {record.pickupType === 'DOOR_PICKUP' ? '⚡ Bưu tá đến lấy tại Shop' : '🏢 Shop gửi tại bưu cục'}
           </div>
+          {record.serviceType === 'INSTANT' && record.currentStatus === 'DELIVERED' && record.instantDriverId && (
+            <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-md px-2 py-1 mt-1 max-w-xs">
+              <div className="flex items-center gap-1 font-bold">
+                <Star size={12} className="text-amber-500 fill-amber-500" />
+                <span>Đánh giá TX: {record.driverRating ?? 5}/5 sao</span>
+                {record.driverRatingIsDefault !== false ? (
+                  <Tag color="gold" className="text-[10px] m-0">Mặc định 5★</Tag>
+                ) : (
+                  <Tag color="green" className="text-[10px] m-0">Đã đánh giá</Tag>
+                )}
+              </div>
+              {record.driverRatingComment && (
+                <div className="text-[10px] text-amber-700 mt-0.5 truncate" title={record.driverRatingComment}>
+                  Ghi chú: {record.driverRatingComment}
+                </div>
+              )}
+            </div>
+          )}
           {record.estimatedDeliveryAt && (
             <div className="flex flex-wrap items-center gap-1 pt-0.5">
               <span className="text-[11px] text-emerald-700 font-medium">
@@ -346,24 +419,50 @@ export const OrdersListPage: React.FC = () => {
       render: (_: any, record: Order) => (
         <Space size="small" wrap>
           {canCancelOrderRecord(record) && (
-            <Popconfirm
-              title="Xác nhận hủy đơn hàng?"
-              description={`Bạn có chắc muốn hủy đơn hàng [${record.trackingCode}]?`}
-              onConfirm={() => handleCancelOrder(record)}
-              okText="Hủy đơn"
-              cancelText="Không"
-              okButtonProps={{ danger: true }}
-            >
+            (isAdmin || isSupport) && record.serviceType === 'INSTANT' ? (
               <Button
                 size="small"
                 danger
                 icon={<XCircle size={13} />}
                 loading={cancellingCode === record.trackingCode}
+                onClick={() => {
+                  setCancelModalOrder(record);
+                  setCancelReason('');
+                }}
                 className="flex items-center text-xs font-semibold"
               >
-                Hủy đơn
+                Hủy Hỏa tốc
               </Button>
-            </Popconfirm>
+            ) : (
+              <Popconfirm
+                title="Xác nhận hủy đơn hàng?"
+                description={`Bạn có chắc muốn hủy đơn hàng [${record.trackingCode}]?`}
+                onConfirm={() => handleCancelOrder(record)}
+                okText="Hủy đơn"
+                cancelText="Không"
+                okButtonProps={{ danger: true }}
+              >
+                <Button
+                  size="small"
+                  danger
+                  icon={<XCircle size={13} />}
+                  loading={cancellingCode === record.trackingCode}
+                  className="flex items-center text-xs font-semibold"
+                >
+                  Hủy đơn
+                </Button>
+              </Popconfirm>
+            )
+          )}
+          {canRateInstantDriverRecord(record) && (
+            <Button
+              size="small"
+              icon={<Star size={13} className="text-amber-500" />}
+              onClick={() => handleOpenRateModal(record)}
+              className="flex items-center text-xs font-semibold border-amber-400 text-amber-700 hover:text-amber-800"
+            >
+              Đánh giá TX
+            </Button>
           )}
           {canUpdateStatus && (
             <Button
@@ -641,6 +740,23 @@ export const OrdersListPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {order.serviceType === 'INSTANT' && order.currentStatus === 'DELIVERED' && order.instantDriverId && (
+                    <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span className="flex items-center gap-1">
+                          <Star size={12} className="text-amber-500 fill-amber-500" />
+                          Đánh giá tài xế: {order.driverRating ?? 5}/5 sao
+                        </span>
+                        <Tag color={order.driverRatingIsDefault !== false ? 'gold' : 'green'} className="text-[10px] m-0">
+                          {order.driverRatingIsDefault !== false ? 'Mặc định 5★' : 'Đã đánh giá'}
+                        </Tag>
+                      </div>
+                      {order.driverRatingComment && (
+                        <div className="text-[10px] text-amber-700">Ghi chú: {order.driverRatingComment}</div>
+                      )}
+                    </div>
+                  )}
+
                   {order.assignedShipperName && (
                     <div className="text-[11px] text-blue-700 font-semibold bg-blue-50/70 p-1.5 rounded-lg">
                       Bưu tá: {order.assignedShipperName} ({order.assignedShipperPhone || ''})
@@ -675,24 +791,51 @@ export const OrdersListPage: React.FC = () => {
                       Khiếu nại
                     </Button>
                   )}
-                  {canCancelOrderRecord(order) && (
-                    <Popconfirm
-                      title="Xác nhận hủy đơn hàng?"
-                      description={`Bạn có chắc muốn hủy đơn hàng [${order.trackingCode}]?`}
-                      onConfirm={() => handleCancelOrder(order)}
-                      okText="Hủy đơn"
-                      cancelText="Không"
-                      okButtonProps={{ danger: true }}
+                  {canRateInstantDriverRecord(order) && (
+                    <Button
+                      size="small"
+                      icon={<Star size={12} className="text-amber-500" />}
+                      onClick={() => handleOpenRateModal(order)}
+                      className="text-xs font-semibold border-amber-400 text-amber-700"
                     >
+                      Đánh giá TX
+                    </Button>
+                  )}
+                  {canCancelOrderRecord(order) && (
+                    (isAdmin || isSupport) && order.serviceType === 'INSTANT' ? (
                       <Button
                         size="small"
                         danger
+                        icon={<XCircle size={12} />}
                         loading={cancellingCode === order.trackingCode}
+                        onClick={() => {
+                          setCancelModalOrder(order);
+                          setCancelReason('');
+                        }}
                         className="text-xs font-semibold"
                       >
-                        Hủy đơn
+                        Hủy Hỏa tốc
                       </Button>
-                    </Popconfirm>
+                    ) : (
+                      <Popconfirm
+                        title="Xác nhận hủy đơn hàng?"
+                        description={`Bạn có chắc muốn hủy đơn hàng [${order.trackingCode}]?`}
+                        onConfirm={() => handleCancelOrder(order)}
+                        okText="Hủy đơn"
+                        cancelText="Không"
+                        okButtonProps={{ danger: true }}
+                      >
+                        <Button
+                          size="small"
+                          danger
+                          icon={<XCircle size={12} />}
+                          loading={cancellingCode === order.trackingCode}
+                          className="text-xs font-semibold"
+                        >
+                          Hủy đơn
+                        </Button>
+                      </Popconfirm>
+                    )
                   )}
                   {canUpdateStatus && (
                     <Button
@@ -837,6 +980,90 @@ export const OrdersListPage: React.FC = () => {
         canPickup={isShipper || isAdmin}
         onOrderUpdated={fetchOrders}
       />
+
+      {/* Modal Hủy đơn Hỏa tốc (Admin / Nhân viên hỗ trợ) */}
+      <Modal
+        title={
+          <div className="flex items-center space-x-2 text-red-600 font-bold">
+            <XCircle size={18} />
+            <span>Hủy đơn Hỏa tốc [{cancelModalOrder?.trackingCode}]</span>
+          </div>
+        }
+        open={Boolean(cancelModalOrder)}
+        onCancel={() => {
+          setCancelModalOrder(null);
+          setCancelReason('');
+        }}
+        onOk={() => cancelModalOrder && handleCancelOrder(cancelModalOrder, cancelReason)}
+        confirmLoading={Boolean(cancelModalOrder && cancellingCode === cancelModalOrder.trackingCode)}
+        okText="Xác nhận hủy đơn"
+        cancelText="Đóng"
+        okButtonProps={{ danger: true }}
+      >
+        <div className="space-y-3 mt-2 text-sm">
+          <p className="text-gray-600">
+            Hành động này sẽ hủy đơn Hỏa tốc <strong>{cancelModalOrder?.trackingCode}</strong> (trạng thái hiện tại:{' '}
+            <Tag color="red">{cancelModalOrder?.currentStatus}</Tag>), đồng thời giải phóng đơn khỏi màn hình tài xế mà không tính lỗi hủy cho tài xế.
+          </p>
+          <div>
+            <div className="text-xs font-semibold text-gray-700 mb-1">Lý do hỗ trợ hủy đơn</div>
+            <Input.TextArea
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Ví dụ: Khách hàng liên hệ CSKH yêu cầu hủy đơn do sự cố / đổi địa chỉ..."
+              maxLength={500}
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Đánh giá Tài xế Hỏa tốc (1-5 sao + ghi chú) */}
+      <Modal
+        title={
+          <div className="flex items-center space-x-2 text-amber-600 font-bold">
+            <Star size={18} className="fill-amber-500 text-amber-500" />
+            <span>Đánh giá tài xế đơn [{rateModalOrder?.trackingCode}]</span>
+          </div>
+        }
+        open={Boolean(rateModalOrder)}
+        onCancel={() => {
+          setRateModalOrder(null);
+          setRateComment('');
+        }}
+        onOk={handleSubmitRating}
+        confirmLoading={submittingRating}
+        okText="Gửi đánh giá"
+        cancelText="Hủy"
+      >
+        <div className="space-y-4 mt-2">
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
+            Tài xế phụ trách: <strong>{rateModalOrder?.instantDriverName || `#${rateModalOrder?.instantDriverId}`}</strong>
+            {rateModalOrder?.instantDriverPhone ? ` (${rateModalOrder.instantDriverPhone})` : ''}
+            <div className="text-[11px] text-amber-700 mt-1">
+              Mặc định hệ thống chấm 5★ nếu không gửi đánh giá thủ công. Tài xế điểm trung bình cao sẽ được ưu tiên bắn đơn trước.
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-gray-700 mb-1.5">Số sao đánh giá (1 - 5 sao)</div>
+            <div className="flex items-center gap-3">
+              <Rate value={rateStars} onChange={(v) => setRateStars(v || 5)} />
+              <Tag color="gold" className="font-bold">{rateStars} / 5 sao</Tag>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-gray-700 mb-1.5">Ghi chú đánh giá (tuỳ chọn)</div>
+            <Input.TextArea
+              rows={3}
+              value={rateComment}
+              onChange={(e) => setRateComment(e.target.value)}
+              placeholder="Nhận xét về thái độ, tốc độ giao nhận, bảo quản hàng hóa..."
+              maxLength={1000}
+              showCount
+            />
+          </div>
+        </div>
+      </Modal>
 
       {complaintOrder && (
         <OrderComplaintModal

@@ -65,8 +65,12 @@ export default function ActiveOrderScreen() {
   const { user, refreshUser } = useAuth();
   const {
     activeOrder,
+    activeOrders,
+    maxActiveOrders,
+    selectActiveOrder,
     location,
     setActiveOrderState,
+    removeActiveOrder,
     refreshLocationOnce,
     refreshWaitingOrders,
     forceOffline,
@@ -94,11 +98,24 @@ export default function ActiveOrderScreen() {
   // Hủy đơn sau khi vừa nhận (chỉ khi status === 'ASSIGNED')
   const [driverCancelModalOpen, setDriverCancelModalOpen] = useState(false);
   const [driverCancelReason, setDriverCancelReason] = useState('');
+  const lastViewedOrderIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!activeOrder) {
+      lastViewedOrderIdRef.current = null;
       setRouteData(null);
       return;
+    }
+
+    if (lastViewedOrderIdRef.current !== activeOrder.orderId) {
+      lastViewedOrderIdRef.current = activeOrder.orderId;
+      setPodPhotoUrl('');
+      setPodSignatureNote('');
+      setReturnReason('');
+      setReturnModalOpen(false);
+      setDriverCancelReason('');
+      setDriverCancelModalOpen(false);
+      setCashConfirmed(true);
     }
 
     if (activeOrder.status === 'RETURNING') {
@@ -358,7 +375,10 @@ export default function ActiveOrderScreen() {
           cashCollected: isCash ? cashConfirmed : false,
         });
 
-        await setActiveOrderState(null);
+        const remainingCount = activeOrders.filter(
+          (o) => o.orderId !== activeOrder.orderId
+        ).length;
+        await removeActiveOrder(activeOrder.orderId);
         setPodPhotoUrl('');
         setPodSignatureNote('');
 
@@ -368,7 +388,9 @@ export default function ActiveOrderScreen() {
             ? `Đã khấu trừ hoa hồng ${formatVnd(breakdown.commissionAmount)} từ ví.`
             : `Đã cộng ${formatVnd(breakdown.driverNetAmount)} vào ví của bạn.`
         );
-        router.replace('/(tabs)/radar');
+        if (remainingCount === 0) {
+          router.replace('/(tabs)/radar');
+        }
       } catch (err) {
         Alert.alert(
           'Lỗi hoàn tất giao hàng',
@@ -481,7 +503,10 @@ export default function ActiveOrderScreen() {
         0.2,
         activeOrder.paymentMethod
       );
-      await setActiveOrderState(null);
+      const remainingCount = activeOrders.filter(
+        (o) => o.orderId !== activeOrder.orderId
+      ).length;
+      await removeActiveOrder(activeOrder.orderId);
       setPodPhotoUrl('');
       setPodSignatureNote('');
       setReturnReason('');
@@ -492,7 +517,9 @@ export default function ActiveOrderScreen() {
           breakdown.shippingFee
         )}) đã được quyết toán theo quy định.`
       );
-      router.replace('/(tabs)/radar');
+      if (remainingCount === 0) {
+        router.replace('/(tabs)/radar');
+      }
     } catch (err) {
       Alert.alert(
         'Lỗi hoàn tất hoàn hàng',
@@ -555,6 +582,55 @@ export default function ActiveOrderScreen() {
           },
         ]}
       >
+        {activeOrders.length > 1 && (
+          <View style={styles.multiOrderBar}>
+            <Text style={styles.multiOrderCaption}>
+              Đang nhận {activeOrders.length}/{maxActiveOrders} đơn Hỏa tốc • Chạm để chuyển đơn:
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.multiOrderPillsRow}
+            >
+              {activeOrders.map((ord) => {
+                const selected = ord.orderId === activeOrder.orderId;
+                const phaseLabel =
+                  ord.status === 'ASSIGNED'
+                    ? 'Chờ lấy'
+                    : ord.status === 'RETURNING'
+                      ? 'Đang hoàn'
+                      : 'Đang giao';
+                return (
+                  <TouchableOpacity
+                    key={ord.orderId}
+                    style={[
+                      styles.multiOrderPill,
+                      selected && styles.multiOrderPillActive,
+                    ]}
+                    onPress={() => selectActiveOrder(ord.orderId)}
+                  >
+                    <Text
+                      style={[
+                        styles.multiOrderPillCode,
+                        selected && styles.multiOrderPillTextActive,
+                      ]}
+                    >
+                      #{ord.trackingCode}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.multiOrderPillStatus,
+                        selected && styles.multiOrderPillTextActive,
+                      ]}
+                    >
+                      {phaseLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.trackingTitle}>Đơn #{activeOrder.trackingCode}</Text>
@@ -1139,7 +1215,10 @@ export default function ActiveOrderScreen() {
                   try {
                     const resp = await cancelDriverOrder(activeOrder.orderId, trimmed);
                     setDriverCancelModalOpen(false);
-                    await setActiveOrderState(null);
+                    const remainingCount = activeOrders.filter(
+                      (o) => o.orderId !== activeOrder.orderId
+                    ).length;
+                    await removeActiveOrder(activeOrder.orderId);
                     await refreshUser();
                     if (resp.driverLocked) {
                       forceOffline();
@@ -1149,7 +1228,9 @@ export default function ActiveOrderScreen() {
                     Alert.alert(
                       resp.driverLocked ? 'Tài khoản tạm khóa đến hết ngày' : 'Đã hủy nhận đơn',
                       resp.message,
-                      [{ text: 'Về Radar', onPress: () => router.replace('/(tabs)/radar') }]
+                      remainingCount === 0
+                        ? [{ text: 'Về Radar', onPress: () => router.replace('/(tabs)/radar') }]
+                        : [{ text: 'Chuyển đơn tiếp theo' }]
                     );
                   } catch (err) {
                     Alert.alert(
@@ -1636,5 +1717,49 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
+  },
+  multiOrderBar: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+    borderWidth: 1,
+    borderRadius: RADIUS.lg,
+    padding: 10,
+    gap: 6,
+  },
+  multiOrderCaption: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#1E40AF',
+  },
+  multiOrderPillsRow: {
+    gap: 8,
+  },
+  multiOrderPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  multiOrderPillActive: {
+    backgroundColor: '#1D4ED8',
+    borderColor: '#1D4ED8',
+  },
+  multiOrderPillCode: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#1E3A8A',
+  },
+  multiOrderPillStatus: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#3B82F6',
+  },
+  multiOrderPillTextActive: {
+    color: '#FFFFFF',
   },
 });

@@ -186,6 +186,18 @@ public class Order {
     @Column(name = "driver_cancel_reasons", columnDefinition = "TEXT")
     private String driverCancelReasons; // JSON danh sách lý do tài xế đã hủy đơn trước đó
 
+    @Column(name = "driver_rating")
+    private Integer driverRating;
+
+    @Column(name = "driver_rating_comment", length = 1000)
+    private String driverRatingComment;
+
+    @Column(name = "driver_rated_at")
+    private LocalDateTime driverRatedAt;
+
+    @Column(name = "driver_rated_by_user_id")
+    private Long driverRatedByUserId;
+
     // --- Phương thức lấy hàng: DROP_OFF (Shop gửi tại bưu cục) hoặc DOOR_PICKUP (Bưu tá đến lấy) ---
     @Column(name = "pickup_type", length = 30)
     @Builder.Default

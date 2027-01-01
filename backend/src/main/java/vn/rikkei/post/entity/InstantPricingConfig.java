@@ -40,6 +40,10 @@ public class InstantPricingConfig {
     @Builder.Default
     private BigDecimal driverCommissionRate = new BigDecimal("0.2000");
 
+    @Column(name = "max_active_instant_orders_per_driver")
+    @Builder.Default
+    private Integer maxActiveInstantOrdersPerDriver = 1;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private Boolean isActive = true;

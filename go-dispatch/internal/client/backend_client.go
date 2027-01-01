@@ -13,11 +13,18 @@ import (
 
 type BackendClient interface {
 	CheckDriverEligibility(ctx context.Context, driverID int64, shippingFee float64) (*DriverEligibilityResponse, error)
+	GetDriverRatings(ctx context.Context, driverIDs []int64) (map[int64]DriverRatingStats, error)
 	AssignOrder(ctx context.Context, orderID, driverID int64) (*InternalOrderDto, error)
 	UpdateOrderStatus(ctx context.Context, orderID int64, req UpdateOrderStatusRequest) (*InternalOrderDto, error)
 	GetOrder(ctx context.Context, orderID int64) (*InternalOrderDto, error)
 	GetSearchingOrders(ctx context.Context) ([]InternalOrderDto, error)
 	DriverCancelOrder(ctx context.Context, orderID int64, req DriverCancelOrderRequest) (*DriverCancelOrderResponse, error)
+}
+
+type DriverRatingStats struct {
+	DriverID      int64   `json:"driverId"`
+	AverageRating float64 `json:"averageRating"`
+	RatingCount   int64   `json:"ratingCount"`
 }
 
 type BackendError struct {
@@ -40,6 +47,10 @@ type DriverEligibilityResponse struct {
 	Reason                  string  `json:"reason"`
 	DriverDailyCancelCount  int     `json:"driverDailyCancelCount"`
 	DriverCancelLockedUntil string  `json:"driverCancelLockedUntil,omitempty"`
+	ActiveOrderCount        int     `json:"activeOrderCount"`
+	MaxActiveOrders         int     `json:"maxActiveOrders"`
+	AverageRating           float64 `json:"averageRating"`
+	RatingCount             int64   `json:"ratingCount"`
 }
 
 type InternalOrderDto struct {
@@ -133,6 +144,27 @@ func (c *HTTPBackendClient) CheckDriverEligibility(ctx context.Context, driverID
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *HTTPBackendClient) GetDriverRatings(ctx context.Context, driverIDs []int64) (map[int64]DriverRatingStats, error) {
+	out := make(map[int64]DriverRatingStats)
+	if len(driverIDs) == 0 {
+		return out, nil
+	}
+	parts := make([]string, 0, len(driverIDs))
+	for _, id := range driverIDs {
+		if id > 0 {
+			parts = append(parts, fmt.Sprintf("%d", id))
+		}
+	}
+	if len(parts) == 0 {
+		return out, nil
+	}
+	url := fmt.Sprintf("%s/api/v1/internal/dispatch/drivers/ratings?driverIds=%s", c.baseURL, strings.Join(parts, ","))
+	if err := c.doJSON(ctx, http.MethodGet, url, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *HTTPBackendClient) AssignOrder(ctx context.Context, orderID, driverID int64) (*InternalOrderDto, error) {

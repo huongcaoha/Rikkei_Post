@@ -41,7 +41,10 @@ import {
   getWalletSummary,
   submitInstantDriverFaceCheckIn,
 } from '../../services/api';
-import { isDriverCancelLockedNow } from '../../services/driverAppHelpers';
+import {
+  canDriverClaimAdditionalOrder,
+  isDriverCancelLockedNow,
+} from '../../services/driverAppHelpers';
 import {
   calculateCommissionBreakdown,
   calculateInstantCashFlow,
@@ -68,6 +71,9 @@ export default function RadarScreen() {
     location,
     offerState,
     activeOrder,
+    activeOrders,
+    maxActiveOrders,
+    selectActiveOrder,
     waitingOrders,
     hotspots,
     loadingWaitingOrders,
@@ -354,10 +360,13 @@ export default function RadarScreen() {
       );
       return;
     }
-    if (activeOrder && activeOrder.status !== 'DELIVERED' && activeOrder.status !== 'RETURNED') {
+    const activeLiveOrders = activeOrders.filter(
+      (o) => o.status !== 'DELIVERED' && o.status !== 'RETURNED'
+    );
+    if (!canDriverClaimAdditionalOrder(activeLiveOrders.length, maxActiveOrders)) {
       Alert.alert(
-        'Bạn đang có đơn chưa hoàn tất',
-        `Vui lòng hoàn thành đơn #${activeOrder.trackingCode} trước khi nhận thêm đơn mới.`
+        'Đã đạt giới hạn đơn Hỏa tốc',
+        `Hệ thống hiện cho phép tối đa ${maxActiveOrders} đơn/tài xế. Bạn đang có ${activeLiveOrders.length}/${maxActiveOrders} đơn chưa hoàn tất.`
       );
       return;
     }
@@ -560,29 +569,66 @@ export default function RadarScreen() {
         )}
 
         {/* Active order shortcut banner */}
-        {activeOrder &&
-          activeOrder.status !== 'DELIVERED' &&
-          activeOrder.status !== 'RETURNED' && (
-          <TouchableOpacity
-            style={styles.activeBanner}
-            onPress={() => router.push('/(tabs)/active-order')}
-          >
-            <Navigation size={18} color="#FFFFFF" />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.activeTitle}>
-                Đang thực hiện đơn #{activeOrder.trackingCode}
-              </Text>
-              <Text style={styles.activeSub} numberOfLines={1}>
-                {activeOrder.status === 'ASSIGNED'
-                  ? `Đi lấy hàng: ${activeOrder.pickupAddress}`
-                  : activeOrder.status === 'RETURNING'
-                    ? `Hoàn hàng về Shop: ${activeOrder.pickupAddress}`
-                    : `Đang đi giao: ${activeOrder.dropoffAddress}`}
-              </Text>
+        {(() => {
+          const liveOrders = activeOrders.filter(
+            (o) => o.status !== 'DELIVERED' && o.status !== 'RETURNED'
+          );
+          if (liveOrders.length === 0) return null;
+          const focusOrder = activeOrder ?? liveOrders[0];
+          return (
+            <View style={{ gap: 6 }}>
+              <TouchableOpacity
+                style={styles.activeBanner}
+                onPress={() => router.push('/(tabs)/active-order')}
+              >
+                <Navigation size={18} color="#FFFFFF" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.activeTitle}>
+                    Đang thực hiện {liveOrders.length}/{maxActiveOrders} đơn (#{focusOrder.trackingCode})
+                  </Text>
+                  <Text style={styles.activeSub} numberOfLines={1}>
+                    {focusOrder.status === 'ASSIGNED'
+                      ? `Đi lấy hàng: ${focusOrder.pickupAddress}`
+                      : focusOrder.status === 'RETURNING'
+                        ? `Hoàn hàng về Shop: ${focusOrder.pickupAddress}`
+                        : `Đang đi giao: ${focusOrder.dropoffAddress}`}
+                  </Text>
+                </View>
+                <Text style={styles.activeAction}>Mở đơn</Text>
+              </TouchableOpacity>
+              {liveOrders.length > 1 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {liveOrders.map((lo) => (
+                    <TouchableOpacity
+                      key={lo.orderId}
+                      style={[
+                        styles.activeOrderChip,
+                        lo.orderId === focusOrder.orderId && styles.activeOrderChipSelected,
+                      ]}
+                      onPress={() => {
+                        selectActiveOrder(lo.orderId);
+                        router.push('/(tabs)/active-order');
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.activeOrderChipText,
+                          lo.orderId === focusOrder.orderId && styles.activeOrderChipTextSelected,
+                        ]}
+                      >
+                        #{lo.trackingCode}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
             </View>
-            <Text style={styles.activeAction}>Mở đơn</Text>
-          </TouchableOpacity>
-        )}
+          );
+        })()}
 
         {/* Face Check-in status card */}
         <TouchableOpacity
@@ -1959,5 +2005,25 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#92400E',
     textAlign: 'center',
+  },
+  activeOrderChip: {
+    backgroundColor: '#E0F2FE',
+    borderColor: '#7DD3FC',
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  activeOrderChipSelected: {
+    backgroundColor: '#0369A1',
+    borderColor: '#0369A1',
+  },
+  activeOrderChipText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0369A1',
+  },
+  activeOrderChipTextSelected: {
+    color: '#FFFFFF',
   },
 });

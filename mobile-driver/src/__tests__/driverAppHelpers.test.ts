@@ -1,8 +1,10 @@
 import {
   applyWsEventToActiveOrder,
+  applyWsEventToActiveOrders,
   buildDriverMapStaticHtml,
   buildMapStatePayload,
   buildPayOsQrSvgData,
+  canDriverClaimAdditionalOrder,
   computeBarHeightRatio,
   computeOrderNetEarning,
   formatPeriodTitle,
@@ -12,10 +14,14 @@ import {
   isPayOsTerminalStatus,
   mapHistoryOrderToActiveOrder,
   mapOfferPayloadToActiveOrder,
+  normalizeActiveOrdersState,
+  removeActiveOrderById,
   resolveApprovalDisplayStatus,
+  resolveSelectedActiveOrder,
   serializeMapUpdateScript,
   shiftPeriodDate,
   shouldPollApprovalStatus,
+  upsertActiveOrderList,
   validatePayOsTopupAmount,
   validateReturnFeeAmount,
 } from '../services/driverAppHelpers';
@@ -436,5 +442,43 @@ describe('R2/R3/R4 Boundary: transition sequences, validation, malformed coords 
     const nextDay = Date.parse('2026-12-28T00:00:01');
     expect(isDriverCancelLockedNow('2026-12-28T00:00:00', nextDay)).toBe(false);
     expect(isDriverCancelLockedNow(null, now)).toBe(false);
+  });
+
+  it('supports multiple concurrent active orders, selective WS cancellation, and max cap check', () => {
+    const order1 = mapOfferPayloadToActiveOrder(sampleOffer);
+    const order2 = mapOfferPayloadToActiveOrder({ ...sampleOffer, orderId: 502, trackingCode: 'RKP261224000502' });
+
+    const list1 = upsertActiveOrderList([], order1);
+    const list2 = upsertActiveOrderList(list1, order2);
+    expect(list2).toHaveLength(2);
+    expect(canDriverClaimAdditionalOrder(list2.length, 3)).toBe(true);
+    expect(canDriverClaimAdditionalOrder(list2.length, 2)).toBe(false);
+    expect(canDriverClaimAdditionalOrder(1, 1)).toBe(false);
+
+    // Selecting order 502 resolves to order 502; falling back when missing resolves to first remaining
+    expect(resolveSelectedActiveOrder(list2, 502)?.orderId).toBe(502);
+    const afterCancelOne = removeActiveOrderById(list2, 502);
+    expect(afterCancelOne.map((o) => o.orderId)).toEqual([501]);
+    expect(resolveSelectedActiveOrder(afterCancelOne, 502)?.orderId).toBe(501);
+
+    // WS ORDER_CANCELLED for 501 only removes 501 and leaves 502 intact
+    const wsRes = applyWsEventToActiveOrders(list2, {
+      event: 'ORDER_CANCELLED',
+      orderId: 501,
+    });
+    expect(wsRes.changed).toBe(true);
+    expect(wsRes.cancelledOrderId).toBe(501);
+    expect(wsRes.orders.map((o) => o.orderId)).toEqual([502]);
+
+    // Normalizing backend active-list response drops terminal orders and deduplicates
+    const normalized = normalizeActiveOrdersState({
+      orders: [
+        { id: 501, trackingCode: 'RKP1', currentStatus: 'CREATED', instantDispatchStatus: 'ASSIGNED' },
+        { id: 501, trackingCode: 'RKP1', currentStatus: 'CREATED', instantDispatchStatus: 'ASSIGNED' },
+        { id: 502, trackingCode: 'RKP2', currentStatus: 'PICKED_UP', instantDispatchStatus: 'PICKED_UP' },
+        { id: 503, trackingCode: 'RKP3', currentStatus: 'DELIVERED', instantDispatchStatus: 'DELIVERED' },
+      ],
+    });
+    expect(normalized.map((o) => o.orderId)).toEqual([501, 502]);
   });
 });

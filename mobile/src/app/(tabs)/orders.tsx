@@ -15,7 +15,7 @@ import {
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
-import { Calendar, CheckCircle2, ChevronLeft, ChevronRight, Phone, PlusCircle, QrCode, Search, X } from 'lucide-react-native';
+import { Calendar, CheckCircle2, ChevronLeft, ChevronRight, Phone, PlusCircle, QrCode, Search, Star, X } from 'lucide-react-native';
 import { orderApi, shipperApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
 import { CompleteDeliveryRequest, Order } from '../../types';
@@ -329,6 +329,20 @@ export default function OrdersScreen() {
                   </Text>
                 </View>
 
+                {item.serviceType === 'INSTANT' && item.currentStatus === 'DELIVERED' && item.instantDriverId ? (
+                  <TouchableOpacity
+                    style={styles.instantRatingStrip}
+                    onPress={() => router.push(`/orders/${item.trackingCode}`)}
+                  >
+                    <Star size={13} color="#D97706" fill="#F59E0B" />
+                    <Text style={styles.instantRatingText}>
+                      {item.driverRatingIsDefault !== false && !item.driverRatedAt
+                        ? `Tài xế ${item.driverRating ?? 5}★ (Mặc định) • Chạm để đánh giá`
+                        : `Đã đánh giá ${item.driverRating ?? 5}★${item.driverRatingComment ? `: ${item.driverRatingComment}` : ''}`}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+
                 <View style={styles.actionsRow}>
                   {!isMerchantOrCustomer && buildTelUrl(item.receiverPhone) && (
                     <TouchableOpacity
@@ -635,6 +649,24 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   callBtnText: { fontSize: 12, fontWeight: '800', color: '#FFFFFF' },
+  instantRatingStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    backgroundColor: '#FEF3C7',
+    borderColor: '#FDE68A',
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  instantRatingText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+  },
   completeBtn: {
     flex: 1,
     minWidth: 100,

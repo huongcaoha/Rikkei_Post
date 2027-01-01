@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -371,6 +372,7 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 
 		candidates, err := m.geo.FindNearestDrivers(dispatchCtx, order.SenderLat, order.SenderLng, radiusKm, 25)
 		if err == nil {
+			candidates = m.sortCandidatesByRatingAndDistance(dispatchCtx, candidates)
 			for _, cand := range candidates {
 				if dispatchCtx.Err() != nil || m.isOrderCancelled(order.OrderID) {
 					if claimedBy, ok := m.getClaimedDriver(order.OrderID); ok {
@@ -460,6 +462,7 @@ func (m *Matcher) DispatchOrder(ctx context.Context, order client.InternalOrderD
 			}
 
 			if nearby, err := m.geo.FindNearestDrivers(dispatchCtx, order.SenderLat, order.SenderLng, maxRadius, 25); err == nil {
+				nearby = m.sortCandidatesByRatingAndDistance(dispatchCtx, nearby)
 				for _, cand := range nearby {
 					if !roundSeen[cand.DriverID] {
 						roundSeen[cand.DriverID] = true
@@ -1009,9 +1012,58 @@ func (m *Matcher) HandleDriverCancelledOrder(orderID, driverID int64, resp *clie
 	}
 }
 
+func (m *Matcher) sortCandidatesByRatingAndDistance(ctx context.Context, candidates []geo.DriverCandidate) []geo.DriverCandidate {
+	if len(candidates) <= 1 {
+		return candidates
+	}
+	ordered := append([]geo.DriverCandidate(nil), candidates...)
+	var ratings map[int64]client.DriverRatingStats
+	if m.backend != nil {
+		ids := make([]int64, 0, len(ordered))
+		for _, c := range ordered {
+			if c.DriverID > 0 {
+				ids = append(ids, c.DriverID)
+			}
+		}
+		if fetched, err := m.backend.GetDriverRatings(ctx, ids); err == nil && fetched != nil {
+			ratings = fetched
+		}
+	}
+
+	avgFor := func(driverID int64) float64 {
+		if ratings != nil {
+			if st, ok := ratings[driverID]; ok && st.AverageRating > 0 {
+				return st.AverageRating
+			}
+		}
+		return 5.0
+	}
+
+	sort.SliceStable(ordered, func(i, j int) bool {
+		avgI := avgFor(ordered[i].DriverID)
+		avgJ := avgFor(ordered[j].DriverID)
+		if math.Abs(avgI-avgJ) > 1e-4 {
+			return avgI > avgJ
+		}
+		if math.Abs(ordered[i].DistanceKm-ordered[j].DistanceKm) > 1e-6 {
+			return ordered[i].DistanceKm < ordered[j].DistanceKm
+		}
+		return ordered[i].DriverID < ordered[j].DriverID
+	})
+	return ordered
+}
+
 func (m *Matcher) CancelOrder(orderID int64, driverID *int64) {
+	m.CancelOrderWithReason(orderID, driverID, "")
+}
+
+func (m *Matcher) CancelOrderWithReason(orderID int64, driverID *int64, reason string) {
 	if orderID <= 0 {
 		return
+	}
+	cancelReason := strings.TrimSpace(reason)
+	if cancelReason == "" {
+		cancelReason = "Shop đã hủy đơn hàng"
 	}
 
 	var pendingDriverIDs []int64
@@ -1064,14 +1116,14 @@ func (m *Matcher) CancelOrder(orderID int64, driverID *int64) {
 			_ = m.hub.SendToDriver(pDriverID, ws.OfferStatusMessage{
 				Type:    "OFFER_EXPIRED",
 				OrderID: orderID,
-				Reason:  "Shop đã hủy đơn hàng",
+				Reason:  cancelReason,
 			})
 		}
 		if targetDriverID > 0 {
 			_ = m.hub.SendToDriver(targetDriverID, ws.OfferStatusMessage{
 				Type:    "ORDER_CANCELLED",
 				OrderID: orderID,
-				Reason:  "Shop đã hủy đơn hàng",
+				Reason:  cancelReason,
 			})
 		}
 	}

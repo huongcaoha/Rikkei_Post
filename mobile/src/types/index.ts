@@ -15,6 +15,9 @@ export interface AuthResponse extends UserInfo {
   accessToken: string | null;
   refreshToken?: string | null;
   tokenType: string;
+  driverAverageRating?: number;
+  driverRatingCount?: number;
+  maxActiveInstantOrdersPerDriver?: number;
 }
 
 export interface LoginRequest {
@@ -60,7 +63,19 @@ export interface Order {
   totalFee: number;
   codAmount: number;
   paymentParty: 'SENDER' | 'RECEIVER';
-  serviceType: 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT' | string;
+  serviceType: 'STANDARD' | 'EXPRESS' | 'ROAD_FREIGHT' | 'INSTANT' | string;
+  instantDriverId?: number;
+  instantDriverName?: string;
+  instantDriverPhone?: string;
+  instantDriverAvatarUrl?: string;
+  instantDriverVehiclePlate?: string;
+  instantDriverVehicleBrand?: string;
+  driverRating?: number;
+  driverRatingComment?: string;
+  driverRatedAt?: string;
+  driverRatingIsDefault?: boolean;
+  instantDriverAverageRating?: number;
+  instantDriverRatingCount?: number;
   pickupType?: 'DROP_OFF' | 'DOOR_PICKUP' | string;
   pickupFee?: number;
   routingCode: string;
@@ -92,6 +107,11 @@ export interface Order {
   pickupFeeCollectedAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RateInstantDriverRequest {
+  rating: number;
+  comment?: string;
 }
 
 export interface CreateOrderRequest {

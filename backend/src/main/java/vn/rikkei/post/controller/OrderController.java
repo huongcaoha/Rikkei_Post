@@ -14,6 +14,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import vn.rikkei.post.dto.common.ApiResponse;
+import vn.rikkei.post.dto.dispatch.DriverActiveOrdersResponse;
 import vn.rikkei.post.dto.order.*;
 import vn.rikkei.post.entity.MerchantAddress;
 import vn.rikkei.post.security.CustomUserDetails;
@@ -136,6 +137,15 @@ public class OrderController {
         return ResponseEntity.ok(ApiResponse.success(response, "Hủy đơn hàng thành công"));
     }
 
+    @PostMapping("/{trackingCode}/rate-driver")
+    public ResponseEntity<ApiResponse<OrderResponse>> rateInstantDriver(
+            @PathVariable String trackingCode,
+            @Valid @RequestBody RateInstantDriverRequest request,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        OrderResponse response = orderService.rateInstantDriver(trackingCode, request, userDetails);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đánh giá tài xế thành công"));
+    }
+
     @GetMapping("/instant-driver/history")
     @PreAuthorize("hasAnyRole('INSTANT_DRIVER', 'ADMIN')")
     public ResponseEntity<ApiResponse<Page<OrderResponse>>> getInstantDriverHistory(
@@ -172,5 +182,22 @@ public class OrderController {
                 .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
                 .header("Pragma", "no-cache")
                 .body(ApiResponse.success(active, "Đồng bộ đơn hàng đang thực hiện thành công"));
+    }
+
+    @GetMapping("/instant-driver/active-list")
+    @PreAuthorize("hasAnyRole('INSTANT_DRIVER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<DriverActiveOrdersResponse>> getActiveInstantDriverOrders(
+            @RequestParam(required = false) Long driverId,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        boolean isAdmin = userDetails != null && userDetails.getAuthorities() != null
+                && userDetails.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equalsIgnoreCase(a.getAuthority()));
+        Long targetDriverId = (isAdmin && driverId != null)
+                ? driverId
+                : (userDetails != null ? userDetails.getId() : null);
+        DriverActiveOrdersResponse activeList = orderService.getActiveInstantDriverOrders(targetDriverId);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+                .header("Pragma", "no-cache")
+                .body(ApiResponse.success(activeList, "Đồng bộ danh sách đơn Hỏa tốc đang thực hiện thành công"));
     }
 }

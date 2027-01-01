@@ -59,6 +59,12 @@ public class OrderResponse {
     private String instantDriverVehicleBrand;
     private Integer driverCancelCount;
     private String driverCancelReasons;
+    private Integer driverRating;
+    private String driverRatingComment;
+    private LocalDateTime driverRatedAt;
+    private Boolean driverRatingIsDefault;
+    private Double instantDriverAverageRating;
+    private Long instantDriverRatingCount;
 
     private String routingCode;
     private String currentStatus;

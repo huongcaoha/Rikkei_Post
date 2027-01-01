@@ -9,6 +9,7 @@ import {
   CreatePayOsTopupRequest,
   DemandHotspotZone,
   DispatchRouteResponse,
+  DriverActiveOrdersResponse,
   DriverCancelOrderResponse,
   DriverEarningsStatsResponse,
   DriverOrderHistoryItem,
@@ -401,6 +402,19 @@ export async function getActiveInstantDriverOrder(): Promise<DriverOrderHistoryI
     '/orders/instant-driver/active'
   );
   return res.data.data ?? null;
+}
+
+export async function getActiveInstantDriverOrders(): Promise<DriverActiveOrdersResponse> {
+  const res = await coreApiClient.get<ApiResponse<DriverActiveOrdersResponse>>(
+    '/orders/instant-driver/active-list'
+  );
+  return (
+    res.data.data ?? {
+      orders: [],
+      activeCount: 0,
+      maxActiveOrders: 1,
+    }
+  );
 }
 
 export async function cancelDriverOrder(

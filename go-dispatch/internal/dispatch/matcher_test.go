@@ -19,6 +19,7 @@ import (
 type mockBackendClient struct {
 	mu           sync.Mutex
 	eligMap      map[int64]bool
+	ratingsMap   map[int64]client.DriverRatingStats
 	eligCalls    []int64
 	assignErr    map[int64]error
 	assignCalls  []int64
@@ -40,6 +41,20 @@ func (m *mockBackendClient) CheckDriverEligibility(_ context.Context, driverID i
 		DriverID:           driverID,
 		RequiredCommission: shippingFee * 0.20,
 	}, nil
+}
+
+func (m *mockBackendClient) GetDriverRatings(_ context.Context, driverIDs []int64) (map[int64]client.DriverRatingStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[int64]client.DriverRatingStats, len(driverIDs))
+	for _, id := range driverIDs {
+		if st, ok := m.ratingsMap[id]; ok {
+			out[id] = st
+		} else {
+			out[id] = client.DriverRatingStats{DriverID: id, AverageRating: 5.0, RatingCount: 0}
+		}
+	}
+	return out, nil
 }
 
 func (m *mockBackendClient) AssignOrder(_ context.Context, orderID, driverID int64) (*client.InternalOrderDto, error) {
@@ -782,6 +797,10 @@ func (s *singleWinnerBackend) CheckDriverEligibility(ctx context.Context, driver
 	return s.inner.CheckDriverEligibility(ctx, driverID, shippingFee)
 }
 
+func (s *singleWinnerBackend) GetDriverRatings(ctx context.Context, driverIDs []int64) (map[int64]client.DriverRatingStats, error) {
+	return s.inner.GetDriverRatings(ctx, driverIDs)
+}
+
 func (s *singleWinnerBackend) AssignOrder(_ context.Context, orderID, driverID int64) (*client.InternalOrderDto, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -883,6 +902,14 @@ type cancelRaceBackend struct {
 
 func (b *cancelRaceBackend) CheckDriverEligibility(_ context.Context, driverID int64, shippingFee float64) (*client.DriverEligibilityResponse, error) {
 	return &client.DriverEligibilityResponse{Eligible: b.elig, DriverID: driverID, RequiredCommission: shippingFee * 0.2}, nil
+}
+
+func (b *cancelRaceBackend) GetDriverRatings(_ context.Context, driverIDs []int64) (map[int64]client.DriverRatingStats, error) {
+	out := make(map[int64]client.DriverRatingStats, len(driverIDs))
+	for _, id := range driverIDs {
+		out[id] = client.DriverRatingStats{DriverID: id, AverageRating: 5.0, RatingCount: 0}
+	}
+	return out, nil
 }
 
 func (b *cancelRaceBackend) AssignOrder(_ context.Context, orderID, driverID int64) (*client.InternalOrderDto, error) {
@@ -1156,5 +1183,70 @@ func TestMatcher_HandleDriverCancelledOrder_RequeuesAndLocksSixthCancel(t *testi
 	hub.mu.Unlock()
 	if !lockedNotified {
 		t.Fatalf("expected DRIVER_LOCKED WS notification sent to driver 81")
+	}
+}
+
+func TestMatcher_PrioritizesHighestAverageRatingDriverOverCloserLowerRatedDriver(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	// Driver 92 is VERY close (0.4 km away) with lower rating 4.2
+	// Driver 91 is farther (2.3 km away) with higher rating 5.0
+	// Driver 93 is 1.5 km away with 5.0 -> tie-break 5.0 by closer distance -> 93 first, then 91, then 92!
+	_ = store.UpdateDriverLocation(ctx, 92, 21.0315, 105.8542)
+	_ = store.UpdateDriverLocation(ctx, 91, 21.0490, 105.8542)
+	_ = store.UpdateDriverLocation(ctx, 93, 21.0420, 105.8542)
+
+	backend := &mockBackendClient{
+		eligMap: map[int64]bool{91: true, 92: true, 93: true},
+		ratingsMap: map[int64]client.DriverRatingStats{
+			91: {DriverID: 91, AverageRating: 5.0, RatingCount: 8},
+			92: {DriverID: 92, AverageRating: 4.2, RatingCount: 5},
+			93: {DriverID: 93, AverageRating: 5.0, RatingCount: 3},
+		},
+	}
+
+	var offeredOrder []int64
+	var mu sync.Mutex
+	var mPtr atomic.Pointer[Matcher]
+	hub := &mockHub{
+		connected: map[int64]bool{91: true, 92: true, 93: true},
+		onOffer: func(driverID int64, offer ws.OrderOfferMessage) {
+			mu.Lock()
+			offeredOrder = append(offeredOrder, driverID)
+			mu.Unlock()
+			if m := mPtr.Load(); m != nil {
+				// Reject 93, accept on 91 so we confirm priority 93 -> 91 (92 never reached ahead of 5.0 drivers!)
+				m.HandleOfferResponse(driverID, offer.OrderID, driverID == 91)
+			}
+		},
+	}
+
+	matcher := NewMatcher(store, backend, hub, 200*time.Millisecond)
+	matcher.SetRetryConfig(0, 5*time.Millisecond)
+	mPtr.Store(matcher)
+
+	order := sampleOrder()
+	order.OrderID = 940
+	res := matcher.DispatchOrder(ctx, order)
+	if !res.Assigned || res.DriverID != 91 {
+		t.Fatalf("expected driver 91 (5.0★) assigned after 93 (5.0★, closer) rejected, got %+v", res)
+	}
+	if len(offeredOrder) != 2 || offeredOrder[0] != 93 || offeredOrder[1] != 91 {
+		t.Fatalf("expected offer sequence [93, 91] sorted by rating DESC then distance ASC, got %v", offeredOrder)
+	}
+
+	// Cancel with explicit reason must forward custom reason to driver WS
+	matcher.CancelOrderWithReason(940, &res.DriverID, "CSKH hủy đơn theo yêu cầu khách hàng")
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	var sawCustomReason bool
+	for _, m := range hub.sent {
+		if st, ok := m.payload.(ws.OfferStatusMessage); ok && st.Type == "ORDER_CANCELLED" && st.Reason == "CSKH hủy đơn theo yêu cầu khách hàng" {
+			sawCustomReason = true
+		}
+	}
+	if !sawCustomReason {
+		t.Fatalf("expected ORDER_CANCELLED WS message carrying custom reason")
 	}
 }

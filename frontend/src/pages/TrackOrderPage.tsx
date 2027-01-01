@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Card, Input, Button, Timeline, Tag, Spin, message, Alert, Row, Col, Tooltip } from 'antd';
+import { Card, Input, Button, Timeline, Tag, Spin, message, Alert, Row, Col, Tooltip, Rate, Modal } from 'antd';
 import {
   Search,
   Package,
@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronUp,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
 import L from 'leaflet';
@@ -100,6 +101,10 @@ export const TrackOrderPage: React.FC = () => {
   const [showAllWaypoints, setShowAllWaypoints] = useState<boolean>(false);
   const [complaints, setComplaints] = useState<OrderComplaintItem[]>([]);
   const [complaintModalOpen, setComplaintModalOpen] = useState<boolean>(false);
+  const [rateModalOpen, setRateModalOpen] = useState<boolean>(false);
+  const [rateStars, setRateStars] = useState<number>(5);
+  const [rateComment, setRateComment] = useState<string>('');
+  const [submittingRating, setSubmittingRating] = useState<boolean>(false);
   const [instantLive, setInstantLive] = useState<{
     online: boolean;
     driverLat: number | null;
@@ -131,6 +136,38 @@ export const TrackOrderPage: React.FC = () => {
       }
     },
   });
+
+  const userRoles = user?.roles || [];
+  const canRateInstantDriver = Boolean(
+    order &&
+    order.serviceType === 'INSTANT' &&
+    order.currentStatus === 'DELIVERED' &&
+    order.instantDriverId &&
+    order.driverRatingIsDefault !== false &&
+    !order.driverRatedAt &&
+    (userRoles.includes('ROLE_ADMIN') ||
+      userRoles.includes('ROLE_SUPPORT') ||
+      (user?.id != null && order.merchantId === user.id))
+  );
+
+  const handleSubmitDriverRating = async () => {
+    if (!order) return;
+    setSubmittingRating(true);
+    try {
+      const updated = await orderApi.rateInstantDriver(order.trackingCode, {
+        rating: rateStars,
+        comment: rateComment.trim() || undefined,
+      });
+      setOrder(updated);
+      setRateModalOpen(false);
+      setRateComment('');
+      message.success(`Đã gửi đánh giá ${rateStars} sao cho tài xế!`);
+    } catch (err: any) {
+      message.error(err.response?.data?.message || 'Không thể gửi đánh giá tài xế!');
+    } finally {
+      setSubmittingRating(false);
+    }
+  };
 
   const handleSearch = async (codeToSearch?: string) => {
     const code = (codeToSearch || searchInput).trim();
@@ -720,12 +757,58 @@ export const TrackOrderPage: React.FC = () => {
                           <span> ({order.instantDriverVehicleBrand})</span>
                         )}
                       </div>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 bg-amber-100/80 border border-amber-300 px-2 py-0.5 rounded-full">
+                          <Star size={12} className="fill-amber-500 text-amber-500" />
+                          {(order.instantDriverAverageRating ?? 5).toFixed(1)}/5
+                        </span>
+                        <span className="text-[11px] text-gray-500">
+                          ({order.instantDriverRatingCount ?? 0} đơn hoàn tất)
+                        </span>
+                      </div>
                     </div>
                   </div>
                   <Tag color="blue" className="w-fit font-semibold">
                     {order.instantDispatchStatus || order.currentStatus}
                   </Tag>
                 </div>
+
+                {order.currentStatus === 'DELIVERED' && (
+                  <div className="mt-3 bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-gray-900">Đánh giá tài xế cho đơn Hỏa tốc này:</span>
+                        <Rate disabled value={order.driverRating ?? 5} />
+                        <Tag color={order.driverRatingIsDefault !== false ? 'gold' : 'green'} className="font-bold m-0">
+                          {order.driverRating ?? 5}/5 sao {order.driverRatingIsDefault !== false ? '(Mặc định 5★)' : '(Đã đánh giá)'}
+                        </Tag>
+                      </div>
+                      {order.driverRatingComment ? (
+                        <div className="text-xs text-gray-700">
+                          <strong>Ghi chú:</strong> {order.driverRatingComment}
+                        </div>
+                      ) : (
+                        <div className="text-xs text-amber-700">
+                          Nếu chưa đánh giá thủ công, hệ thống mặc định tính 5★ cho tài xế để ưu tiên điều phối đơn.
+                        </div>
+                      )}
+                    </div>
+                    {canRateInstantDriver && (
+                      <Button
+                        type="primary"
+                        icon={<Star size={14} />}
+                        onClick={() => {
+                          setRateStars(5);
+                          setRateComment('');
+                          setRateModalOpen(true);
+                        }}
+                        className="bg-amber-500 hover:bg-amber-600 border-amber-500 font-bold shrink-0"
+                      >
+                        Đánh giá tài xế
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1142,6 +1225,42 @@ export const TrackOrderPage: React.FC = () => {
             )}
           </Card>
         </div>
+      )}
+
+      {order && (
+        <Modal
+          title={`Đánh giá tài xế đơn [${order.trackingCode}]`}
+          open={rateModalOpen}
+          onCancel={() => {
+            setRateModalOpen(false);
+            setRateComment('');
+          }}
+          onOk={handleSubmitDriverRating}
+          confirmLoading={submittingRating}
+          okText="Gửi đánh giá"
+          cancelText="Hủy"
+        >
+          <div className="space-y-4 mt-2">
+            <div>
+              <div className="text-xs font-semibold text-gray-700 mb-1.5">Số sao đánh giá (1 - 5 sao)</div>
+              <div className="flex items-center gap-3">
+                <Rate value={rateStars} onChange={(v) => setRateStars(v || 5)} />
+                <Tag color="gold" className="font-bold">{rateStars} / 5 sao</Tag>
+              </div>
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-gray-700 mb-1.5">Ghi chú đánh giá (tuỳ chọn)</div>
+              <Input.TextArea
+                rows={3}
+                value={rateComment}
+                onChange={(e) => setRateComment(e.target.value)}
+                placeholder="Nhận xét về thái độ, tốc độ giao nhận..."
+                maxLength={1000}
+                showCount
+              />
+            </div>
+          </div>
+        </Modal>
       )}
 
       {order && (

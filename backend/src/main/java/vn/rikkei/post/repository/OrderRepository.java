@@ -62,6 +62,17 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
 
     Optional<Order> findFirstByInstantDriverIdAndServiceTypeAndInstantDispatchStatusInOrderByCreatedAtDesc(
             Long instantDriverId, String serviceType, Collection<String> instantDispatchStatuses);
+
+    List<Order> findByInstantDriverIdAndServiceTypeAndInstantDispatchStatusInOrderByCreatedAtDesc(
+            Long instantDriverId, String serviceType, Collection<String> instantDispatchStatuses);
+
+    @Query("SELECT o.instantDriverId, AVG(COALESCE(o.driverRating, 5)), COUNT(o) " +
+           "FROM Order o " +
+           "WHERE o.serviceType = 'INSTANT' AND o.currentStatus = 'DELIVERED' " +
+           "AND o.instantDriverId IN :driverIds " +
+           "GROUP BY o.instantDriverId")
+    List<Object[]> getInstantDriverRatingStats(@Param("driverIds") Collection<Long> driverIds);
+
     boolean existsByTrackingCode(String trackingCode);
     long countByMerchantId(Long merchantId);
     long countByAssignedShipperIdAndCurrentStatus(Long shipperId, String status);

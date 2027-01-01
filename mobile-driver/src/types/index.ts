@@ -42,6 +42,9 @@ export interface AuthResponse {
   driverDailyCancelCount?: number;
   driverDailyCancelLimit?: number;
   driverCancelLockedUntil?: string | null;
+  driverAverageRating?: number;
+  driverRatingCount?: number;
+  maxActiveInstantOrdersPerDriver?: number;
 }
 
 export interface LoginRequest {
@@ -220,6 +223,14 @@ export interface ActiveInstantOrder {
   returningAt?: string;
   returnFeeAmount?: number;
   returnReason?: string;
+}
+
+export interface DriverActiveOrdersResponse {
+  orders: DriverOrderHistoryItem[];
+  activeCount: number;
+  maxActiveOrders: number;
+  averageRating?: number;
+  ratingCount?: number;
 }
 
 export interface InitiateReturnOrderRequest {

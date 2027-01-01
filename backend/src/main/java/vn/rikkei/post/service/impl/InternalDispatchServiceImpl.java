@@ -13,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.dto.dispatch.DriverCancelOrderRequest;
 import vn.rikkei.post.dto.dispatch.DriverCancelOrderResponse;
 import vn.rikkei.post.dto.dispatch.DriverEligibilityResponse;
+import vn.rikkei.post.dto.dispatch.DriverRatingSummary;
 import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.dispatch.InternalOrderStatusRequest;
 import vn.rikkei.post.dto.order.OrderResponse;
@@ -146,7 +147,42 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                     .build();
         }
 
-        if (orderRepository.existsByInstantDriverIdAndInstantDispatchStatusIn(driverId, ACTIVE_DRIVER_DISPATCH_STATUSES)) {
+        int maxActiveOrders = resolveMaxActiveOrdersPerDriver();
+        long activeOrderCount;
+        BigDecimal reservedActiveCashCommission = BigDecimal.ZERO;
+        if (maxActiveOrders <= 1) {
+            boolean hasActive = orderRepository.existsByInstantDriverIdAndInstantDispatchStatusIn(driverId, ACTIVE_DRIVER_DISPATCH_STATUSES);
+            activeOrderCount = hasActive ? 1L : 0L;
+        } else {
+            List<Order> activeOrders = orderRepository
+                    .findByInstantDriverIdAndServiceTypeAndInstantDispatchStatusInOrderByCreatedAtDesc(
+                            driverId, SERVICE_INSTANT, ACTIVE_DRIVER_DISPATCH_STATUSES);
+            List<Order> validActive = activeOrders != null
+                    ? activeOrders.stream()
+                            .filter(o -> !"DELIVERED".equalsIgnoreCase(o.getCurrentStatus())
+                                    && !"RETURNED".equalsIgnoreCase(o.getCurrentStatus())
+                                    && !"CANCELLED".equalsIgnoreCase(o.getCurrentStatus()))
+                            .toList()
+                    : List.of();
+            activeOrderCount = validActive.size();
+            for (Order ao : validActive) {
+                String pm = ao.getPaymentMethod() != null ? ao.getPaymentMethod().trim().toUpperCase() : "CASH";
+                if (!"ONLINE".equals(pm) && !"WALLET".equals(pm)) {
+                    BigDecimal activeComm = ao.getDriverCommissionAmount();
+                    if (activeComm == null || activeComm.compareTo(BigDecimal.ZERO) <= 0) {
+                        BigDecimal activeFee = ao.getShippingFee() != null ? ao.getShippingFee() : BigDecimal.ZERO;
+                        activeComm = activeFee.multiply(commissionRate).setScale(0, RoundingMode.HALF_UP);
+                    }
+                    reservedActiveCashCommission = reservedActiveCashCommission.add(activeComm);
+                }
+            }
+        }
+
+        DriverRatingSummary ratingSummary = getDriverRatings(List.of(driverId))
+                .getOrDefault(driverId, DriverRatingSummary.builder()
+                        .driverId(driverId).averageRating(5.0).ratingCount(0L).build());
+
+        if (activeOrderCount >= maxActiveOrders) {
             return DriverEligibilityResponse.builder()
                     .eligible(false)
                     .driverId(driverId)
@@ -155,7 +191,13 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                     .vehiclePlate(vehiclePlate)
                     .availableBalance(BigDecimal.ZERO)
                     .requiredCommission(requiredCommission)
-                    .reason("Tài xế đang thực hiện đơn Hỏa tốc khác")
+                    .activeOrderCount((int) activeOrderCount)
+                    .maxActiveOrders(maxActiveOrders)
+                    .averageRating(ratingSummary.getAverageRating())
+                    .ratingCount(ratingSummary.getRatingCount())
+                    .reason(maxActiveOrders <= 1
+                            ? "Tài xế đang thực hiện đơn Hỏa tốc khác"
+                            : "Tài xế đã đạt giới hạn tối đa " + maxActiveOrders + " đơn Hỏa tốc cùng lúc")
                     .build();
         }
 
@@ -163,7 +205,11 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .map(MerchantWallet::getAvailableBalance)
                 .orElse(BigDecimal.ZERO);
 
-        boolean sufficient = availableBalance.compareTo(requiredCommission) >= 0;
+        BigDecimal totalRequiredCommission = reservedActiveCashCommission.add(requiredCommission);
+        boolean sufficient = availableBalance.compareTo(totalRequiredCommission) >= 0;
+        String failReason = reservedActiveCashCommission.compareTo(BigDecimal.ZERO) > 0
+                ? "Số dư ví tài xế không đủ ký quỹ " + totalRequiredCommission + " đ (bao gồm " + reservedActiveCashCommission + " đ đơn đang chạy)"
+                : "Số dư ví tài xế không đủ tối thiểu 20% phí vận chuyển (" + requiredCommission + " đ)";
         return DriverEligibilityResponse.builder()
                 .eligible(sufficient)
                 .driverId(driverId)
@@ -171,11 +217,57 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .phoneNumber(driver.getPhoneNumber())
                 .vehiclePlate(vehiclePlate)
                 .availableBalance(availableBalance)
-                .requiredCommission(requiredCommission)
+                .requiredCommission(totalRequiredCommission)
                 .driverDailyCancelCount(dailyCancelCount)
                 .driverCancelLockedUntil(null)
-                .reason(sufficient ? "OK" : "Số dư ví tài xế không đủ tối thiểu 20% phí vận chuyển (" + requiredCommission + " đ)")
+                .activeOrderCount((int) activeOrderCount)
+                .maxActiveOrders(maxActiveOrders)
+                .averageRating(ratingSummary.getAverageRating())
+                .ratingCount(ratingSummary.getRatingCount())
+                .reason(sufficient ? "OK" : failReason)
                 .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, DriverRatingSummary> getDriverRatings(java.util.Collection<Long> driverIds) {
+        Map<Long, DriverRatingSummary> result = new LinkedHashMap<>();
+        if (driverIds == null || driverIds.isEmpty()) {
+            return result;
+        }
+        List<Long> validIds = driverIds.stream()
+                .filter(Objects::nonNull)
+                .filter(id -> id > 0)
+                .distinct()
+                .toList();
+        if (validIds.isEmpty()) {
+            return result;
+        }
+        for (Long id : validIds) {
+            result.put(id, DriverRatingSummary.builder()
+                    .driverId(id)
+                    .averageRating(5.0)
+                    .ratingCount(0L)
+                    .build());
+        }
+        List<Object[]> rows = orderRepository.getInstantDriverRatingStats(validIds);
+        if (rows != null) {
+            for (Object[] row : rows) {
+                if (row == null || row.length < 3 || row[0] == null) {
+                    continue;
+                }
+                Long dId = ((Number) row[0]).longValue();
+                double rawAvg = row[1] != null ? ((Number) row[1]).doubleValue() : 5.0;
+                double roundedAvg = Math.round(rawAvg * 100.0) / 100.0;
+                long count = row[2] != null ? ((Number) row[2]).longValue() : 0L;
+                result.put(dId, DriverRatingSummary.builder()
+                        .driverId(dId)
+                        .averageRating(roundedAvg)
+                        .ratingCount(count)
+                        .build());
+            }
+        }
+        return result;
     }
 
     @Override
@@ -557,6 +649,16 @@ public class InternalDispatchServiceImpl implements InternalDispatchService {
                 .filter(o -> !"CANCELLED".equalsIgnoreCase(o.getCurrentStatus()))
                 .map(this::mapToInternalDto)
                 .toList();
+    }
+
+    private int resolveMaxActiveOrdersPerDriver() {
+        if (instantPricingService != null) {
+            InstantPricingConfig cfg = instantPricingService.getActiveConfig();
+            if (cfg != null && cfg.getMaxActiveInstantOrdersPerDriver() != null && cfg.getMaxActiveInstantOrdersPerDriver() >= 1) {
+                return cfg.getMaxActiveInstantOrdersPerDriver();
+            }
+        }
+        return 1;
     }
 
     private BigDecimal resolveCommissionRate() {

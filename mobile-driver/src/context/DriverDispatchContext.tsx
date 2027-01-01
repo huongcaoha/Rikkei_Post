@@ -15,6 +15,7 @@ import {
   claimWaitingOrder,
   extractApiErrorMessage,
   getActiveInstantDriverOrder,
+  getActiveInstantDriverOrders,
   getDemandHotspots,
   getWaitingOrders,
 } from '../services/api';
@@ -26,9 +27,13 @@ import {
   stopBackgroundDispatchTracking,
 } from '../services/backgroundDispatchTask';
 import {
-  applyWsEventToActiveOrder,
+  applyWsEventToActiveOrders,
   isDriverCancelLockedNow,
   mapHistoryOrderToActiveOrder,
+  normalizeActiveOrdersState,
+  removeActiveOrderById,
+  resolveSelectedActiveOrder,
+  upsertActiveOrderList,
 } from '../services/driverAppHelpers';
 import {
   initialOfferState,
@@ -38,8 +43,8 @@ import {
 import { startOrderRingtone, stopOrderRingtone } from '../services/orderRingtone';
 import {
   getAccessToken,
-  getActiveOrder,
-  saveActiveOrder,
+  getActiveOrders,
+  saveActiveOrders,
 } from '../services/tokenStorage';
 import { driverWsClient, WsConnectionStatus } from '../services/wsClient';
 import { ActiveInstantOrder, DemandHotspotZone, DriverLocation, OrderOfferPayload, WaitingOrderSummary } from '../types';
@@ -58,6 +63,10 @@ interface DriverDispatchContextValue {
   location: DriverLocation;
   offerState: OfferState;
   activeOrder: ActiveInstantOrder | null;
+  activeOrders: ActiveInstantOrder[];
+  maxActiveOrders: number;
+  selectedActiveOrderId: number | null;
+  selectActiveOrder: (orderId: number) => void;
   waitingOrders: WaitingOrderSummary[];
   hotspots: DemandHotspotZone[];
   loadingWaitingOrders: boolean;
@@ -66,7 +75,8 @@ interface DriverDispatchContextValue {
   acceptCurrentOffer: () => void;
   rejectCurrentOffer: () => void;
   dismissOfferResult: () => void;
-  setActiveOrderState: (order: ActiveInstantOrder | null) => Promise<void>;
+  setActiveOrderState: (order: ActiveInstantOrder | null, targetOrderId?: number) => Promise<void>;
+  removeActiveOrder: (orderId: number) => Promise<void>;
   refreshLocationOnce: () => Promise<DriverLocation>;
   refreshWaitingOrders: (locOverride?: DriverLocation) => Promise<void>;
   syncActiveOrder: () => Promise<void>;
@@ -87,7 +97,11 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
   const toggleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [location, setLocation] = useState<DriverLocation>(DEFAULT_FALLBACK_LOCATION);
   const [offerState, dispatchOffer] = useReducer(offerReducer, initialOfferState);
-  const [activeOrder, setActiveOrder] = useState<ActiveInstantOrder | null>(null);
+  const [activeOrders, setActiveOrders] = useState<ActiveInstantOrder[]>([]);
+  const [selectedActiveOrderId, setSelectedActiveOrderId] = useState<number | null>(null);
+  const [maxActiveOrders, setMaxActiveOrders] = useState<number>(() =>
+    Math.max(1, Number(user?.maxActiveInstantOrdersPerDriver ?? 1) || 1)
+  );
   const [waitingOrders, setWaitingOrders] = useState<WaitingOrderSummary[]>([]);
   const [hotspots, setHotspots] = useState<DemandHotspotZone[]>([]);
   const [loadingWaitingOrders, setLoadingWaitingOrders] = useState(false);
@@ -95,6 +109,11 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
 
   const lastOfferRef = useRef<OrderOfferPayload | null>(null);
   lastOfferRef.current = offerState.offer;
+  const activeOrdersRef = useRef<ActiveInstantOrder[]>(activeOrders);
+  activeOrdersRef.current = activeOrders;
+  const selectedActiveOrderIdRef = useRef<number | null>(selectedActiveOrderId);
+  selectedActiveOrderIdRef.current = selectedActiveOrderId;
+  const activeOrder = resolveSelectedActiveOrder(activeOrders, selectedActiveOrderId);
   const activeOrderRef = useRef<ActiveInstantOrder | null>(activeOrder);
   activeOrderRef.current = activeOrder;
   const locationRef = useRef<DriverLocation>(location);
@@ -102,10 +121,20 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
   const isOnlineRef = useRef<boolean>(isOnline);
   isOnlineRef.current = isOnline;
 
-  // Hydrate persisted active order
   useEffect(() => {
-    getActiveOrder().then((saved) => {
-      if (saved) setActiveOrder(saved);
+    if (typeof user?.maxActiveInstantOrdersPerDriver === 'number' && user.maxActiveInstantOrdersPerDriver >= 1) {
+      setMaxActiveOrders(user.maxActiveInstantOrdersPerDriver);
+    }
+  }, [user?.maxActiveInstantOrdersPerDriver]);
+
+  // Hydrate persisted active orders
+  useEffect(() => {
+    getActiveOrders().then((saved) => {
+      if (saved.length > 0) {
+        activeOrdersRef.current = saved;
+        setActiveOrders(saved);
+        setSelectedActiveOrderId((prev) => resolveSelectedActiveOrder(saved, prev)?.orderId ?? null);
+      }
     });
   }, []);
 
@@ -126,14 +155,60 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
       void stopBackgroundDispatchTracking();
       driverWsClient.disconnect();
       dispatchOffer({ type: 'RESET' });
-      setActiveOrder(null);
+      activeOrdersRef.current = [];
+      setActiveOrders([]);
+      setSelectedActiveOrderId(null);
+      setMaxActiveOrders(1);
     }
   }, [isApprovedDriver]);
 
-  const setActiveOrderState = useCallback(async (order: ActiveInstantOrder | null) => {
-    setActiveOrder(order);
-    await saveActiveOrder(order);
+  const commitActiveOrders = useCallback(
+    async (nextOrders: ActiveInstantOrder[], preferredOrderId?: number | null) => {
+      activeOrdersRef.current = nextOrders;
+      setActiveOrders(nextOrders);
+      const nextSelected = resolveSelectedActiveOrder(
+        nextOrders,
+        preferredOrderId !== undefined ? preferredOrderId : selectedActiveOrderIdRef.current
+      );
+      const nextId = nextSelected?.orderId ?? null;
+      selectedActiveOrderIdRef.current = nextId;
+      setSelectedActiveOrderId(nextId);
+      await saveActiveOrders(nextOrders);
+    },
+    []
+  );
+
+  const selectActiveOrder = useCallback((orderId: number) => {
+    selectedActiveOrderIdRef.current = orderId;
+    setSelectedActiveOrderId(orderId);
   }, []);
+
+  const removeActiveOrder = useCallback(
+    async (orderId: number) => {
+      const next = removeActiveOrderById(activeOrdersRef.current, orderId);
+      await commitActiveOrders(next);
+    },
+    [commitActiveOrders]
+  );
+
+  const setActiveOrderState = useCallback(
+    async (order: ActiveInstantOrder | null, targetOrderId?: number) => {
+      if (order) {
+        const next = upsertActiveOrderList(activeOrdersRef.current, order);
+        await commitActiveOrders(next, order.orderId);
+        return;
+      }
+      const removeId =
+        targetOrderId ?? activeOrderRef.current?.orderId ?? selectedActiveOrderIdRef.current;
+      if (removeId != null) {
+        const next = removeActiveOrderById(activeOrdersRef.current, removeId);
+        await commitActiveOrders(next);
+      } else {
+        await commitActiveOrders([], null);
+      }
+    },
+    [commitActiveOrders]
+  );
 
   const forceOffline = useCallback(() => {
     if (toggleTimeoutRef.current) {
@@ -153,13 +228,21 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
   const syncActiveOrder = useCallback(async () => {
     if (!isApprovedDriver) return;
     try {
-      const serverOrder = await getActiveInstantDriverOrder();
-      const mapped = mapHistoryOrderToActiveOrder(serverOrder);
-      await setActiveOrderState(mapped);
+      const resp = await getActiveInstantDriverOrders();
+      const normalized = normalizeActiveOrdersState({ orders: resp.orders });
+      const serverMax = Math.max(1, Number(resp.maxActiveOrders ?? 1) || 1);
+      setMaxActiveOrders(serverMax);
+      await commitActiveOrders(normalized);
     } catch {
-      // Keep local activeOrder on transient offline error
+      try {
+        const serverOrder = await getActiveInstantDriverOrder();
+        const normalized = normalizeActiveOrdersState({ activeOrder: serverOrder });
+        await commitActiveOrders(normalized);
+      } catch {
+        // Keep local activeOrders on transient offline error
+      }
     }
-  }, [isApprovedDriver, setActiveOrderState]);
+  }, [isApprovedDriver, commitActiveOrders]);
 
   useEffect(() => {
     if (isApprovedDriver) {
@@ -405,8 +488,8 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         dispatchOffer({ type: 'EXPIRE', orderId: msg.orderId });
         void refreshWaitingOrders();
       } else if (msg.type === 'OFFER_CONFIRMED') {
-        const result = applyWsEventToActiveOrder(
-          activeOrderRef.current,
+        const result = applyWsEventToActiveOrders(
+          activeOrdersRef.current,
           msg,
           lastOfferRef.current
         );
@@ -418,12 +501,12 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
           });
         }
         if (result.changed && result.nextOrder) {
-          setActiveOrderState(result.nextOrder);
+          void commitActiveOrders(result.orders, result.nextOrder.orderId);
           setWaitingOrders((prev) => prev.filter((o) => o.orderId !== msg.orderId));
         }
       } else if (msg.type === 'DRIVER_LOCKED') {
         forceOffline();
-        void setActiveOrderState(null);
+        void syncActiveOrder();
         void refreshUser();
         Alert.alert(
           'Tài khoản tạm khóa đến hết ngày',
@@ -439,16 +522,16 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         if (lastOfferRef.current && lastOfferRef.current.orderId === msg.orderId) {
           dispatchOffer({ type: 'EXPIRE', orderId: msg.orderId });
         }
-        const result = applyWsEventToActiveOrder(
-          activeOrderRef.current,
+        const result = applyWsEventToActiveOrders(
+          activeOrdersRef.current,
           msg,
           lastOfferRef.current
         );
         if (result.changed) {
-          setActiveOrderState(null);
+          void commitActiveOrders(result.orders);
           Alert.alert(
             'Đơn hàng đã bị hủy',
-            result.cancelReason || 'Shop đã hủy đơn hàng này.'
+            result.cancelReason || 'Đơn hàng đã bị hủy bởi Shop hoặc Bộ phận hỗ trợ.'
           );
         }
         void refreshWaitingOrders();
@@ -459,7 +542,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
       unsubStatus();
       unsubMsg();
     };
-  }, [setActiveOrderState, refreshLocationOnce, refreshWaitingOrders, forceOffline, refreshUser]);
+  }, [commitActiveOrders, syncActiveOrder, refreshLocationOnce, refreshWaitingOrders, forceOffline, refreshUser]);
 
   // Ringtone + high-priority notification loop while an incoming ORDER_OFFER is active
   useEffect(() => {
@@ -646,6 +729,10 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         location,
         offerState,
         activeOrder,
+        activeOrders,
+        maxActiveOrders,
+        selectedActiveOrderId,
+        selectActiveOrder,
         waitingOrders,
         hotspots,
         loadingWaitingOrders,
@@ -655,6 +742,7 @@ export const DriverDispatchProvider: React.FC<{ children: React.ReactNode }> = (
         rejectCurrentOffer,
         dismissOfferResult,
         setActiveOrderState,
+        removeActiveOrder,
         refreshLocationOnce,
         refreshWaitingOrders,
         syncActiveOrder,

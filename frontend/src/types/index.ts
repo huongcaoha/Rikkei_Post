@@ -22,6 +22,9 @@ export interface User {
   assignedPostOfficeId?: number;
   postOfficeName?: string;
   roles: string[];
+  driverAverageRating?: number;
+  driverRatingCount?: number;
+  maxActiveInstantOrdersPerDriver?: number;
 }
 
 export interface AuthResponse {
@@ -37,6 +40,9 @@ export interface AuthResponse {
   assignedPostOfficeId?: number;
   postOfficeName?: string;
   roles: string[];
+  driverAverageRating?: number;
+  driverRatingCount?: number;
+  maxActiveInstantOrdersPerDriver?: number;
 }
 
 export interface Province {
@@ -113,6 +119,12 @@ export interface Order {
   instantDriverVehicleBrand?: string;
   driverCancelCount?: number;
   driverCancelReasons?: string;
+  driverRating?: number;
+  driverRatingComment?: string;
+  driverRatedAt?: string;
+  driverRatingIsDefault?: boolean;
+  instantDriverAverageRating?: number;
+  instantDriverRatingCount?: number;
   instantDispatchStatus?:
     | 'SEARCHING'
     | 'WAITING_DRIVER'
@@ -1489,8 +1501,14 @@ export interface InstantPricingConfig {
   pricePerKm: number;
   minFare: number;
   driverCommissionRate: number;
+  maxActiveInstantOrdersPerDriver?: number;
   isActive: boolean;
   updatedAt?: string;
+}
+
+export interface RateInstantDriverRequest {
+  rating: number;
+  comment?: string;
 }
 
 export interface PricingSurgeRule {

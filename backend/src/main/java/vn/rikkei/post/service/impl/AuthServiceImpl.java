@@ -25,6 +25,7 @@ import vn.rikkei.post.entity.Role;
 import vn.rikkei.post.entity.User;
 import vn.rikkei.post.exception.ResourceNotFoundException;
 import vn.rikkei.post.repository.EmployeeProfileRepository;
+import vn.rikkei.post.repository.OrderRepository;
 import vn.rikkei.post.repository.RefreshTokenRepository;
 import vn.rikkei.post.repository.RoleRepository;
 import vn.rikkei.post.repository.UserRepository;
@@ -32,6 +33,7 @@ import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.security.JwtTokenProvider;
 import vn.rikkei.post.service.AuthService;
 import vn.rikkei.post.service.EmailService;
+import vn.rikkei.post.service.InstantPricingService;
 import vn.rikkei.post.util.DriverCancelLimitUtils;
 
 import java.security.SecureRandom;
@@ -58,6 +60,12 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired(required = false)
     private EmployeeProfileRepository employeeProfileRepository;
+
+    @Autowired(required = false)
+    private OrderRepository orderRepository;
+
+    @Autowired(required = false)
+    private InstantPricingService instantPricingService;
 
     @Value("${oauth2.github.client-id:Ov23li7ujz4ZyEXugVa5}")
     private String githubClientId;
@@ -566,6 +574,22 @@ public class AuthServiceImpl implements AuthService {
     private AuthResponse buildUserAuthResponse(User user, String accessToken, String refreshToken, Set<String> roles) {
         LocalDate today = LocalDate.now();
         LocalDateTime now = LocalDateTime.now();
+        Double avgRating = null;
+        Long ratingCount = null;
+        Integer maxActiveOrders = null;
+        if (roles != null && roles.contains("ROLE_INSTANT_DRIVER")) {
+            avgRating = 5.0;
+            ratingCount = 0L;
+            maxActiveOrders = resolveMaxActiveOrders();
+            if (orderRepository != null && user.getId() != null) {
+                List<Object[]> rows = orderRepository.getInstantDriverRatingStats(List.of(user.getId()));
+                if (rows != null && !rows.isEmpty() && rows.get(0) != null && rows.get(0).length >= 3) {
+                    double raw = rows.get(0)[1] != null ? ((Number) rows.get(0)[1]).doubleValue() : 5.0;
+                    avgRating = Math.round(raw * 100.0) / 100.0;
+                    ratingCount = rows.get(0)[2] != null ? ((Number) rows.get(0)[2]).longValue() : 0L;
+                }
+            }
+        }
         return AuthResponse.builder()
                 .accessToken(accessToken)
                 .refreshToken(refreshToken)
@@ -585,7 +609,20 @@ public class AuthServiceImpl implements AuthService {
                 .driverDailyCancelCount(DriverCancelLimitUtils.getEffectiveDailyCancelCount(user, today, now))
                 .driverDailyCancelLimit(DriverCancelLimitUtils.MAX_DAILY_DRIVER_CANCELS)
                 .driverCancelLockedUntil(DriverCancelLimitUtils.isDriverLocked(user, now) ? user.getDriverCancelLockedUntil() : null)
+                .driverAverageRating(avgRating)
+                .driverRatingCount(ratingCount)
+                .maxActiveInstantOrdersPerDriver(maxActiveOrders)
                 .build();
+    }
+
+    private int resolveMaxActiveOrders() {
+        if (instantPricingService != null) {
+            var cfg = instantPricingService.getActiveConfig();
+            if (cfg != null && cfg.getMaxActiveInstantOrdersPerDriver() != null && cfg.getMaxActiveInstantOrdersPerDriver() >= 1) {
+                return cfg.getMaxActiveInstantOrdersPerDriver();
+            }
+        }
+        return 1;
     }
 
     @Override
@@ -601,23 +638,6 @@ public class AuthServiceImpl implements AuthService {
         }
 
         Set<String> roles = user.getRoles().stream().map(Role::getRoleName).collect(Collectors.toSet());
-
-        return AuthResponse.builder()
-                .userId(user.getId())
-                .username(user.getUsername())
-                .fullName(user.getFullName())
-                .phoneNumber(user.getPhoneNumber())
-                .email(user.getEmail())
-                .managedProvinceId(user.getManagedProvinceId())
-                .managedProvinceName(user.getManagedProvinceName())
-                .assignedPostOfficeId(user.getAssignedPostOfficeId())
-                .postOfficeName(user.getPostOfficeName())
-                .approvalStatus(user.getApprovalStatus() != null ? user.getApprovalStatus() : "APPROVED")
-                .avatarUrl(user.getAvatarUrl())
-                .roles(roles)
-                .driverDailyCancelCount(DriverCancelLimitUtils.getEffectiveDailyCancelCount(user, today, now))
-                .driverDailyCancelLimit(DriverCancelLimitUtils.MAX_DAILY_DRIVER_CANCELS)
-                .driverCancelLockedUntil(DriverCancelLimitUtils.isDriverLocked(user, now) ? user.getDriverCancelLockedUntil() : null)
-                .build();
+        return buildUserAuthResponse(user, null, null, roles);
     }
 }

@@ -34,6 +34,10 @@ func (s *stubBackend) CheckDriverEligibility(_ context.Context, _ int64, _ float
 	return &client.DriverEligibilityResponse{Eligible: true}, nil
 }
 
+func (s *stubBackend) GetDriverRatings(_ context.Context, _ []int64) (map[int64]client.DriverRatingStats, error) {
+	return map[int64]client.DriverRatingStats{}, nil
+}
+
 func (s *stubBackend) AssignOrder(_ context.Context, orderID, driverID int64) (*client.InternalOrderDto, error) {
 	return &client.InternalOrderDto{OrderID: orderID, InstantDriverID: &driverID}, nil
 }
@@ -69,6 +73,7 @@ type stubDispatcher struct {
 	called       chan client.InternalOrderDto
 	cancelOrder  int64
 	cancelDriver *int64
+	cancelReason string
 	cancelCalled bool
 }
 
@@ -80,9 +85,14 @@ func (d *stubDispatcher) DispatchOrder(_ context.Context, order client.InternalO
 }
 
 func (d *stubDispatcher) CancelOrder(orderID int64, driverID *int64) {
+	d.CancelOrderWithReason(orderID, driverID, "")
+}
+
+func (d *stubDispatcher) CancelOrderWithReason(orderID int64, driverID *int64, reason string) {
 	d.cancelCalled = true
 	d.cancelOrder = orderID
 	d.cancelDriver = driverID
+	d.cancelReason = reason
 }
 
 func (d *stubDispatcher) HandleDriverCancelledOrder(_ int64, _ int64, _ *client.DriverCancelOrderResponse) {
@@ -363,8 +373,8 @@ func TestHTTP_InternalCancelOrder(t *testing.T) {
 		t.Fatalf("expected 401 without internal secret, got %d", unauthW.Code)
 	}
 
-	// Valid secret with driverId
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/internal/dispatch/orders/101/cancel", bytes.NewBufferString(`{"driverId":12}`))
+	// Valid secret with driverId + reason
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/internal/dispatch/orders/101/cancel", bytes.NewBufferString(`{"driverId":12,"reason":"CSKH hủy khẩn cấp"}`))
 	req.Header.Set("X-Internal-Secret", testInternalSecret)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -372,8 +382,8 @@ func TestHTTP_InternalCancelOrder(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d (%s)", w.Code, w.Body.String())
 	}
-	if !disp.cancelCalled || disp.cancelOrder != 101 || disp.cancelDriver == nil || *disp.cancelDriver != 12 {
-		t.Fatalf("expected CancelOrder(101, 12), got called=%v order=%d driver=%v", disp.cancelCalled, disp.cancelOrder, disp.cancelDriver)
+	if !disp.cancelCalled || disp.cancelOrder != 101 || disp.cancelDriver == nil || *disp.cancelDriver != 12 || disp.cancelReason != "CSKH hủy khẩn cấp" {
+		t.Fatalf("expected CancelOrderWithReason(101, 12, custom reason), got called=%v order=%d driver=%v reason=%q", disp.cancelCalled, disp.cancelOrder, disp.cancelDriver, disp.cancelReason)
 	}
 
 	// Valid secret with empty body

@@ -1,22 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MapPin, Phone, QrCode, Truck } from 'lucide-react-native';
+import { MapPin, Phone, QrCode, Star, Truck } from 'lucide-react-native';
 import { orderApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { Order, OrderTrackingLog } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { StatusBadge } from '../../components/StatusBadge';
 import { computeShopNetWalletCredit, formatVnd } from '../../services/cashCalculator';
+import {
+  canRateInstantDriverOrder,
+  getEffectiveInstantRatingDisplay,
+  validateRatingInput,
+} from '../../utils/instantRating';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function OrderDetailScreen() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
   const [timeline, setTimeline] = useState<OrderTrackingLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ratingValue, setRatingValue] = useState<number>(5);
+  const [ratingComment, setRatingComment] = useState<string>('');
+  const [submittingRating, setSubmittingRating] = useState<boolean>(false);
 
   useEffect(() => {
     if (!code) return;
@@ -31,6 +41,26 @@ export default function OrderDetailScreen() {
       })
       .finally(() => setLoading(false));
   }, [code]);
+
+  const handleSubmitRating = async () => {
+    if (!order || submittingRating) return;
+    try {
+      const validated = validateRatingInput(ratingValue, ratingComment);
+      setSubmittingRating(true);
+      const updated = await orderApi.rateInstantDriver(order.trackingCode, validated);
+      setOrder(updated);
+      setRatingComment('');
+      Alert.alert('Cảm ơn đánh giá!', `Đã ghi nhận ${validated.rating} sao cho tài xế.`);
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Không thể gửi đánh giá tài xế. Vui lòng thử lại.';
+      Alert.alert('Không thể gửi đánh giá', msg);
+    } finally {
+      setSubmittingRating(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -121,6 +151,108 @@ export default function OrderDetailScreen() {
         </View>
       </View>
 
+      {order.serviceType === 'INSTANT' && order.instantDriverId ? (
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.sectionTitle}>Tài xế Hỏa tốc &amp; Đánh giá</Text>
+            <View style={styles.avgRatingPill}>
+              <Star size={12} color="#D97706" fill="#F59E0B" />
+              <Text style={styles.avgRatingText}>
+                {getEffectiveInstantRatingDisplay(order).averageRating.toFixed(1)}/5 (
+                {getEffectiveInstantRatingDisplay(order).ratingCount} đơn)
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.bold}>
+            {order.instantDriverName || `Tài xế #${order.instantDriverId}`}
+            {order.instantDriverPhone ? ` • ${order.instantDriverPhone}` : ''}
+          </Text>
+          {(order.instantDriverVehiclePlate || order.instantDriverVehicleBrand) ? (
+            <Text style={styles.sub}>
+              Xe: {order.instantDriverVehiclePlate || '—'}
+              {order.instantDriverVehicleBrand ? ` (${order.instantDriverVehicleBrand})` : ''}
+            </Text>
+          ) : null}
+
+          {order.currentStatus === 'DELIVERED' ? (
+            <View style={styles.ratingBox}>
+              {(() => {
+                const ratingDisplay = getEffectiveInstantRatingDisplay(order);
+                const canRate = canRateInstantDriverOrder(order, user?.userId, user?.roles);
+                return (
+                  <>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.ratingTitle}>
+                        Đánh giá đơn này: {ratingDisplay.rating}/5 sao
+                      </Text>
+                      <Text
+                        style={[
+                          styles.ratingStatusTag,
+                          ratingDisplay.isDefault ? styles.ratingDefaultTag : styles.ratingDoneTag,
+                        ]}
+                      >
+                        {ratingDisplay.isDefault ? 'Mặc định 5★' : 'Đã đánh giá'}
+                      </Text>
+                    </View>
+                    {order.driverRatingComment ? (
+                      <Text style={styles.ratingCommentText}>
+                        Ghi chú: {order.driverRatingComment}
+                      </Text>
+                    ) : (
+                      <Text style={styles.ratingHelper}>
+                        Mặc định hệ thống chấm 5★ cho tài xế nếu không đánh giá thủ công. Tài xế điểm cao sẽ được ưu tiên nhận đơn trước.
+                      </Text>
+                    )}
+
+                    {canRate ? (
+                      <View style={styles.ratingForm}>
+                        <View style={styles.starsRow}>
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <TouchableOpacity
+                              key={star}
+                              onPress={() => setRatingValue(star)}
+                              style={styles.starBtn}
+                            >
+                              <Star
+                                size={26}
+                                color={star <= ratingValue ? '#D97706' : '#CBD5E1'}
+                                fill={star <= ratingValue ? '#F59E0B' : 'transparent'}
+                              />
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                        <TextInput
+                          style={styles.ratingInput}
+                          value={ratingComment}
+                          onChangeText={setRatingComment}
+                          placeholder="Ghi chú đánh giá tài xế (thái độ, tốc độ...)"
+                          placeholderTextColor={COLORS.textLight}
+                          multiline
+                          maxLength={1000}
+                        />
+                        <TouchableOpacity
+                          style={[styles.ratingSubmitBtn, submittingRating && { opacity: 0.65 }]}
+                          onPress={handleSubmitRating}
+                          disabled={submittingRating}
+                        >
+                          {submittingRating ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Text style={styles.ratingSubmitText}>
+                              Gửi đánh giá ({ratingValue} sao)
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
+                  </>
+                );
+              })()}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
       {(order.podPhotoUrl || order.podSignatureUrl) && (
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Bằng chứng giao hàng (POD)</Text>
@@ -171,4 +303,59 @@ const styles = StyleSheet.create({
   sigImg: { width: '100%', height: 110, backgroundColor: '#F8FAFC', borderRadius: RADIUS.sm },
   logRow: { flexDirection: 'row', gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   time: { fontSize: 10, color: COLORS.textLight, marginTop: 2 },
+  avgRatingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEF3C7',
+    borderColor: '#FDE68A',
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  avgRatingText: { fontSize: 11, fontWeight: '800', color: '#B45309' },
+  ratingBox: {
+    marginTop: 6,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    gap: 6,
+  },
+  ratingTitle: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  ratingStatusTag: {
+    fontSize: 10,
+    fontWeight: '800',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    overflow: 'hidden',
+  },
+  ratingDefaultTag: { backgroundColor: '#FEF3C7', color: '#B45309' },
+  ratingDoneTag: { backgroundColor: '#DCFCE7', color: '#15803D' },
+  ratingCommentText: { fontSize: 12, color: COLORS.text },
+  ratingHelper: { fontSize: 11, color: COLORS.textMuted, lineHeight: 16 },
+  ratingForm: { marginTop: 4, gap: 8 },
+  starsRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  starBtn: { padding: 4 },
+  ratingInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    minHeight: 62,
+    textAlignVertical: 'top',
+    fontSize: 12,
+    color: COLORS.text,
+    backgroundColor: '#F8FAFC',
+  },
+  ratingSubmitBtn: {
+    backgroundColor: '#D97706',
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ratingSubmitText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
 });

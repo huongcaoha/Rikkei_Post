@@ -987,3 +987,133 @@ export function computeBarHeightRatio(value: number, maxValue: number): number {
   }
   return Math.min(1, Math.max(0.06, value / maxValue));
 }
+
+// ============================================================================
+// Multi-Order Active Dispatch Helpers
+// ============================================================================
+
+export function canDriverClaimAdditionalOrder(
+  activeCount: number,
+  maxActiveOrders?: number | null
+): boolean {
+  const limit = Math.max(1, Number(maxActiveOrders ?? 1) || 1);
+  return activeCount < limit;
+}
+
+export function upsertActiveOrderList(
+  orders: ActiveInstantOrder[],
+  incoming: ActiveInstantOrder | null | undefined
+): ActiveInstantOrder[] {
+  if (!incoming || typeof incoming.orderId !== 'number') {
+    return orders;
+  }
+  const idx = orders.findIndex((o) => o.orderId === incoming.orderId);
+  if (idx === -1) {
+    return [...orders, incoming];
+  }
+  const copy = [...orders];
+  copy[idx] = incoming;
+  return copy;
+}
+
+export function removeActiveOrderById(
+  orders: ActiveInstantOrder[],
+  orderId?: number | null
+): ActiveInstantOrder[] {
+  if (typeof orderId !== 'number') {
+    return orders;
+  }
+  return orders.filter((o) => o.orderId !== orderId);
+}
+
+export function resolveSelectedActiveOrder(
+  orders: ActiveInstantOrder[],
+  selectedOrderId?: number | null
+): ActiveInstantOrder | null {
+  if (!orders || orders.length === 0) return null;
+  if (typeof selectedOrderId === 'number') {
+    const matched = orders.find((o) => o.orderId === selectedOrderId);
+    if (matched) return matched;
+  }
+  return orders[0] ?? null;
+}
+
+export function normalizeActiveOrdersState(payload: {
+  orders?: DriverOrderHistoryItem[] | null;
+  activeOrder?: DriverOrderHistoryItem | null;
+}): ActiveInstantOrder[] {
+  const list = Array.isArray(payload.orders) ? payload.orders : [];
+  const rawItems =
+    list.length > 0 ? list : payload.activeOrder ? [payload.activeOrder] : [];
+  const result: ActiveInstantOrder[] = [];
+  const seenIds = new Set<number>();
+
+  for (const item of rawItems) {
+    const mapped = mapHistoryOrderToActiveOrder(item);
+    if (mapped && !seenIds.has(mapped.orderId)) {
+      seenIds.add(mapped.orderId);
+      result.push(mapped);
+    }
+  }
+  return result;
+}
+
+export interface MultiOrderWsApplyResult {
+  orders: ActiveInstantOrder[];
+  changed: boolean;
+  cancelledOrderId?: number;
+  cancelReason?: string;
+  nextOrder: ActiveInstantOrder | null;
+}
+
+export function applyWsEventToActiveOrders(
+  current: ActiveInstantOrder[],
+  msg: Partial<WsIncomingMessage> & {
+    type?: string;
+    event?: string;
+    orderId?: number;
+    reason?: string;
+    order?: OrderOfferPayload | Record<string, unknown>;
+  },
+  lastOffer?: OrderOfferPayload | null
+): MultiOrderWsApplyResult {
+  const kind = String(msg.type || msg.event || '').toUpperCase();
+  if (kind === 'ORDER_CANCELLED') {
+    const targetId = typeof msg.orderId === 'number' ? msg.orderId : undefined;
+    const matched = targetId != null ? current.find((o) => o.orderId === targetId) : undefined;
+    if (!matched) {
+      return { orders: current, changed: false, nextOrder: null };
+    }
+    const nextOrders = removeActiveOrderById(current, targetId);
+    const singleCheck = applyWsEventToActiveOrder(
+      matched,
+      { ...msg, type: 'ORDER_CANCELLED' } as WsIncomingMessage,
+      lastOffer
+    );
+    return {
+      orders: nextOrders,
+      changed: true,
+      cancelledOrderId: targetId,
+      cancelReason: singleCheck.cancelReason || msg.reason || 'Đơn hàng đã bị hủy.',
+      nextOrder: null,
+    };
+  }
+
+  if (kind === 'OFFER_CONFIRMED') {
+    const singleRes = applyWsEventToActiveOrder(
+      null,
+      { ...msg, type: 'OFFER_CONFIRMED' } as WsIncomingMessage,
+      lastOffer
+    );
+    if (!singleRes.changed || !singleRes.nextOrder) {
+      return { orders: current, changed: false, nextOrder: null };
+    }
+    return {
+      orders: upsertActiveOrderList(current, singleRes.nextOrder),
+      changed: true,
+      nextOrder: singleRes.nextOrder,
+    };
+  }
+
+  return { orders: current, changed: false, nextOrder: null };
+}

@@ -25,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.exception.ResourceNotFoundException;
 import vn.rikkei.post.dto.ai.PredictEtaRequest;
 import vn.rikkei.post.dto.ai.PredictEtaResponse;
+import vn.rikkei.post.dto.dispatch.DriverActiveOrdersResponse;
 import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.order.*;
 import vn.rikkei.post.dto.pricing.CalculatePriceRequest;
@@ -34,6 +35,7 @@ import vn.rikkei.post.dto.pricing.PriceEstimateResponse;
 import vn.rikkei.post.entity.EmployeeFaceProfile;
 import vn.rikkei.post.entity.EmployeeProfile;
 import vn.rikkei.post.entity.DeliveryRoute;
+import vn.rikkei.post.entity.InstantPricingConfig;
 import vn.rikkei.post.entity.MerchantAddress;
 import vn.rikkei.post.entity.Order;
 import vn.rikkei.post.entity.OrderTrackingLog;
@@ -999,7 +1001,7 @@ public class OrderServiceImpl implements OrderService {
             return orderRepository.findAll();
         }
 
-        if (hasAnyRole(user, ROLE_ADMIN)) {
+        if (hasAnyRole(user, ROLE_ADMIN, "ROLE_SUPPORT")) {
             return orderRepository.findAll();
         }
         if (hasAnyRole(user, ROLE_BRANCH_MANAGER) && user.getManagedProvinceId() != null) {
@@ -1457,6 +1459,28 @@ public class OrderServiceImpl implements OrderService {
             }
         }
 
+        Double driverAvgRating = null;
+        Long driverRatingCount = null;
+        if ("INSTANT".equalsIgnoreCase(order.getServiceType()) && order.getInstantDriverId() != null) {
+            double[] stats = resolveDriverRatingStats(order.getInstantDriverId());
+            driverAvgRating = stats[0];
+            driverRatingCount = (long) stats[1];
+        }
+
+        boolean isDeliveredInstant = "INSTANT".equalsIgnoreCase(order.getServiceType())
+                && STATUS_DELIVERED.equalsIgnoreCase(order.getCurrentStatus());
+        Integer effectiveRating = order.getDriverRating();
+        Boolean ratingIsDefault = null;
+        if (isDeliveredInstant) {
+            if (order.getDriverRatedAt() != null && order.getDriverRating() != null) {
+                effectiveRating = order.getDriverRating();
+                ratingIsDefault = Boolean.FALSE;
+            } else {
+                effectiveRating = 5;
+                ratingIsDefault = Boolean.TRUE;
+            }
+        }
+
         return OrderResponse.builder()
                 .id(order.getId())
                 .trackingCode(order.getTrackingCode())
@@ -1502,6 +1526,12 @@ public class OrderServiceImpl implements OrderService {
                 .instantDriverVehicleBrand(instantDriverVehicleBrand)
                 .driverCancelCount(order.getDriverCancelCount() != null ? order.getDriverCancelCount() : 0)
                 .driverCancelReasons(order.getDriverCancelReasons())
+                .driverRating(effectiveRating)
+                .driverRatingComment(order.getDriverRatingComment())
+                .driverRatedAt(order.getDriverRatedAt())
+                .driverRatingIsDefault(ratingIsDefault)
+                .instantDriverAverageRating(driverAvgRating)
+                .instantDriverRatingCount(driverRatingCount)
                 .routingCode(order.getRoutingCode())
                 .currentStatus(order.getCurrentStatus())
                 .deliveryAttempts(order.getDeliveryAttempts())
@@ -1604,15 +1634,32 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public OrderResponse cancelOrder(String trackingCode, String reason, CustomUserDetails currentUser) {
-        boolean isAdmin = currentUser != null && currentUser.getAuthorities() != null
-                && currentUser.getAuthorities().stream().anyMatch(a -> ROLE_ADMIN.equalsIgnoreCase(a.getAuthority()));
+        boolean isAdmin = hasAuthority(currentUser, ROLE_ADMIN);
+        boolean isSupport = hasAuthority(currentUser, "ROLE_SUPPORT");
         Long callerId = currentUser != null ? currentUser.getId() : null;
-        return cancelOrderForMerchant(trackingCode, reason, callerId, isAdmin);
+        String actorLabel = isAdmin
+                ? "Quản trị viên (Admin)"
+                : (isSupport ? "Nhân viên Hỗ trợ (CSKH)" : null);
+        return executeCancelOrder(trackingCode, reason, callerId, isAdmin || isSupport, actorLabel);
     }
 
     @Override
     @Transactional
     public OrderResponse cancelOrderForMerchant(String trackingCode, String reason, Long merchantId, boolean isAdmin) {
+        return executeCancelOrder(trackingCode, reason, merchantId, isAdmin, isAdmin ? "Quản trị viên (Admin)" : null);
+    }
+
+    private boolean hasAuthority(CustomUserDetails user, String roleName) {
+        return user != null && user.getAuthorities() != null
+                && user.getAuthorities().stream().anyMatch(a -> roleName.equalsIgnoreCase(a.getAuthority()));
+    }
+
+    private OrderResponse executeCancelOrder(
+            String trackingCode,
+            String reason,
+            Long actorId,
+            boolean isPrivilegedStaff,
+            String staffActorLabel) {
         String cleanCode = TrackingCodeUtil.normalize(trackingCode);
         if (cleanCode.isBlank()) {
             throw new IllegalArgumentException("Mã vận đơn không hợp lệ!");
@@ -1622,7 +1669,7 @@ public class OrderServiceImpl implements OrderService {
                 .or(() -> orderRepository.findByTrackingCode(cleanCode))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với mã: " + cleanCode));
 
-        if (!isAdmin && merchantId != null && !Objects.equals(order.getMerchantId(), merchantId)) {
+        if (!isPrivilegedStaff && actorId != null && !Objects.equals(order.getMerchantId(), actorId)) {
             throw new AccessDeniedException("Bạn không có quyền hủy đơn hàng của Shop khác!");
         }
 
@@ -1636,28 +1683,35 @@ public class OrderServiceImpl implements OrderService {
                     "Đơn hàng [" + cleanCode + "] đang ở trạng thái cuối (" + currentStatus + "), không thể hủy!"
             );
         }
-        if (!STATUS_CREATED.equals(currentStatus)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Không thể hủy đơn hàng từ trạng thái Đã lấy hàng (PICKED_UP) trở đi! Trạng thái hiện tại: " + currentStatus
-            );
-        }
 
         boolean isInstant = "INSTANT".equalsIgnoreCase(order.getServiceType());
-        if (isInstant) {
-            String dispatchStatus = order.getInstantDispatchStatus() != null
-                    ? order.getInstantDispatchStatus().trim().toUpperCase()
-                    : "SEARCHING";
-            if (!Set.of("SEARCHING", "WAITING_DRIVER", "NO_DRIVER", "ASSIGNED").contains(dispatchStatus)) {
+        if (!isPrivilegedStaff || !isInstant) {
+            if (!STATUS_CREATED.equals(currentStatus)) {
                 throw new ResponseStatusException(
                         HttpStatus.CONFLICT,
-                        "Không thể hủy đơn Hỏa tốc từ trạng thái [" + dispatchStatus + "] trở đi!"
+                        "Không thể hủy đơn hàng từ trạng thái Đã lấy hàng (PICKED_UP) trở đi! Trạng thái hiện tại: " + currentStatus
                 );
+            }
+            if (isInstant) {
+                String dispatchStatus = order.getInstantDispatchStatus() != null
+                        ? order.getInstantDispatchStatus().trim().toUpperCase()
+                        : "SEARCHING";
+                if (!Set.of("SEARCHING", "WAITING_DRIVER", "NO_DRIVER", "ASSIGNED").contains(dispatchStatus)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Không thể hủy đơn Hỏa tốc từ trạng thái [" + dispatchStatus + "] trở đi!"
+                    );
+                }
             }
         }
 
         Long assignedDriverId = order.getInstantDriverId();
-        String cancelReason = (reason != null && !reason.isBlank()) ? reason.trim() : "Shop hủy đơn hàng";
+        String defaultActorName = staffActorLabel != null
+                ? staffActorLabel
+                : (order.getSenderName() != null ? order.getSenderName() : "Shop");
+        String cancelReason = (reason != null && !reason.isBlank())
+                ? reason.trim()
+                : (isPrivilegedStaff ? defaultActorName + " hủy đơn Hỏa tốc theo yêu cầu hỗ trợ khách hàng" : "Shop hủy đơn hàng");
 
         order.setCurrentStatus("CANCELLED");
         if (isInstant) {
@@ -1671,10 +1725,10 @@ public class OrderServiceImpl implements OrderService {
                 .locationType(isInstant ? "INSTANT_DISPATCH" : "POST_OFFICE")
                 .locationId(0L)
                 .locationName(isInstant ? "Hệ thống điều phối Hỏa tốc" : "Cổng thông tin Shop")
-                .description("Đơn hàng đã bị hủy. Lý do: " + cancelReason)
-                .actorId(merchantId)
-                .actorName(order.getSenderName() != null ? order.getSenderName() : "Shop")
-                .deviceInfo("WEB_CUSTOMER_PORTAL")
+                .description("Đơn hàng đã bị hủy bởi " + defaultActorName + ". Lý do: " + cancelReason)
+                .actorId(actorId)
+                .actorName(defaultActorName)
+                .deviceInfo(isPrivilegedStaff ? "SUPPORT_ADMIN_PORTAL" : "WEB_CUSTOMER_PORTAL")
                 .build());
 
         OrderResponse response = mapToResponse(savedOrder);
@@ -1682,35 +1736,38 @@ public class OrderServiceImpl implements OrderService {
             if (redisService != null) {
                 redisService.evictOrderCache(cleanCode);
             }
-            webSocketNotificationService.notifyOrderStatusUpdated(response, currentStatus,
-                    order.getSenderName() != null ? order.getSenderName() : "Shop", cancelReason);
+            webSocketNotificationService.notifyOrderStatusUpdated(response, currentStatus, defaultActorName, cancelReason);
         } catch (Exception e) {
             log.warn("Không thể gửi WebSocket hủy đơn #{}: {}", cleanCode, e.getMessage());
         }
 
         if (isInstant) {
+            String wsReason = isPrivilegedStaff ? (defaultActorName + " hủy đơn: " + cancelReason) : cancelReason;
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId);
+                        triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId, wsReason);
                     }
                 });
             } else {
-                triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId);
+                triggerGoDispatchCancelAsync(savedOrder.getId(), assignedDriverId, wsReason);
             }
         }
 
         return response;
     }
 
-    private void triggerGoDispatchCancelAsync(Long orderId, Long driverId) {
+    private void triggerGoDispatchCancelAsync(Long orderId, Long driverId, String reason) {
         if (goDispatchUrl == null || goDispatchUrl.isBlank() || orderId == null) {
             return;
         }
         Map<String, Object> body = new HashMap<>();
         if (driverId != null) {
             body.put("driverId", driverId);
+        }
+        if (reason != null && !reason.isBlank()) {
+            body.put("reason", reason);
         }
         CompletableFuture.runAsync(() -> {
             try {
@@ -1755,6 +1812,64 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    @Transactional
+    public OrderResponse rateInstantDriver(String trackingCode, RateInstantDriverRequest request, CustomUserDetails currentUser) {
+        String cleanCode = TrackingCodeUtil.normalize(trackingCode);
+        if (cleanCode.isBlank()) {
+            throw new IllegalArgumentException("Mã vận đơn không hợp lệ!");
+        }
+        if (request == null || request.getRating() == null || request.getRating() < 1 || request.getRating() > 5) {
+            throw new IllegalArgumentException("Số sao đánh giá phải nằm trong khoảng từ 1 đến 5!");
+        }
+
+        Order order = orderRepository.findByTrackingCodeForUpdate(cleanCode)
+                .or(() -> orderRepository.findByTrackingCode(cleanCode))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng với mã: " + cleanCode));
+
+        boolean isPrivileged = hasAuthority(currentUser, ROLE_ADMIN) || hasAuthority(currentUser, "ROLE_SUPPORT");
+        Long callerId = currentUser != null ? currentUser.getId() : null;
+        if (!isPrivileged && callerId != null && !Objects.equals(order.getMerchantId(), callerId)) {
+            throw new AccessDeniedException("Bạn không có quyền đánh giá tài xế cho đơn hàng này!");
+        }
+
+        if (!"INSTANT".equalsIgnoreCase(order.getServiceType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ áp dụng đánh giá tài xế cho đơn giao hàng Hỏa tốc!");
+        }
+        if (!STATUS_DELIVERED.equalsIgnoreCase(order.getCurrentStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ có thể đánh giá tài xế sau khi đơn Hỏa tốc đã giao thành công!");
+        }
+        if (order.getInstantDriverId() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đơn hàng này chưa có thông tin tài xế phụ trách!");
+        }
+        if (order.getDriverRatedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đơn hàng này đã được đánh giá tài xế trước đó!");
+        }
+
+        String trimmedComment = request.getComment() != null ? request.getComment().trim() : null;
+        if (trimmedComment != null && trimmedComment.isEmpty()) {
+            trimmedComment = null;
+        }
+        if (trimmedComment != null && trimmedComment.length() > 1000) {
+            trimmedComment = trimmedComment.substring(0, 1000);
+        }
+
+        order.setDriverRating(request.getRating());
+        order.setDriverRatingComment(trimmedComment);
+        order.setDriverRatedAt(LocalDateTime.now());
+        order.setDriverRatedByUserId(callerId);
+        Order saved = orderRepository.save(order);
+
+        if (redisService != null) {
+            try {
+                redisService.evictOrderCache(cleanCode);
+            } catch (Exception e) {
+                log.warn("Không thể xóa cache sau đánh giá đơn {}: {}", cleanCode, e.getMessage());
+            }
+        }
+        return mapToResponse(saved);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public OrderResponse getActiveInstantDriverOrder(Long driverId) {
         if (driverId == null) {
@@ -1771,5 +1886,66 @@ public class OrderServiceImpl implements OrderService {
                         && !"CANCELLED".equalsIgnoreCase(o.getCurrentStatus()))
                 .map(this::mapToResponse)
                 .orElse(null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DriverActiveOrdersResponse getActiveInstantDriverOrders(Long driverId) {
+        int maxActiveOrders = resolveMaxActiveOrdersPerDriver();
+        if (driverId == null) {
+            return DriverActiveOrdersResponse.builder()
+                    .orders(List.of())
+                    .activeCount(0)
+                    .maxActiveOrders(maxActiveOrders)
+                    .averageRating(5.0)
+                    .ratingCount(0L)
+                    .build();
+        }
+        List<Order> raw = orderRepository
+                .findByInstantDriverIdAndServiceTypeAndInstantDispatchStatusInOrderByCreatedAtDesc(
+                        driverId,
+                        "INSTANT",
+                        List.of("ASSIGNED", "PICKED_UP", "RETURNING")
+                );
+        List<OrderResponse> orders = raw == null
+                ? List.of()
+                : raw.stream()
+                        .filter(o -> !"DELIVERED".equalsIgnoreCase(o.getCurrentStatus())
+                                && !"RETURNED".equalsIgnoreCase(o.getCurrentStatus())
+                                && !"CANCELLED".equalsIgnoreCase(o.getCurrentStatus()))
+                        .map(this::mapToResponse)
+                        .toList();
+        double[] stats = resolveDriverRatingStats(driverId);
+        return DriverActiveOrdersResponse.builder()
+                .orders(orders)
+                .activeCount(orders.size())
+                .maxActiveOrders(maxActiveOrders)
+                .averageRating(stats[0])
+                .ratingCount((long) stats[1])
+                .build();
+    }
+
+    private int resolveMaxActiveOrdersPerDriver() {
+        if (instantPricingService != null) {
+            InstantPricingConfig cfg = instantPricingService.getActiveConfig();
+            if (cfg != null && cfg.getMaxActiveInstantOrdersPerDriver() != null && cfg.getMaxActiveInstantOrdersPerDriver() >= 1) {
+                return cfg.getMaxActiveInstantOrdersPerDriver();
+            }
+        }
+        return 1;
+    }
+
+    private double[] resolveDriverRatingStats(Long driverId) {
+        if (driverId == null || orderRepository == null) {
+            return new double[]{5.0, 0.0};
+        }
+        List<Object[]> rows = orderRepository.getInstantDriverRatingStats(List.of(driverId));
+        if (rows != null && !rows.isEmpty() && rows.get(0) != null && rows.get(0).length >= 3) {
+            double raw = rows.get(0)[1] != null ? ((Number) rows.get(0)[1]).doubleValue() : 5.0;
+            double rounded = Math.round(raw * 100.0) / 100.0;
+            long count = rows.get(0)[2] != null ? ((Number) rows.get(0)[2]).longValue() : 0L;
+            return new double[]{rounded, (double) count};
+        }
+        return new double[]{5.0, 0.0};
     }
 }

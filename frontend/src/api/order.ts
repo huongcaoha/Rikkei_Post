@@ -9,6 +9,7 @@ import {
   OrderRiskAssessmentRequest,
   OrderRiskAssessmentResponse,
   OcrOrderExtractionResponse,
+  RateInstantDriverRequest,
 } from '../types';
 
 export const orderApi = {
@@ -79,6 +80,11 @@ export const orderApi = {
     const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/cancel`, {
       reason: reason?.trim() || undefined,
     });
+    return res.data.data;
+  },
+
+  rateInstantDriver: async (trackingCode: string, data: RateInstantDriverRequest): Promise<Order> => {
+    const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/rate-driver`, data);
     return res.data.data;
   },
 

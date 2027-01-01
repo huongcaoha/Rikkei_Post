@@ -1,6 +1,7 @@
 package vn.rikkei.post.dto.pricing;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -33,6 +34,10 @@ public class InstantPricingConfigRequest {
     @NotNull(message = "Tỷ lệ chiết khấu tài xế không được để trống")
     @DecimalMin(value = "0", message = "Tỷ lệ chiết khấu phải >= 0")
     private BigDecimal driverCommissionRate;
+
+    @Min(value = 1, message = "Số đơn tối đa tài xế nhận cùng lúc phải từ 1 trở lên")
+    @Max(value = 20, message = "Số đơn tối đa tài xế nhận cùng lúc không vượt quá 20")
+    private Integer maxActiveInstantOrdersPerDriver;
 
     private Boolean isActive;
 }

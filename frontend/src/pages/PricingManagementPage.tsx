@@ -144,6 +144,7 @@ export const PricingManagementPage: React.FC = () => {
           pricePerKm: instantCfgData.pricePerKm ?? 5000,
           minFare: instantCfgData.minFare ?? 17000,
           driverCommissionRate: Number(instantCfgData.driverCommissionRate ?? 0.2) * 100,
+          maxActiveInstantOrdersPerDriver: instantCfgData.maxActiveInstantOrdersPerDriver ?? 1,
           isActive: instantCfgData.isActive ?? true,
         });
       } else {
@@ -153,6 +154,7 @@ export const PricingManagementPage: React.FC = () => {
           pricePerKm: 5000,
           minFare: 17000,
           driverCommissionRate: 20,
+          maxActiveInstantOrdersPerDriver: 1,
           isActive: true,
         });
       }
@@ -320,6 +322,7 @@ export const PricingManagementPage: React.FC = () => {
         pricePerKm: values.pricePerKm,
         minFare: values.minFare,
         driverCommissionRate: Number(values.driverCommissionRate ?? 20) / 100,
+        maxActiveInstantOrdersPerDriver: Number(values.maxActiveInstantOrdersPerDriver ?? 1),
         isActive: values.isActive ?? true,
       };
       const updated = await pricingApi.updateInstantConfig(payload);
@@ -1347,6 +1350,22 @@ export const PricingManagementPage: React.FC = () => {
                               min={0}
                               max={100}
                               step={1}
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} sm={12} md={8}>
+                          <Form.Item
+                            name="maxActiveInstantOrdersPerDriver"
+                            label="Số đơn Hỏa tốc tối đa / tài xế"
+                            rules={[{ required: true, message: 'Vui lòng nhập số đơn tối đa (1-20)' }]}
+                            extra="Mặc định 1 đơn. Admin tăng số đơn nhận đồng thời khi mưa bão, thời tiết khắc nghiệt hoặc thiếu tài xế."
+                          >
+                            <InputNumber
+                              min={1}
+                              max={20}
+                              precision={0}
+                              style={{ width: '100%' }}
+                              addonAfter="đơn"
                             />
                           </Form.Item>
                         </Col>

@@ -8,6 +8,7 @@ const REFRESH_TOKEN_KEY = 'rkp_driver_refresh_token';
 const USER_KEY = 'rkp_driver_user_json';
 const PENDING_IDENTIFIER_KEY = 'rkp_driver_pending_identifier';
 const ACTIVE_ORDER_KEY = 'rkp_driver_active_order_json';
+const ACTIVE_ORDERS_KEY = 'rkp_driver_active_orders_json';
 
 export interface SecureStorageBackend {
   getItemAsync(key: string): Promise<string | null>;
@@ -90,12 +91,46 @@ export async function saveActiveOrder(order: ActiveInstantOrder | null): Promise
 }
 
 export async function getActiveOrder(): Promise<ActiveInstantOrder | null> {
-  const raw = await AsyncStorage.getItem(ACTIVE_ORDER_KEY);
-  if (!raw) return null;
+  const orders = await getActiveOrders();
+  return orders[0] ?? null;
+}
+
+export async function saveActiveOrders(orders: ActiveInstantOrder[]): Promise<void> {
+  if (!orders || orders.length === 0) {
+    await Promise.all([
+      AsyncStorage.removeItem(ACTIVE_ORDERS_KEY),
+      AsyncStorage.removeItem(ACTIVE_ORDER_KEY),
+    ]);
+    return;
+  }
+  await Promise.all([
+    AsyncStorage.setItem(ACTIVE_ORDERS_KEY, JSON.stringify(orders)),
+    AsyncStorage.setItem(ACTIVE_ORDER_KEY, JSON.stringify(orders[0])),
+  ]);
+}
+
+export async function getActiveOrders(): Promise<ActiveInstantOrder[]> {
+  const rawList = await AsyncStorage.getItem(ACTIVE_ORDERS_KEY);
+  if (rawList) {
+    try {
+      const parsed = JSON.parse(rawList);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item): item is ActiveInstantOrder =>
+            Boolean(item && typeof item.orderId === 'number')
+        );
+      }
+    } catch {
+      // Fallback to single order key
+    }
+  }
+  const rawSingle = await AsyncStorage.getItem(ACTIVE_ORDER_KEY);
+  if (!rawSingle) return [];
   try {
-    return JSON.parse(raw) as ActiveInstantOrder;
+    const single = JSON.parse(rawSingle) as ActiveInstantOrder;
+    return single && typeof single.orderId === 'number' ? [single] : [];
   } catch {
-    return null;
+    return [];
   }
 }
 

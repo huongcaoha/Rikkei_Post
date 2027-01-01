@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bike, CreditCard, LogOut, ShieldCheck, User } from 'lucide-react-native';
+import { Bike, CreditCard, LogOut, ShieldCheck, Star, User } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { getMyProfile } from '../../services/api';
 import { APPROVAL_META, COLORS, RADIUS, SPACING } from '../../theme/tokens';
@@ -129,6 +129,24 @@ export default function DriverProfileScreen() {
           </View>
         </>
       )}
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Star size={18} color="#D97706" fill="#F59E0B" />
+          <Text style={styles.cardTitle}>Đánh giá &amp; Hạn mức nhận đơn</Text>
+        </View>
+        <InfoRow
+          label="Điểm đánh giá trung bình"
+          value={`⭐ ${(user?.driverAverageRating ?? 5).toFixed(1)} / 5.0 sao (${user?.driverRatingCount ?? 0} đơn hoàn tất)`}
+        />
+        <InfoRow
+          label="Đơn Hỏa tốc tối đa đồng thời"
+          value={`${user?.maxActiveInstantOrdersPerDriver ?? 1} đơn`}
+        />
+        <Text style={styles.ratingNoteText}>
+          Đơn không có đánh giá thủ công tự động đạt 5★. Tài xế có điểm trung bình cao sẽ được ưu tiên bắn đơn trước.
+        </Text>
+      </View>
 
       <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
         <LogOut size={18} color="#FFFFFF" />
@@ -248,5 +266,10 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
+  },
+  ratingNoteText: {
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+    lineHeight: 16,
   },
 });

@@ -41,6 +41,7 @@ import {
   PriceEstimate,
   PricingMatrixItem,
   Province,
+  RateInstantDriverRequest,
   ReconciliationSheet,
   RegisterRequest,
   RoleOverviewResponse,
@@ -134,6 +135,10 @@ export const orderApi = {
   },
   trackPublic: async (trackingCode: string): Promise<{ order: Order; timeline: OrderTrackingLog[]; routeWaypoints?: any[] }> => {
     const res = await apiClient.get(`/orders/track/${trackingCode}`);
+    return res.data.data;
+  },
+  rateInstantDriver: async (trackingCode: string, data: RateInstantDriverRequest): Promise<Order> => {
+    const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/rate-driver`, data);
     return res.data.data;
   },
 };

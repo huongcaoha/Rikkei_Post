@@ -12,6 +12,7 @@ import vn.rikkei.post.dto.dispatch.AssignDriverRequest;
 import vn.rikkei.post.dto.dispatch.DriverCancelOrderRequest;
 import vn.rikkei.post.dto.dispatch.DriverCancelOrderResponse;
 import vn.rikkei.post.dto.dispatch.DriverEligibilityResponse;
+import vn.rikkei.post.dto.dispatch.DriverRatingSummary;
 import vn.rikkei.post.dto.dispatch.InternalOrderDto;
 import vn.rikkei.post.dto.dispatch.InternalOrderStatusRequest;
 import vn.rikkei.post.service.InternalDispatchService;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/internal/dispatch")
@@ -39,6 +41,15 @@ public class InternalDispatchController {
     ) {
         verifySecret(secretHeader);
         return ResponseEntity.ok(ApiResponse.success(internalDispatchService.checkDriverEligibility(driverId, shippingFee)));
+    }
+
+    @GetMapping("/drivers/ratings")
+    public ResponseEntity<ApiResponse<Map<Long, DriverRatingSummary>>> getDriverRatings(
+            @RequestHeader(value = "X-Internal-Secret", required = false) String secretHeader,
+            @RequestParam(required = false) List<Long> driverIds
+    ) {
+        verifySecret(secretHeader);
+        return ResponseEntity.ok(ApiResponse.success(internalDispatchService.getDriverRatings(driverIds)));
     }
 
     @PostMapping("/orders/{orderId}/assign")
