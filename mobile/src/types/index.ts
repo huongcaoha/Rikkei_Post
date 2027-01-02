@@ -145,6 +145,26 @@ export interface OrderChatSession {
   messages: OrderChatMessage[];
 }
 
+export interface OrderChatThreadSummary {
+  orderId: number;
+  trackingCode: string;
+  currentStatus: string;
+  instantDispatchStatus?: string | null;
+  chatOpen: boolean;
+  closedReason?: string | null;
+  driverId?: number | null;
+  driverName?: string | null;
+  driverPhone?: string | null;
+  driverAvatarUrl?: string | null;
+  shopId?: number | null;
+  shopName?: string | null;
+  lastMessage?: string | null;
+  lastSenderRole?: string | null;
+  lastSenderName?: string | null;
+  lastMessageAt?: string | null;
+  messageCount: number;
+}
+
 export interface CreateOrderRequest {
   senderName: string;
   senderPhone: string;

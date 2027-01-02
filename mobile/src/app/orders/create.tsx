@@ -43,7 +43,7 @@ export default function CreateOrderScreen() {
   const [itemValue, setItemValue] = useState('0');
   const [paymentParty, setPaymentParty] = useState<'SENDER' | 'RECEIVER'>('RECEIVER');
   const [serviceType, setServiceType] = useState<'STANDARD' | 'EXPRESS'>('STANDARD');
-  const [pickupType, setPickupType] = useState<'DOOR_PICKUP' | 'DROP_OFF'>('DOOR_PICKUP');
+  const pickupType: 'DOOR_PICKUP' = 'DOOR_PICKUP';
 
   const [estimate, setEstimate] = useState<PriceEstimate | null>(null);
   const [calculating, setCalculating] = useState(false);
@@ -288,7 +288,7 @@ export default function CreateOrderScreen() {
           ))}
         </View>
 
-        <Text style={styles.miniLabel}>Gói dịch vụ & Lấy hàng</Text>
+        <Text style={styles.miniLabel}>Gói dịch vụ vận chuyển</Text>
         <View style={styles.toggleRow}>
           {(['STANDARD', 'EXPRESS'] as const).map((svc) => (
             <TouchableOpacity
@@ -301,17 +301,15 @@ export default function CreateOrderScreen() {
               </Text>
             </TouchableOpacity>
           ))}
-          {(['DOOR_PICKUP', 'DROP_OFF'] as const).map((pk) => (
-            <TouchableOpacity
-              key={pk}
-              style={[styles.toggleBtn, pickupType === pk && styles.toggleActive]}
-              onPress={() => setPickupType(pk)}
-            >
-              <Text style={[styles.toggleText, pickupType === pk && styles.toggleTextActive]}>
-                {pk === 'DOOR_PICKUP' ? 'Bưu tá đến lấy' : 'Gửi tại bưu cục'}
-              </Text>
-            </TouchableOpacity>
-          ))}
+        </View>
+
+        <Text style={styles.miniLabel}>Phương thức gửi đơn hàng</Text>
+        <View style={[styles.toggleRow, { marginTop: 2 }]}>
+          <View style={[styles.toggleBtn, styles.toggleActive, { flex: 1 }]}>
+            <Text style={[styles.toggleText, styles.toggleTextActive]}>
+              ✓ Shipper đến Shop lấy hàng tận nơi (Tự động chọn)
+            </Text>
+          </View>
         </View>
       </View>
 

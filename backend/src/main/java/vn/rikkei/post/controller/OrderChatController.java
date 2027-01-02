@@ -8,10 +8,13 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import vn.rikkei.post.dto.chat.OrderChatMessageResponse;
 import vn.rikkei.post.dto.chat.OrderChatSessionResponse;
+import vn.rikkei.post.dto.chat.OrderChatThreadSummaryResponse;
 import vn.rikkei.post.dto.chat.SendOrderChatMessageRequest;
 import vn.rikkei.post.dto.common.ApiResponse;
 import vn.rikkei.post.security.CustomUserDetails;
 import vn.rikkei.post.service.OrderChatService;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/orders")
@@ -19,6 +22,15 @@ import vn.rikkei.post.service.OrderChatService;
 public class OrderChatController {
 
     private final OrderChatService orderChatService;
+
+    @GetMapping("/chat/sessions")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<OrderChatThreadSummaryResponse>>> getMyOrderChatSessions(
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        List<OrderChatThreadSummaryResponse> sessions = orderChatService.getMyChatSessions(currentUser);
+        return ResponseEntity.ok(ApiResponse.success(sessions, "Tải danh sách phiên trò chuyện thành công"));
+    }
 
     @GetMapping("/{trackingCode}/chat")
     @PreAuthorize("isAuthenticated()")

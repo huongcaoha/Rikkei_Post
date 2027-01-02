@@ -18,6 +18,7 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import vn.rikkei.post.dto.chat.OrderChatMessageResponse;
 import vn.rikkei.post.dto.chat.OrderChatSessionResponse;
+import vn.rikkei.post.dto.chat.OrderChatThreadSummaryResponse;
 import vn.rikkei.post.dto.chat.SendOrderChatMessageRequest;
 import vn.rikkei.post.entity.InstantOrderChatMessage;
 import vn.rikkei.post.entity.Order;
@@ -62,6 +63,75 @@ public class OrderChatServiceImpl implements OrderChatService {
 
     @Value("${app.internal-secret:rkp-internal-dispatch-secret-2026}")
     private String internalSecret = "rkp-internal-dispatch-secret-2026";
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OrderChatThreadSummaryResponse> getMyChatSessions(CustomUserDetails currentUser) {
+        Long currentUserId = requireAuthenticatedUserId(currentUser);
+
+        Map<Long, Order> uniqueOrders = new LinkedHashMap<>();
+        List<Order> merchantOrders = orderRepository
+                .findTop20ByServiceTypeAndMerchantIdAndInstantDriverIdIsNotNullOrderByUpdatedAtDesc(SERVICE_INSTANT, currentUserId);
+        if (merchantOrders != null) {
+            for (Order order : merchantOrders) {
+                if (order != null && order.getId() != null) {
+                    uniqueOrders.putIfAbsent(order.getId(), order);
+                }
+            }
+        }
+        List<Order> driverOrders = orderRepository
+                .findTop20ByServiceTypeAndInstantDriverIdOrderByUpdatedAtDesc(SERVICE_INSTANT, currentUserId);
+        if (driverOrders != null) {
+            for (Order order : driverOrders) {
+                if (order != null && order.getId() != null) {
+                    uniqueOrders.putIfAbsent(order.getId(), order);
+                }
+            }
+        }
+
+        List<OrderChatThreadSummaryResponse> threads = new ArrayList<>();
+        Map<Long, User> userCache = new HashMap<>();
+        for (Order order : uniqueOrders.values()) {
+            User driver = order.getInstantDriverId() != null
+                    ? userCache.computeIfAbsent(order.getInstantDriverId(), id -> userRepository.findById(id).orElse(null))
+                    : null;
+            InstantOrderChatMessage lastMsg = chatMessageRepository
+                    .findFirstByOrderIdOrderByCreatedAtDesc(order.getId())
+                    .orElse(null);
+            long msgCount = chatMessageRepository.countByOrderId(order.getId());
+
+            String closedReason = resolveClosedReason(order);
+            boolean chatOpen = order.getInstantDriverId() != null && closedReason == null;
+
+            threads.add(OrderChatThreadSummaryResponse.builder()
+                    .orderId(order.getId())
+                    .trackingCode(order.getTrackingCode())
+                    .currentStatus(order.getCurrentStatus())
+                    .instantDispatchStatus(order.getInstantDispatchStatus())
+                    .chatOpen(chatOpen)
+                    .closedReason(chatOpen ? null : closedReason)
+                    .driverId(order.getInstantDriverId())
+                    .driverName(driver != null ? driver.getFullName() : null)
+                    .driverPhone(driver != null ? driver.getPhoneNumber() : null)
+                    .driverAvatarUrl(driver != null ? driver.getAvatarUrl() : null)
+                    .shopId(order.getMerchantId())
+                    .shopName(order.getSenderName())
+                    .lastMessage(lastMsg != null ? lastMsg.getContent() : null)
+                    .lastSenderRole(lastMsg != null ? lastMsg.getSenderRole() : null)
+                    .lastSenderName(lastMsg != null ? lastMsg.getSenderName() : null)
+                    .lastMessageAt(lastMsg != null ? lastMsg.getCreatedAt() : order.getUpdatedAt())
+                    .messageCount(msgCount)
+                    .build());
+        }
+
+        threads.sort(Comparator
+                .comparing(OrderChatThreadSummaryResponse::isChatOpen).reversed()
+                .thenComparing(
+                        OrderChatThreadSummaryResponse::getLastMessageAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())
+                ));
+        return threads;
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -267,6 +337,9 @@ public class OrderChatServiceImpl implements OrderChatService {
             stompPayload.put("chatOpen", true);
             stompPayload.put("message", msgMap);
             webSocketNotificationService.notifyGeneric("/topic/orders/" + order.getTrackingCode() + "/chat", stompPayload);
+            if (order.getMerchantId() != null) {
+                webSocketNotificationService.notifyGeneric("/topic/merchant/" + order.getMerchantId(), stompPayload);
+            }
         }
 
         if (order.getInstantDriverId() != null) {
@@ -290,6 +363,9 @@ public class OrderChatServiceImpl implements OrderChatService {
             stompPayload.put("closedReason", closedReason);
             stompPayload.put("timestamp", LocalDateTime.now().toString());
             webSocketNotificationService.notifyGeneric("/topic/orders/" + order.getTrackingCode() + "/chat", stompPayload);
+            if (order.getMerchantId() != null) {
+                webSocketNotificationService.notifyGeneric("/topic/merchant/" + order.getMerchantId(), stompPayload);
+            }
         }
 
         if (order.getInstantDriverId() != null) {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,9 +18,12 @@ import NetInfo from '@react-native-community/netinfo';
 import { Calendar, CheckCircle2, ChevronLeft, ChevronRight, MessageCircle, Phone, PlusCircle, QrCode, Search, Star, X } from 'lucide-react-native';
 import { orderApi, shipperApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
-import { CompleteDeliveryRequest, Order } from '../../types';
+import { webSocketService } from '../../services/websocket';
+import { CompleteDeliveryRequest, Order, OrderChatMessage, OrderChatThreadSummary } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
+import { OrderChatModal } from '../../components/OrderChatModal';
 import { StatusBadge } from '../../components/StatusBadge';
+import { applyIncomingChatWsEventToThreads, isOrderChatWritable } from '../../utils/instantChat';
 import {
   buildDeliveryCashConfirmPrompt,
   buildTelUrl,
@@ -53,7 +56,7 @@ const SHIPPER_STATUS_TABS = [
 ];
 
 export default function OrdersScreen() {
-  const { isMerchantOrCustomer, isShipper } = useAuth();
+  const { user, isMerchantOrCustomer, isShipper } = useAuth();
   const insets = useSafeAreaInsets();
   const [orders, setOrders] = useState<Order[]>([]);
   const [status, setStatus] = useState('ALL');
@@ -65,6 +68,19 @@ export default function OrdersScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [completingOrderId, setCompletingOrderId] = useState<number | null>(null);
+  const [chatThreads, setChatThreads] = useState<OrderChatThreadSummary[]>([]);
+  const [unreadByCode, setUnreadByCode] = useState<Record<string, number>>({});
+  const [chatModalOrder, setChatModalOrder] = useState<Partial<Order> | null>(null);
+  const [liveChatBanner, setLiveChatBanner] = useState<{
+    trackingCode: string;
+    senderName: string;
+    content: string;
+  } | null>(null);
+  const activeChatCodeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeChatCodeRef.current = chatModalOrder?.trackingCode || null;
+  }, [chatModalOrder?.trackingCode]);
 
   const todayIso = formatLocalDate(new Date());
   const yesterdayIso = shiftIsoDate(todayIso, -1);
@@ -82,15 +98,90 @@ export default function OrdersScreen() {
 
   const loadOrders = useCallback(async () => {
     try {
-      const data = await orderApi.getMyOrders(0, 50, status, selectedDate ?? undefined);
+      const [data, sessions] = await Promise.all([
+        orderApi.getMyOrders(0, 50, status, selectedDate ?? undefined),
+        isMerchantOrCustomer ? orderApi.getMyChatSessions().catch(() => []) : Promise.resolve([]),
+      ]);
       setOrders(data?.content || []);
+      if (isMerchantOrCustomer) {
+        setChatThreads(sessions);
+      }
     } catch {
       setOrders([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [status, selectedDate]);
+  }, [status, selectedDate, isMerchantOrCustomer]);
+
+  const openChatForOrder = useCallback((target: Partial<Order> | OrderChatThreadSummary) => {
+    const code = target.trackingCode || '';
+    if (!code) return;
+    setChatModalOrder({
+      trackingCode: code,
+      serviceType: 'INSTANT',
+      currentStatus: target.currentStatus || 'PICKED_UP',
+      instantDispatchStatus: target.instantDispatchStatus ?? undefined,
+      instantDriverId:
+        (target as Partial<Order>).instantDriverId ??
+        (target as OrderChatThreadSummary).driverId ??
+        undefined,
+      instantDriverName:
+        (target as Partial<Order>).instantDriverName ??
+        (target as OrderChatThreadSummary).driverName ??
+        undefined,
+      instantDriverPhone:
+        (target as Partial<Order>).instantDriverPhone ??
+        (target as OrderChatThreadSummary).driverPhone ??
+        undefined,
+      merchantId:
+        (target as Partial<Order>).merchantId ??
+        (target as OrderChatThreadSummary).shopId ??
+        user?.userId,
+    });
+    setUnreadByCode((prev) => {
+      if (!prev[code]) return prev;
+      const next = { ...prev };
+      delete next[code];
+      return next;
+    });
+    setLiveChatBanner((prev) => (prev?.trackingCode === code ? null : prev));
+  }, [user?.userId]);
+
+  useEffect(() => {
+    if (!isMerchantOrCustomer || !user?.userId) return;
+    const unsub = webSocketService.subscribe(`/topic/merchant/${user.userId}`, (evt: any) => {
+      if (evt?.type === 'CHAT_MESSAGE' && evt.message) {
+        const msg = evt.message as OrderChatMessage;
+        const code = String(evt.trackingCode || msg.trackingCode || '').trim();
+        if (!code) return;
+        setChatThreads((prev) => applyIncomingChatWsEventToThreads(prev, evt, user.userId));
+        const isFromSelf = msg.senderUserId === user.userId || msg.senderRole === 'SHOP';
+        if (!isFromSelf && activeChatCodeRef.current !== code) {
+          setUnreadByCode((prev) => ({
+            ...prev,
+            [code]: (prev[code] || 0) + 1,
+          }));
+          setLiveChatBanner({
+            trackingCode: code,
+            senderName: msg.senderName || 'Tài xế',
+            content: msg.content,
+          });
+        }
+      } else if (evt?.type === 'CHAT_CLOSED') {
+        setChatThreads((prev) => applyIncomingChatWsEventToThreads(prev, evt, user.userId));
+      } else if (
+        evt?.type === 'INSTANT_DRIVER_ASSIGNED' ||
+        evt?.type === 'ORDER_STATUS_UPDATED'
+      ) {
+        void loadOrders();
+      }
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [isMerchantOrCustomer, user?.userId, loadOrders]);
 
   const openDatePicker = () => {
     const base = selectedDate || todayIso;
@@ -271,6 +362,35 @@ export default function OrdersScreen() {
         ))}
       </View>
 
+      {liveChatBanner ? (
+        <TouchableOpacity
+          style={styles.liveChatBanner}
+          onPress={() => {
+            const matchedOrder = orders.find((o) => o.trackingCode === liveChatBanner.trackingCode);
+            const matchedThread = chatThreads.find((t) => t.trackingCode === liveChatBanner.trackingCode);
+            openChatForOrder(
+              matchedOrder ||
+                matchedThread || {
+                  trackingCode: liveChatBanner.trackingCode,
+                  serviceType: 'INSTANT',
+                  currentStatus: 'PICKED_UP',
+                }
+            );
+          }}
+        >
+          <MessageCircle size={17} color="#FFFFFF" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.liveChatBannerTitle}>
+              💬 Tin nhắn mới từ {liveChatBanner.senderName} • #{liveChatBanner.trackingCode}
+            </Text>
+            <Text style={styles.liveChatBannerMsg} numberOfLines={1}>
+              {liveChatBanner.content}
+            </Text>
+          </View>
+          <Text style={styles.liveChatBannerCta}>Trả lời</Text>
+        </TouchableOpacity>
+      ) : null}
+
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={COLORS.primary} />
@@ -293,6 +413,8 @@ export default function OrdersScreen() {
             <Text style={styles.empty}>Không tìm thấy đơn hàng phù hợp.</Text>
           }
           renderItem={({ item }) => {
+            const thread = chatThreads.find((t) => t.trackingCode === item.trackingCode);
+            const unreadCount = unreadByCode[item.trackingCode] || 0;
             const overdue =
               item.estimatedDeliveryAt &&
               !['DELIVERED', 'COMPLETED', 'CANCELLED', 'RETURNED'].includes(item.currentStatus) &&
@@ -394,24 +516,64 @@ export default function OrdersScreen() {
                       {item.serviceType === 'INSTANT' && item.instantDriverId ? (
                         <TouchableOpacity
                           style={styles.chatQuickBtn}
-                          onPress={() => router.push(`/orders/${item.trackingCode}`)}
+                          onPress={() => openChatForOrder(item)}
                         >
                           <MessageCircle size={13} color="#FFFFFF" />
                           <Text style={styles.callBtnText}>
-                            {['DELIVERED', 'RETURNED', 'CANCELLED', 'COMPLETED'].includes(item.currentStatus)
-                              ? 'Lịch sử chat'
-                              : 'Nhắn tài xế'}
+                            {isOrderChatWritable(item, null, user?.userId)
+                              ? 'Nhắn tài xế'
+                              : 'Lịch sử chat'}
                           </Text>
+                          {unreadCount > 0 ? (
+                            <View style={styles.unreadBadge}>
+                              <Text style={styles.unreadBadgeText}>{unreadCount}</Text>
+                            </View>
+                          ) : null}
                         </TouchableOpacity>
                       ) : null}
                     </>
                   )}
                 </View>
+
+                {thread?.lastMessage ? (
+                  <TouchableOpacity
+                    style={styles.lastChatPreview}
+                    onPress={() => openChatForOrder(item)}
+                  >
+                    <MessageCircle size={12} color="#2563EB" />
+                    <Text style={styles.lastChatText} numberOfLines={1}>
+                      <Text style={{ fontWeight: '800' }}>
+                        {thread.lastSenderRole === 'SHOP'
+                          ? 'Bạn: '
+                          : `${thread.lastSenderName || 'Tài xế'}: `}
+                      </Text>
+                      {thread.lastMessage}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             );
           }}
         />
       )}
+
+      <OrderChatModal
+        visible={Boolean(chatModalOrder?.trackingCode)}
+        trackingCode={chatModalOrder?.trackingCode || null}
+        initialOrder={chatModalOrder}
+        onClose={() => {
+          setChatModalOrder(null);
+          void loadOrders();
+        }}
+        onUnreadCleared={(code) => {
+          setUnreadByCode((prev) => {
+            if (!prev[code]) return prev;
+            const next = { ...prev };
+            delete next[code];
+            return next;
+          });
+        }}
+      />
 
       {/* Modal chọn Ngày / Tháng / Năm */}
       <Modal visible={dateModalOpen} animationType="slide" transparent>
@@ -724,4 +886,49 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   trackBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.secondary },
+  liveChatBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: SPACING.lg,
+    marginBottom: 8,
+    backgroundColor: '#1D4ED8',
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  liveChatBannerTitle: { fontSize: 12, fontWeight: '900', color: '#FFFFFF' },
+  liveChatBannerMsg: { fontSize: 12, color: '#DBEAFE', marginTop: 1 },
+  liveChatBannerCta: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: '#1D4ED8',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+  },
+  unreadBadge: {
+    backgroundColor: '#DC2626',
+    borderRadius: 10,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadBadgeText: { fontSize: 10, fontWeight: '900', color: '#FFFFFF' },
+  lastChatPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  lastChatText: { flex: 1, fontSize: 11.5, color: '#1E3A8A' },
 });

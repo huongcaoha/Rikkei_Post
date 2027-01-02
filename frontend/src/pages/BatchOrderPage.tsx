@@ -115,6 +115,7 @@ export const BatchOrderPage: React.FC = () => {
           codAmount: Number(row['Tiền COD']) || 0,
           paymentParty: (row['Bên trả cước (RECEIVER/SENDER)'] || 'RECEIVER').toUpperCase() as any,
           serviceType: (row['Gói cước (STANDARD/EXPRESS)'] || 'STANDARD').toUpperCase() as any,
+          pickupType: 'DOOR_PICKUP',
           notes: row['Ghi chú'] || '',
         }));
 

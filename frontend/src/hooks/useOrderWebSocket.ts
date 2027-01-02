@@ -29,8 +29,9 @@ export function useOrderWebSocket(options: UseOrderWebSocketOptions = {}) {
     const unsubscribes: (() => void)[] = [];
 
     const handleEvent = (event: OrderEvent) => {
-      // 1. Hiển thị thông báo Toast nếu bật
-      if (showNotificationRef.current) {
+      // 1. Hiển thị thông báo Toast nếu bật (sự kiện chat dùng widget ShopOrderChatWidget riêng)
+      const isChatEvent = event.type === 'CHAT_MESSAGE' || event.type === 'CHAT_CLOSED';
+      if (showNotificationRef.current && !isChatEvent) {
         const isMasterBag =
           event.type?.startsWith('MASTER_BAG_') ||
           event.type?.startsWith('BAG_') ||
@@ -132,9 +133,10 @@ export function useOrderWebSocket(options: UseOrderWebSocketOptions = {}) {
         unsubscribes.push(webSocketService.subscribe(`/topic/shipper/${user.id}`, handleEvent));
       }
 
-      // Kênh riêng của shop (merchant)
-      const isMerchant = user.roles?.includes('ROLE_MERCHANT');
-      if (isMerchant && user.id) {
+      // Kênh riêng của shop (merchant hoặc khách hàng tạo đơn)
+      const isMerchantOrCustomer =
+        user.roles?.includes('ROLE_MERCHANT') || user.roles?.includes('ROLE_CUSTOMER');
+      if (isMerchantOrCustomer && user.id) {
         unsubscribes.push(webSocketService.subscribe(`/topic/merchant/${user.id}`, handleEvent));
       }
     }

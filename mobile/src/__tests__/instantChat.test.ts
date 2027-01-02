@@ -1,9 +1,10 @@
 import {
+  applyIncomingChatWsEventToThreads,
   canOpenOrderChat,
   isOrderChatWritable,
   mergeOrderChatMessages,
 } from '../utils/instantChat';
-import { Order, OrderChatMessage, OrderChatSession } from '../types';
+import { Order, OrderChatMessage, OrderChatSession, OrderChatThreadSummary } from '../types';
 
 function makeOrder(overrides: Partial<Order> = {}): Order {
   return {
@@ -79,5 +80,57 @@ describe('instantChat helpers', () => {
     };
     expect(mergeOrderChatMessages([m1], m1)).toHaveLength(1);
     expect(mergeOrderChatMessages([m1], m2).map((m) => m.id)).toEqual([1, 2]);
+  });
+
+  it('updates thread list and counts unread driver messages for Shop realtime feed', () => {
+    const initial: OrderChatThreadSummary[] = [
+      {
+        orderId: 401,
+        trackingCode: 'RKPCHAT401',
+        currentStatus: 'PICKED_UP',
+        chatOpen: true,
+        driverId: 22,
+        driverName: 'Tài xế Tuấn',
+        shopId: 10,
+        shopName: 'Shop Mây',
+        messageCount: 0,
+      },
+    ];
+    const next = applyIncomingChatWsEventToThreads(
+      initial,
+      {
+        type: 'CHAT_MESSAGE',
+        trackingCode: 'RKPCHAT401',
+        chatOpen: true,
+        message: {
+          id: 99,
+          orderId: 401,
+          trackingCode: 'RKPCHAT401',
+          senderUserId: 22,
+          senderRole: 'DRIVER',
+          senderName: 'Tài xế Tuấn',
+          content: 'Mình đang qua shop',
+          createdAt: '2027-01-02T10:00:00Z',
+          mine: false,
+        },
+      },
+      10
+    );
+    expect(next[0].lastMessage).toBe('Mình đang qua shop');
+    expect(next[0].lastSenderRole).toBe('DRIVER');
+    expect(next[0].messageCount).toBe(1);
+
+    const closed = applyIncomingChatWsEventToThreads(
+      next,
+      {
+        type: 'CHAT_CLOSED',
+        trackingCode: 'RKPCHAT401',
+        chatOpen: false,
+        closedReason: 'Đã giao hàng',
+      },
+      10
+    );
+    expect(closed[0].chatOpen).toBe(false);
+    expect(closed[0].closedReason).toBe('Đã giao hàng');
   });
 });

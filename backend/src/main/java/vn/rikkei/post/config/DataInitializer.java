@@ -120,7 +120,7 @@ public class DataInitializer implements CommandLineRunner {
                         jdbcTemplate.execute(
                                         "UPDATE users SET approval_status = 'APPROVED' WHERE approval_status IS NULL;");
                         jdbcTemplate.execute(
-                                        "UPDATE instant_pricing_configs SET min_fare = 17000 WHERE min_fare IS NULL OR min_fare < 17000;");
+                                        "UPDATE instant_pricing_configs SET min_fare = 20000 WHERE min_fare IS NULL OR min_fare < 20000;");
                 } catch (Exception e) {
                         log.warn("Migration warning: {}", e.getMessage());
                 }
@@ -419,11 +419,11 @@ public class DataInitializer implements CommandLineRunner {
                                         .baseFare(BigDecimal.valueOf(10000))
                                         .baseDistanceKm(2.0)
                                         .pricePerKm(BigDecimal.valueOf(5000))
-                                        .minFare(BigDecimal.valueOf(17000))
+                                        .minFare(BigDecimal.valueOf(20000))
                                         .driverCommissionRate(new BigDecimal("0.2000"))
                                         .isActive(true)
                                         .build());
-                        log.info("Đã khởi tạo cấu hình giá Giao hàng Hỏa tốc mặc định (tối thiểu 17,000 VNĐ, 5,000 VNĐ/km, chiết khấu 20%)");
+                        log.info("Đã khởi tạo cấu hình giá Giao hàng Hỏa tốc mặc định (tối thiểu 20,000 VNĐ, 5,000 VNĐ/km, chiết khấu 20%)");
                 }
         }
 

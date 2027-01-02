@@ -198,10 +198,10 @@ public class Order {
     @Column(name = "driver_rated_by_user_id")
     private Long driverRatedByUserId;
 
-    // --- Phương thức lấy hàng: DROP_OFF (Shop gửi tại bưu cục) hoặc DOOR_PICKUP (Bưu tá đến lấy) ---
+    // --- Phương thức lấy hàng: DOOR_PICKUP (Bưu tá/Shipper đến lấy) hoặc DROP_OFF ---
     @Column(name = "pickup_type", length = 30)
     @Builder.Default
-    private String pickupType = "DROP_OFF";
+    private String pickupType = "DOOR_PICKUP";
 
     @Column(name = "pickup_fee", precision = 12, scale = 2)
     @Builder.Default

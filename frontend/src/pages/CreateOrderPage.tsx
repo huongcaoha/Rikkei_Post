@@ -736,7 +736,7 @@ export const CreateOrderPage: React.FC = () => {
           itemValue: values.itemValue || 0,
           codAmount: values.codAmount || 0,
           serviceType: values.serviceType || 'STANDARD',
-          pickupType: values.pickupType || 'DROP_OFF',
+          pickupType: 'DOOR_PICKUP',
           merchantTotalOrders: typeof totalOrdersParam === 'number' ? totalOrdersParam : merchantTotalOrders,
         }),
         aiApi
@@ -885,7 +885,7 @@ export const CreateOrderPage: React.FC = () => {
         senderWardId: 0,
         receiverDistrictId: 0,
         receiverWardId: 0,
-        pickupType: values.pickupType || 'DROP_OFF',
+        pickupType: 'DOOR_PICKUP',
         distanceKm: values.serviceType === 'INSTANT' ? (instantQuote?.distanceKm ?? values.distanceKm) : undefined,
         paymentMethod: values.serviceType === 'INSTANT' ? (values.paymentMethod || 'CASH') : undefined,
         saveAsDefaultSender: values.saveAsDefaultSender,
@@ -1365,40 +1365,29 @@ export const CreateOrderPage: React.FC = () => {
                 )}
               </div>
 
-              <Form.Item name="pickupType" className="mb-0">
-                <Radio.Group className="w-full grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Radio.Button
-                    value="DROP_OFF"
-                    className="h-auto py-3 px-4 rounded-xl border border-gray-200 flex flex-col items-start hover:border-red-400"
-                  >
-                    <div className="font-bold text-gray-800">1. Shop giao đến bưu cục</div>
-                    <div className="text-xs text-gray-500 font-normal mt-0.5">
-                      Chủ động mang hàng ra bưu cục Rikkei Post • <span className="text-green-600 font-semibold">Miễn phí (0 đ)</span>
-                    </div>
-                  </Radio.Button>
-
-                  <Radio.Button
-                    value="DOOR_PICKUP"
-                    className="h-auto py-3 px-4 rounded-xl border border-gray-200 flex flex-col items-start hover:border-red-400"
-                  >
-                    <div className="font-bold text-gray-800 flex items-center justify-between w-full">
-                      <span>2. Ship bưu cục đến tận nơi lấy</span>
-                      {merchantTotalOrders > 5 && (
-                        <span className="text-[11px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded">FREE</span>
-                      )}
-                    </div>
-                    <div className="text-xs text-gray-500 font-normal mt-0.5">
-                      {merchantTotalOrders > 5 ? (
-                        <span className="text-green-600 font-bold">Miễn phí 100% cho Shop thân thiết &gt; 5 đơn</span>
-                      ) : (
-                        <span>
-                          <b className="text-red-600">15.000 đ</b> (Đơn nhỏ) • Hàng to/cồng kềnh tính theo kg &amp; kích thước
-                        </span>
-                      )}
-                    </div>
-                  </Radio.Button>
-                </Radio.Group>
+              <Form.Item name="pickupType" hidden initialValue="DOOR_PICKUP">
+                <Input type="hidden" />
               </Form.Item>
+              <div className="p-3.5 rounded-xl border-2 border-red-500 bg-white flex flex-col gap-1 shadow-xs">
+                <div className="font-bold text-gray-800 flex items-center justify-between w-full">
+                  <span className="flex items-center gap-2">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-600 text-white text-xs">✓</span>
+                    Shipper đến Shop lấy hàng tận nơi (Mặc định)
+                  </span>
+                  {merchantTotalOrders > 5 && (
+                    <span className="text-[11px] bg-green-100 text-green-700 font-bold px-2 py-0.5 rounded">FREE</span>
+                  )}
+                </div>
+                <div className="text-xs text-gray-500 font-normal pl-7">
+                  {merchantTotalOrders > 5 ? (
+                    <span className="text-green-600 font-bold">Miễn phí 100% cho Shop thân thiết &gt; 5 đơn</span>
+                  ) : (
+                    <span>
+                      <b className="text-red-600">15.000 đ</b> (Đơn nhỏ) • Hàng to/cồng kềnh tính theo kg &amp; kích thước
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

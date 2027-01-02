@@ -91,7 +91,7 @@ public class CreateOrderRequest {
     private String serviceType = "STANDARD"; // "STANDARD", "EXPRESS", "ROAD_FREIGHT", "INSTANT"
 
     @Builder.Default
-    private String pickupType = "DROP_OFF"; // "DROP_OFF" hoặc "DOOR_PICKUP"
+    private String pickupType = "DOOR_PICKUP"; // "DOOR_PICKUP" (mặc định Shipper đến lấy) hoặc "DROP_OFF"
 
     private Double distanceKm;
 

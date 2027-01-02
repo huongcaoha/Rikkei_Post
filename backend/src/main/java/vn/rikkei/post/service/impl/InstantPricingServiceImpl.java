@@ -34,6 +34,7 @@ public class InstantPricingServiceImpl implements InstantPricingService {
     private static final double EARTH_RADIUS_KM = 6371.0;
     private static final double HAVERSINE_ROAD_FACTOR = 1.3;
     private static final double ZERO_COORD_EPSILON = 1e-4;
+    private static final BigDecimal INSTANT_MIN_FARE_FLOOR = BigDecimal.valueOf(20000);
     private static final Set<String> ALLOWED_RULE_TYPES = Set.of("WEATHER", "HOLIDAY", "PEAK_HOUR", "CUSTOM");
     private static final Set<String> ALLOWED_ADJUSTMENT_MODES = Set.of("MULTIPLIER", "FIXED_ADD");
 
@@ -48,7 +49,10 @@ public class InstantPricingServiceImpl implements InstantPricingService {
     public InstantPricingConfig getActiveConfig() {
         InstantPricingConfig cfg = configRepository.findFirstByIsActiveTrueOrderByIdAsc()
                 .or(() -> configRepository.findFirstByOrderByIdAsc())
-                .orElseGet(() -> InstantPricingConfig.builder().build());
+                .orElseGet(() -> InstantPricingConfig.builder().minFare(INSTANT_MIN_FARE_FLOOR).build());
+        if (cfg.getMinFare() == null || cfg.getMinFare().compareTo(INSTANT_MIN_FARE_FLOOR) < 0) {
+            cfg.setMinFare(INSTANT_MIN_FARE_FLOOR);
+        }
         if (cfg.getMaxActiveInstantOrdersPerDriver() == null || cfg.getMaxActiveInstantOrdersPerDriver() < 1) {
             cfg.setMaxActiveInstantOrdersPerDriver(1);
         }
@@ -58,13 +62,18 @@ public class InstantPricingServiceImpl implements InstantPricingService {
     @Override
     @Transactional
     public InstantPricingConfig updateConfig(InstantPricingConfigRequest request) {
+        if (request.getMinFare() != null && request.getMinFare().compareTo(INSTANT_MIN_FARE_FLOOR) < 0) {
+            throw new IllegalArgumentException("Phí tối thiểu giao hàng Hỏa tốc phải từ 20,000 VNĐ trở lên!");
+        }
         InstantPricingConfig cfg = configRepository.findFirstByOrderByIdAsc()
                 .orElseGet(() -> InstantPricingConfig.builder().build());
 
         cfg.setBaseFare(request.getBaseFare());
         cfg.setBaseDistanceKm(request.getBaseDistanceKm());
         cfg.setPricePerKm(request.getPricePerKm());
-        cfg.setMinFare(request.getMinFare());
+        cfg.setMinFare(request.getMinFare() != null
+                ? request.getMinFare().max(INSTANT_MIN_FARE_FLOOR)
+                : INSTANT_MIN_FARE_FLOOR);
         cfg.setDriverCommissionRate(request.getDriverCommissionRate());
         if (request.getMaxActiveInstantOrdersPerDriver() != null) {
             int maxOrders = request.getMaxActiveInstantOrdersPerDriver();
@@ -167,7 +176,9 @@ public class InstantPricingServiceImpl implements InstantPricingService {
             rawBase = cfg.getBaseFare().add(extraKm.multiply(cfg.getPricePerKm()));
         }
 
-        BigDecimal minFare = cfg.getMinFare() != null ? cfg.getMinFare() : BigDecimal.valueOf(17000);
+        BigDecimal minFare = cfg.getMinFare() != null
+                ? cfg.getMinFare().max(INSTANT_MIN_FARE_FLOOR)
+                : INSTANT_MIN_FARE_FLOOR;
         BigDecimal baseAmount = rawBase.setScale(0, RoundingMode.HALF_UP).max(minFare);
 
         List<PricingSurgeRule> allActive = surgeRuleRepository.findByIsActiveTrueOrderByIdAsc();

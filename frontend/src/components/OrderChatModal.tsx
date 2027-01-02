@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Input, Modal, Spin, Tag, message } from 'antd';
 import { Lock, MessageCircle, Send } from 'lucide-react';
 import { orderApi } from '../api/order';
+import { useAuth } from '../context/AuthContext';
 import { OrderChatMessage, OrderChatSession } from '../types';
 import { webSocketService } from '../services/websocket';
 
@@ -50,6 +51,7 @@ export const OrderChatModal: React.FC<OrderChatModalProps> = ({
   trackingCode,
   onClose,
 }) => {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [session, setSession] = useState<OrderChatSession | null>(null);
@@ -64,7 +66,11 @@ export const OrderChatModal: React.FC<OrderChatModalProps> = ({
       try {
         const data = await orderApi.getOrderChat(trackingCode);
         setSession(data);
-        setMessages(data.messages || []);
+        setMessages((prev) =>
+          silent
+            ? mergeMessages(prev, data.messages || [], user?.id ?? data.shopId ?? undefined)
+            : mergeMessages([], data.messages || [], user?.id ?? data.shopId ?? undefined)
+        );
       } catch (err: any) {
         if (!silent) {
           message.error(err?.response?.data?.message || 'Không thể tải lịch sử trò chuyện đơn hàng');
@@ -73,19 +79,25 @@ export const OrderChatModal: React.FC<OrderChatModalProps> = ({
         if (!silent) setLoading(false);
       }
     },
-    [trackingCode]
+    [trackingCode, user?.id]
   );
 
   useEffect(() => {
     if (!open || !trackingCode) {
       setInputValue('');
+      setSession(null);
+      setMessages([]);
       return;
     }
+    window.dispatchEvent(new CustomEvent('rikkei-order-chat-read', { detail: { trackingCode } }));
     void loadSession(false);
 
     const unsubscribe = webSocketService.subscribe(`/topic/orders/${trackingCode}/chat`, (evt: any) => {
       if (evt?.type === 'CHAT_MESSAGE' && evt.message) {
-        setMessages((prev) => mergeMessages(prev, evt.message as OrderChatMessage, session?.shopId ?? undefined));
+        window.dispatchEvent(new CustomEvent('rikkei-order-chat-read', { detail: { trackingCode } }));
+        setMessages((prev) =>
+          mergeMessages(prev, evt.message as OrderChatMessage, user?.id ?? undefined)
+        );
       } else if (evt?.type === 'CHAT_CLOSED') {
         setSession((prev) =>
           prev
@@ -101,13 +113,13 @@ export const OrderChatModal: React.FC<OrderChatModalProps> = ({
 
     const pollTimer = setInterval(() => {
       void loadSession(true);
-    }, 4000);
+    }, 3000);
 
     return () => {
       unsubscribe();
       clearInterval(pollTimer);
     };
-  }, [open, trackingCode, loadSession]);
+  }, [open, trackingCode, loadSession, user?.id]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });

@@ -1,4 +1,4 @@
-import { Order, OrderChatMessage, OrderChatSession } from '../types';
+import { Order, OrderChatMessage, OrderChatSession, OrderChatThreadSummary } from '../types';
 
 const TERMINAL_ORDER_STATUSES = new Set([
   'DELIVERED',
@@ -72,4 +72,64 @@ export function mergeOrderChatMessages(
     }
   }
   return Array.from(map.values()).sort((a, b) => a.id - b.id);
+}
+
+export interface IncomingChatWsPayload {
+  type?: string;
+  orderId?: number;
+  trackingCode?: string;
+  chatOpen?: boolean;
+  closedReason?: string | null;
+  message?: OrderChatMessage;
+}
+
+export function applyIncomingChatWsEventToThreads(
+  existing: OrderChatThreadSummary[],
+  evt: IncomingChatWsPayload | null | undefined,
+  currentUserId?: number | null
+): OrderChatThreadSummary[] {
+  if (!evt || !evt.trackingCode) return existing;
+  const kind = String(evt.type || '').toUpperCase();
+  const code = evt.trackingCode.trim();
+  const idx = existing.findIndex((t) => t.trackingCode === code);
+
+  if (kind === 'CHAT_MESSAGE' && evt.message) {
+    const msg = evt.message;
+    const base: OrderChatThreadSummary =
+      idx >= 0
+        ? existing[idx]
+        : {
+            orderId: evt.orderId ?? msg.orderId,
+            trackingCode: code,
+            currentStatus: 'PICKED_UP',
+            chatOpen: evt.chatOpen !== false,
+            driverId: msg.senderRole === 'DRIVER' ? msg.senderUserId : undefined,
+            driverName: msg.senderRole === 'DRIVER' ? msg.senderName : undefined,
+            shopId: currentUserId ?? undefined,
+            messageCount: 0,
+          };
+    const updated: OrderChatThreadSummary = {
+      ...base,
+      chatOpen: evt.chatOpen !== false && base.chatOpen,
+      lastMessage: msg.content,
+      lastSenderRole: msg.senderRole,
+      lastSenderName: msg.senderName,
+      lastMessageAt: msg.createdAt,
+      messageCount: Math.max(0, Number(base.messageCount || 0)) + 1,
+    };
+    return [updated, ...existing.filter((t) => t.trackingCode !== code)];
+  }
+
+  if (kind === 'CHAT_CLOSED') {
+    if (idx < 0) return existing;
+    const copy = [...existing];
+    copy[idx] = {
+      ...copy[idx],
+      chatOpen: false,
+      closedReason: evt.closedReason || copy[idx].closedReason || 'Phiên trò chuyện đã kết thúc',
+    };
+    return copy;
+  }
+
+  return existing;
 }

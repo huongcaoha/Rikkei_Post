@@ -10,23 +10,29 @@ import {
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MapPin, Search } from 'lucide-react-native';
+import { Linking } from 'react-native';
+import { MapPin, MessageCircle, Phone, Search, Truck } from 'lucide-react-native';
 import { orderApi } from '../../api/endpoints';
+import { useAuth } from '../../context/AuthContext';
 import { webSocketService } from '../../services/websocket';
 import { Order, OrderTrackingLog } from '../../types';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
+import { OrderChatModal } from '../../components/OrderChatModal';
 import { StatusBadge } from '../../components/StatusBadge';
-import { normalizeTrackingCode } from '../../services/cashCalculator';
+import { canOpenOrderChat, isOrderChatWritable } from '../../utils/instantChat';
+import { buildTelUrl, normalizeTrackingCode } from '../../services/cashCalculator';
 import { getScreenBottomPadding, getScreenTopPadding } from '../../utils/safeArea';
 
 export default function TrackOrderScreen() {
   const { code: paramCode } = useLocalSearchParams<{ code?: string }>();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const [query, setQuery] = useState(paramCode || '');
   const [order, setOrder] = useState<Order | null>(null);
   const [timeline, setTimeline] = useState<OrderTrackingLog[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [chatModalOpen, setChatModalOpen] = useState(false);
 
   const handleTrack = useCallback(async (targetCode: string) => {
     const clean = normalizeTrackingCode(targetCode);
@@ -106,6 +112,56 @@ export default function TrackOrderScreen() {
             )}
           </View>
 
+          {order.serviceType === 'INSTANT' && order.instantDriverId ? (
+            <View style={styles.card}>
+              <View style={styles.topRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Truck size={16} color={COLORS.secondary} />
+                  <Text style={styles.driverTitle}>Tài xế Hỏa tốc phụ trách</Text>
+                </View>
+                {buildTelUrl(order.instantDriverPhone) ? (
+                  <TouchableOpacity
+                    style={styles.callDriverBtn}
+                    onPress={() => {
+                      const tel = buildTelUrl(order.instantDriverPhone);
+                      if (tel) Linking.openURL(tel).catch(() => {});
+                    }}
+                  >
+                    <Phone size={13} color="#FFFFFF" />
+                    <Text style={styles.callDriverText}>Gọi</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <Text style={styles.driverName}>
+                {order.instantDriverName || `Tài xế #${order.instantDriverId}`}
+                {order.instantDriverPhone ? ` • ${order.instantDriverPhone}` : ''}
+              </Text>
+              {(order.instantDriverVehiclePlate || order.instantDriverVehicleBrand) ? (
+                <Text style={styles.info}>
+                  Xe: {order.instantDriverVehiclePlate || '—'}
+                  {order.instantDriverVehicleBrand ? ` (${order.instantDriverVehicleBrand})` : ''}
+                </Text>
+              ) : null}
+
+              {canOpenOrderChat(order, user?.userId, user?.roles) ? (
+                <TouchableOpacity
+                  style={[
+                    styles.chatDriverBtn,
+                    !isOrderChatWritable(order, null, user?.userId) && styles.chatDriverBtnClosed,
+                  ]}
+                  onPress={() => setChatModalOpen(true)}
+                >
+                  <MessageCircle size={15} color="#FFFFFF" />
+                  <Text style={styles.chatDriverBtnText}>
+                    {isOrderChatWritable(order, null, user?.userId)
+                      ? 'Nhắn tin với tài xế'
+                      : 'Xem lại lịch sử chat (Đã kết thúc)'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+
           <Text style={styles.sectionTitle}>Dòng thời gian hành trình ({timeline.length})</Text>
           {timeline.map((log, idx) => (
             <View key={log.id || idx} style={styles.timelineItem}>
@@ -123,6 +179,12 @@ export default function TrackOrderScreen() {
           ))}
         </>
       )}
+      <OrderChatModal
+        visible={chatModalOpen}
+        trackingCode={order?.trackingCode || null}
+        initialOrder={order}
+        onClose={() => setChatModalOpen(false)}
+      />
     </ScrollView>
   );
 }
@@ -182,4 +244,28 @@ const styles = StyleSheet.create({
   logLoc: { fontSize: 13, fontWeight: '800', color: COLORS.text },
   logDesc: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
   logTime: { fontSize: 10, color: COLORS.textLight, marginTop: 4 },
+  driverTitle: { fontSize: 13, fontWeight: '900', color: COLORS.secondary },
+  driverName: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  callDriverBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.emerald,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  callDriverText: { fontSize: 11, fontWeight: '800', color: '#FFFFFF' },
+  chatDriverBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#2563EB',
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  chatDriverBtnClosed: { backgroundColor: '#475569' },
+  chatDriverBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
 });

@@ -142,7 +142,7 @@ export const PricingManagementPage: React.FC = () => {
           baseFare: instantCfgData.baseFare ?? 10000,
           baseDistanceKm: instantCfgData.baseDistanceKm ?? 2.0,
           pricePerKm: instantCfgData.pricePerKm ?? 5000,
-          minFare: instantCfgData.minFare ?? 17000,
+          minFare: Math.max(20000, Number(instantCfgData.minFare ?? 20000)),
           driverCommissionRate: Number(instantCfgData.driverCommissionRate ?? 0.2) * 100,
           maxActiveInstantOrdersPerDriver: instantCfgData.maxActiveInstantOrdersPerDriver ?? 1,
           isActive: instantCfgData.isActive ?? true,
@@ -152,7 +152,7 @@ export const PricingManagementPage: React.FC = () => {
           baseFare: 10000,
           baseDistanceKm: 2.0,
           pricePerKm: 5000,
-          minFare: 17000,
+          minFare: 20000,
           driverCommissionRate: 20,
           maxActiveInstantOrdersPerDriver: 1,
           isActive: true,
@@ -1324,15 +1324,18 @@ export const PricingManagementPage: React.FC = () => {
                           <Form.Item
                             name="minFare"
                             label="Cước tối thiểu một chuyến (VNĐ)"
-                            rules={[{ required: true, message: 'Nhập cước tối thiểu' }]}
-                            tooltip="Mặc định tối thiểu 17,000 VNĐ/chuyến"
+                            rules={[
+                              { required: true, message: 'Nhập cước tối thiểu' },
+                              { type: 'number', min: 20000, message: 'Phí giao Hỏa tốc tối thiểu 20,000đ' },
+                            ]}
+                            tooltip="Mặc định tối thiểu 20,000 VNĐ/chuyến"
                           >
                             <InputNumber
                               style={{ width: '100%' }}
                               formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
                               parser={(val) => val?.replace(/\$\s?|(,*)/g, '') as any}
                               addonAfter="đ"
-                              min={0}
+                              min={20000}
                               step={1000}
                             />
                           </Form.Item>

@@ -34,6 +34,7 @@ import {
   Order,
   OrderChatMessage,
   OrderChatSession,
+  OrderChatThreadSummary,
   OrderTrackingLog,
   PaymentVoucher,
   PayrollRecord,
@@ -152,6 +153,10 @@ export const orderApi = {
       content: content.trim(),
     });
     return res.data.data;
+  },
+  getMyChatSessions: async (): Promise<OrderChatThreadSummary[]> => {
+    const res = await apiClient.get('/orders/chat/sessions');
+    return Array.isArray(res.data?.data) ? res.data.data : [];
   },
 };
 

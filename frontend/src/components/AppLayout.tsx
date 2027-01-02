@@ -43,6 +43,7 @@ import { useAuth } from '../context/AuthContext';
 import { ContinuousScannerModal } from './ContinuousScannerModal';
 import { useOrderWebSocket } from '../hooks/useOrderWebSocket';
 import { AiChatWidget } from './ai/AiChatWidget';
+import { ShopOrderChatWidget } from './ShopOrderChatWidget';
 import { NotificationBell } from './NotificationBell';
 import { AttendanceModal } from './AttendanceModal';
 import logoRikkeiPost from '../assets/logo_rikkei_post.png';
@@ -999,7 +1000,8 @@ export const AppLayout: React.FC = () => {
           window.dispatchEvent(new CustomEvent('rikkei-order-updated'));
         }}
       />
-      {/* Trợ lý AI CSKH Tra cứu Thông minh: Chỉ hiển thị cho Khách hàng / Chủ Shop hoặc người dùng chưa đăng nhập, KHÔNG hiển thị cho Nhân viên & Quản lý */}
+      {/* Chat Realtime với Tài xế Hỏa tốc & Trợ lý AI CSKH (cho Shop / Khách hàng) */}
+      {!isStaffOrAdmin && <ShopOrderChatWidget />}
       {!isStaffOrAdmin && <AiChatWidget />}
       {/* Modal Chấm Công FaceID & Định vị GPS */}
       <AttendanceModal

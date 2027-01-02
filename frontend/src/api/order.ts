@@ -11,6 +11,7 @@ import {
   OcrOrderExtractionResponse,
   OrderChatMessage,
   OrderChatSession,
+  OrderChatThreadSummary,
   RateInstantDriverRequest,
 } from '../types';
 
@@ -88,6 +89,11 @@ export const orderApi = {
   rateInstantDriver: async (trackingCode: string, data: RateInstantDriverRequest): Promise<Order> => {
     const res = await apiClient.post(`/orders/${encodeURIComponent(trackingCode)}/rate-driver`, data);
     return res.data.data;
+  },
+
+  getMyOrderChatSessions: async (): Promise<OrderChatThreadSummary[]> => {
+    const res = await apiClient.get('/orders/chat/sessions');
+    return res.data.data || [];
   },
 
   getOrderChat: async (trackingCode: string): Promise<OrderChatSession> => {

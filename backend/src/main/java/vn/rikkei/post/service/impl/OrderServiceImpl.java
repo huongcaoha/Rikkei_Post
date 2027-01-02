@@ -177,7 +177,7 @@ public class OrderServiceImpl implements OrderService {
                 .itemValue(request.getItemValue())
                 .codAmount(request.getCodAmount())
                 .serviceType(request.getServiceType())
-                .pickupType(request.getPickupType() != null ? request.getPickupType() : "DROP_OFF")
+                .pickupType(request.getPickupType() != null && !request.getPickupType().isBlank() ? request.getPickupType() : "DOOR_PICKUP")
                 .merchantId(merchantId)
                 .build());
 
@@ -367,7 +367,7 @@ public class OrderServiceImpl implements OrderService {
         BigDecimal rawBase = distKm <= 2.0
                 ? BigDecimal.valueOf(10000)
                 : BigDecimal.valueOf(10000).add(BigDecimal.valueOf(distKm - 2.0).multiply(BigDecimal.valueOf(5000)));
-        BigDecimal shipFee = rawBase.setScale(0, RoundingMode.HALF_UP).max(BigDecimal.valueOf(17000));
+        BigDecimal shipFee = rawBase.setScale(0, RoundingMode.HALF_UP).max(BigDecimal.valueOf(20000));
         BigDecimal commission = shipFee.multiply(new BigDecimal("0.20")).setScale(0, RoundingMode.HALF_UP);
         return InstantQuoteResponse.builder()
                 .distanceKm(distKm)

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm, Rate } from 'antd';
+import { Badge, Card, Table, Tag, Button, Input, Select, Space, message, Modal, Form, DatePicker, Popconfirm, Rate } from 'antd';
 import { Printer, Search, PlusCircle, RefreshCw, Eye, Edit3, Scan, Phone, MapPin, Calendar, XCircle, AlertTriangle, Star, MessageCircle } from 'lucide-react';
 import dayjs, { Dayjs } from 'dayjs';
 import { useNavigate } from 'react-router-dom';
@@ -40,6 +40,7 @@ export const OrdersListPage: React.FC = () => {
   const [submittingRating, setSubmittingRating] = useState<boolean>(false);
   const [complaintOrder, setComplaintOrder] = useState<Order | null>(null);
   const [chatTrackingCode, setChatTrackingCode] = useState<string | null>(null);
+  const [chatUnreadByCode, setChatUnreadByCode] = useState<Record<string, number>>({});
   const [statusForm] = Form.useForm();
 
   const navigate = useNavigate();
@@ -79,16 +80,27 @@ export const OrdersListPage: React.FC = () => {
     const handleOrderUpdated = () => {
       fetchOrders();
     };
+    const handleChatUnreadSync = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, number>>)?.detail;
+      if (detail && typeof detail === 'object') {
+        setChatUnreadByCode(detail);
+      }
+    };
     window.addEventListener('rikkei-order-updated', handleOrderUpdated);
+    window.addEventListener('rikkei-order-chat-unread-sync', handleChatUnreadSync);
     return () => {
       window.removeEventListener('rikkei-order-updated', handleOrderUpdated);
+      window.removeEventListener('rikkei-order-chat-unread-sync', handleChatUnreadSync);
     };
   }, [page, pageSize, statusFilter, selectedDate]);
 
-  // Lắng nghe cập nhật đơn hàng realtime qua WebSocket
+  // Lắng nghe cập nhật đơn hàng realtime qua WebSocket (bỏ qua sự kiện chat để không reload bảng đơn)
   useOrderWebSocket({
     showNotification: false,
-    onEvent: () => {
+    onEvent: (evt) => {
+      if (evt?.type === 'CHAT_MESSAGE' || evt?.type === 'CHAT_CLOSED') {
+        return;
+      }
       fetchOrders();
     },
   });
@@ -506,14 +518,16 @@ export const OrdersListPage: React.FC = () => {
             Xem
           </Button>
           {canOpenInstantChatRecord(record) && (
-            <Button
-              size="small"
-              icon={<MessageCircle size={13} />}
-              onClick={() => setChatTrackingCode(record.trackingCode)}
-              className="flex items-center text-xs font-semibold text-blue-700 border-blue-300"
-            >
-              {isTerminalOrderStatus(record.currentStatus) ? 'Xem chat' : 'Nhắn tài xế'}
-            </Button>
+            <Badge count={chatUnreadByCode[record.trackingCode] || 0} size="small" offset={[-2, 2]}>
+              <Button
+                size="small"
+                icon={<MessageCircle size={13} />}
+                onClick={() => setChatTrackingCode(record.trackingCode)}
+                className="flex items-center text-xs font-semibold text-blue-700 border-blue-300"
+              >
+                {isTerminalOrderStatus(record.currentStatus) ? 'Xem chat' : 'Nhắn tài xế'}
+              </Button>
+            </Badge>
           )}
           {canComplainOrderRecord(record) && (
             <Button
@@ -885,14 +899,16 @@ export const OrdersListPage: React.FC = () => {
                     Hành trình
                   </Button>
                   {canOpenInstantChatRecord(order) && (
-                    <Button
-                      size="small"
-                      icon={<MessageCircle size={12} />}
-                      onClick={() => setChatTrackingCode(order.trackingCode)}
-                      className="text-xs font-semibold text-blue-700 border-blue-300"
-                    >
-                      {isTerminalOrderStatus(order.currentStatus) ? 'Xem chat' : 'Nhắn tài xế'}
-                    </Button>
+                    <Badge count={chatUnreadByCode[order.trackingCode] || 0} size="small" offset={[-2, 2]}>
+                      <Button
+                        size="small"
+                        icon={<MessageCircle size={12} />}
+                        onClick={() => setChatTrackingCode(order.trackingCode)}
+                        className="text-xs font-semibold text-blue-700 border-blue-300"
+                      >
+                        {isTerminalOrderStatus(order.currentStatus) ? 'Xem chat' : 'Nhắn tài xế'}
+                      </Button>
+                    </Badge>
                   )}
                 </div>
               </div>

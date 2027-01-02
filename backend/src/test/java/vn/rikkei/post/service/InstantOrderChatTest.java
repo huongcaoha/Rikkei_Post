@@ -109,6 +109,7 @@ class InstantOrderChatTest {
         assertTrue(saved.isMine());
 
         verify(webSocketNotificationService).notifyGeneric(eq("/topic/orders/RKPCHAT300/chat"), anyMap());
+        verify(webSocketNotificationService).notifyGeneric(eq("/topic/merchant/10"), anyMap());
         verify(restTemplate).postForEntity(
                 eq("http://go-dispatch:8085/api/v1/internal/dispatch/orders/300/chat-event"),
                 any(HttpEntity.class),
@@ -193,10 +194,35 @@ class InstantOrderChatTest {
         verify(webSocketNotificationService).notifyGeneric(eq("/topic/orders/RKPCHAT300/chat"), stompCaptor.capture());
         assertEquals("CHAT_CLOSED", stompCaptor.getValue().get("type"));
         assertEquals(false, stompCaptor.getValue().get("chatOpen"));
+        verify(webSocketNotificationService).notifyGeneric(eq("/topic/merchant/10"), anyMap());
         verify(restTemplate).postForEntity(
                 eq("http://go-dispatch:8085/api/v1/internal/dispatch/orders/300/chat-event"),
                 any(HttpEntity.class),
                 eq(String.class)
         );
+    }
+
+    @Test
+    @DisplayName("Lấy danh sách phiên chat đơn Hỏa tốc của Shop kèm tin nhắn cuối cùng")
+    void listsMerchantInstantOrderChatSessionsWithLastMessage() {
+        when(orderRepository.findTop20ByServiceTypeAndMerchantIdAndInstantDriverIdIsNotNullOrderByUpdatedAtDesc("INSTANT", 10L))
+                .thenReturn(List.of(instantOrder));
+        when(userRepository.findById(20L)).thenReturn(Optional.of(User.builder()
+                .id(20L).fullName("Nguyễn Tài Xế").phoneNumber("0909000999").build()));
+        when(chatMessageRepository.findFirstByOrderIdOrderByCreatedAtDesc(300L)).thenReturn(Optional.of(
+                InstantOrderChatMessage.builder()
+                        .id(88L).orderId(300L).trackingCode("RKPCHAT300")
+                        .senderUserId(20L).senderRole("DRIVER").senderName("Nguyễn Tài Xế")
+                        .content("Mình đang tới lấy hàng").createdAt(LocalDateTime.now()).build()
+        ));
+        when(chatMessageRepository.countByOrderId(300L)).thenReturn(2L);
+
+        var sessions = chatService.getMyChatSessions(shopUser);
+        assertEquals(1, sessions.size());
+        assertEquals("RKPCHAT300", sessions.get(0).getTrackingCode());
+        assertTrue(sessions.get(0).isChatOpen());
+        assertEquals("Mình đang tới lấy hàng", sessions.get(0).getLastMessage());
+        assertEquals("DRIVER", sessions.get(0).getLastSenderRole());
+        assertEquals(2L, sessions.get(0).getMessageCount());
     }
 }
